@@ -155,4 +155,23 @@ struct AdjustmentLayerTests {
             #expect(pixel.red < 3 || pixel.red > 252)
         }
     }
+
+    @Test func solarizeKeepsItsFoldOnTheCube() {
+        let solarize = LayerFilter(kind: .solarize)
+        let cube = ColorCube.image(for: solarize)
+        let n = ColorCube.size(for: solarize)
+        // Greys looked up between the cube's points, as the canvas shader does.
+        var worst = 0.0
+        for level in 0...255 {
+            let at = Double(level) / 255 * Double(n - 1)
+            let low = Int(at.rounded(.down)), high = min(low + 1, n - 1)
+            let along = at - Double(low)
+            let a = TestImages.pixel(cube, x: low * n + low, y: low).red
+            let b = TestImages.pixel(cube, x: high * n + high, y: high).red
+            let looked = a + (b - a) * along
+            let expected = level > 127 ? 255 - Double(level) : Double(level)
+            worst = max(worst, abs(looked - expected))
+        }
+        #expect(worst < 2, "\(worst)")
+    }
 }
