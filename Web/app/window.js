@@ -4,7 +4,7 @@
 import { attachMenuBar, attachToolbarOverflow, openMenu } from "../design/menus.js";
 import { dismissSheet } from "../design/sheets.js";
 import { t, language } from "./i18n.js";
-import { chooseFile, choosePackage, droppedDocument, bytesForEngine, picturesInside, readHandle, saveFile } from "./files.js";
+import { chooseFile, choosePackage, droppedDocument, bytesForEngine, decodePicture, isPicture, picturesInside, readHandle, saveFile } from "./files.js";
 import * as storage from "./storage.js";
 import { Tools } from "./tools.js";
 import { GPUCanvas } from "./canvas.js";
@@ -337,7 +337,13 @@ export class EaselWindow {
 
   /** Opens a file, remembering it in Open Recent by its handle, or else by a copy of it. */
   async openFile(file, { handle = null, record = null } = {}) {
-    const copy = handle || record?.kept ? null : new Uint8Array(await file.arrayBuffer());
+    let copy = null;
+    try {
+      if (!handle && !record?.kept) copy = new Uint8Array(await file.arrayBuffer());
+    } catch (error) {
+      this.alert(t("Web.Error.Open %@ %@", file.name, error.message));
+      return;
+    }
     await this.load(async () => {
       let bytes;
       try {
@@ -345,7 +351,14 @@ export class EaselWindow {
       } catch {
         throw new Error(t("Web.Error.Picture"));
       }
-      return this.openInEngine({ name: file.name }, bytes);
+      try {
+        return await this.openInEngine({ name: file.name }, bytes);
+      } catch (error) {
+        // A picture the engine's decoder rejects, such as a 12-bit JPEG, may still be one the browser reads.
+        const decoded = error.fatal || !isPicture(file) ? null : await decodePicture(file).catch(() => null);
+        if (!decoded) throw error;
+        return this.openInEngine({ name: file.name }, decoded);
+      }
     }, file.name, { handle, bytes: copy, record });
   }
 
@@ -906,10 +919,14 @@ export class EaselWindow {
     content.addEventListener("drop", async (event) => {
       event.preventDefault();
       this.root.classList.remove("is-dropping");
-      const dropped = await droppedDocument(event.dataTransfer);
-      if (!dropped) return;
-      if (dropped.file) await this.openFile(dropped.file, { handle: dropped.handle });
-      else await this.openPackageBytes(dropped.name, dropped.bytes);
+      try {
+        const dropped = await droppedDocument(event.dataTransfer);
+        if (!dropped) return;
+        if (dropped.file) await this.openFile(dropped.file, { handle: dropped.handle });
+        else await this.openPackageBytes(dropped.name, dropped.bytes);
+      } catch (error) {
+        this.alert(error.message);
+      }
     });
   }
 
@@ -918,7 +935,12 @@ export class EaselWindow {
     if (!("launchQueue" in window)) return;
     window.launchQueue.setConsumer(async (params) => {
       const handle = params.files?.[0];
-      if (handle) await this.openFile(await handle.getFile(), { handle });
+      if (!handle) return;
+      try {
+        await this.openFile(await handle.getFile(), { handle });
+      } catch (error) {
+        this.alert(t("Web.Error.Open %@ %@", handle.name, error.message));
+      }
     });
   }
 

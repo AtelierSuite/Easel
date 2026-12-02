@@ -136,6 +136,12 @@ async function readChildren(directory, prefix, entries) {
  * The bytes to hand the engine for a file: as they are where it reads the
  * format itself, or the browser's decoding of a picture.
  */
+/** Whether a file is a picture rather than a layered document. */
+export function isPicture(file) {
+  const kind = extension(file.name);
+  return file.type.startsWith("image/") ? !["psd", "psb", "pxd", "easel", "zip"].includes(kind) : ["png", "jpg", "jpeg", "gif"].includes(kind);
+}
+
 export async function bytesForEngine(file) {
   const kind = extension(file.name);
   if (ENGINE_READS.has(kind) || (!file.type.startsWith("image/") && !["heic", "heif", "webp", "tif", "tiff", "avif", "bmp"].includes(kind))) {
