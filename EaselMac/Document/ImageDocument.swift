@@ -58,7 +58,17 @@ final class ImageDocument: NSDocument {
     }
 
     override func writableTypes(for saveOperation: NSDocument.SaveOperationType) -> [String] {
-        isSavingCopy ? [UTType.easelImage.identifier] : super.writableTypes(for: saveOperation)
+        if isSavingCopy { return [UTType.easelImage.identifier] }
+        // A Pixelmator Pro document is written by patching the one it was read from.
+        return super.writableTypes(for: saveOperation).filter { identifier in
+            guard let type = UTType(identifier), EaselDocument.isPixelmator(type) else { return true }
+            return identifier == fileType && isPixelmatorFile
+        }
+    }
+
+    private var isPixelmatorFile: Bool {
+        guard let fileContents else { return false }
+        return !fileContents.isDirectory || fileContents.fileWrappers?[PXDFormat.databaseName] != nil
     }
 
     /// A new picture is saved as an Easel image, which keeps its layers.
