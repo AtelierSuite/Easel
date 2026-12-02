@@ -62,6 +62,7 @@ export class EaselWindow {
     this.renderToken = 0;
     this.thumbnails = new Map();
     this.build();
+    engine.addEventListener("fatal", () => this.crashed());
   }
 
   // ------------------------------------------------------------ Building
@@ -938,7 +939,27 @@ export class EaselWindow {
     return backdrop;
   }
 
+  /** Once the engine has trapped nothing more can be done but reload. */
+  crashed() {
+    if (this.hasCrashed) return;
+    this.hasCrashed = true;
+    this.setBusy(null);
+    for (const sheet of this.root.querySelectorAll(".ds-sheet-backdrop")) sheet.remove();
+    const backdrop = this.sheet(`
+      <div class="ds-sheet ds-alert" role="alertdialog" aria-labelledby="crash-message">
+        <div class="ds-sheet__body">
+          <svg class="ds-alert__icon" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 30 28H2z"/><path d="M16 11v9M16 23v2" stroke="var(--ds-layer-01)" stroke-width="2.5" stroke-linecap="round"/></svg>
+          <div><p class="ds-sheet__message" id="crash-message">${escapeHTML(t("Web.Error.Crashed"))}</p></div>
+        </div>
+        <div class="ds-sheet__buttons"><button class="ds-button ds-button--primary" type="button" data-reload>${escapeHTML(t("Web.Common.Reload"))}</button></div>
+      </div>`);
+    const reload = backdrop.querySelector("[data-reload]");
+    reload.addEventListener("click", () => location.reload());
+    reload.focus();
+  }
+
   alert(message) {
+    if (this.hasCrashed) return;
     const backdrop = this.sheet(`
       <div class="ds-sheet ds-alert" role="alertdialog" aria-labelledby="alert-message">
         <div class="ds-sheet__body">
