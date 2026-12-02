@@ -99,9 +99,9 @@ export class TextHost {
     const tokens = [];
     let offset = 0;
     fragments.forEach((fragment, index) => {
-      for (const part of fragment.text.split(/(\n|\s+)/)) {
+      for (const part of fragment.text.split(/(\r?\n|[^\S\n]+)/)) {
         if (!part) continue;
-        if (part === "\n") tokens.push({ fragment: index, start: offset, length: 1, newline: true });
+        if (/^\r?\n$/.test(part)) tokens.push({ fragment: index, start: offset, length: part.length, newline: true });
         else tokens.push({ fragment: index, start: offset, length: part.length, text: part, space: /^\s+$/.test(part) });
         offset += part.length;
       }
