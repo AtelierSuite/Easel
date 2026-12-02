@@ -170,7 +170,7 @@ final class CompositionHistory {
 /// small change — a slider being dragged, text being typed — is one step.
 struct EditScope: Equatable {
     enum Kind: Equatable {
-        case opacity, blendMode, transform, text, vector, filters, effects, name, visibility, other
+        case opacity, fill, blendMode, transform, text, vector, filters, effects, adjustment, name, visibility, other
     }
 
     var layerID: Layer.ID?
@@ -221,10 +221,15 @@ struct EditScope: Equatable {
             // Only a slider moving, as for filters.
             kind = before.effects.map(\.id) == after.effects.map(\.id)
                 && before.effects.map(\.isEnabled) == after.effects.map(\.isEnabled) ? .effects : .other
+        } else if before.adjustment != after.adjustment {
+            kind = before.adjustment?.id == after.adjustment?.id && before.adjustment?.isEnabled == after.adjustment?.isEnabled
+                ? .adjustment : .other
         } else if before.isClipped != after.isClipped {
             kind = .other
         } else if before.opacity != after.opacity {
             kind = .opacity
+        } else if before.fillOpacity != after.fillOpacity {
+            kind = .fill
         } else if before.blendMode != after.blendMode {
             kind = .blendMode
         } else if before.transform != after.transform {
@@ -245,7 +250,7 @@ struct EditScope: Equatable {
     /// Pixel edits and structural changes are always steps of their own.
     var coalesces: Bool {
         switch kind {
-        case .opacity, .transform, .text, .vector, .filters, .effects, .name: return true
+        case .opacity, .fill, .transform, .text, .vector, .filters, .effects, .adjustment, .name: return true
         case .blendMode, .visibility, .other: return false
         }
     }

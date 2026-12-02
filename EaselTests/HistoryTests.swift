@@ -57,6 +57,24 @@ struct HistoryTests {
         after.layers[1].opacity = 0.5
         #expect(!EditScope(from: before, to: after).coalesces)
     }
+
+    @Test func adjustmentAndFillSlidersCoalesce() {
+        var before = Composition.blank(size: CGSize(width: 10, height: 10))
+        before.layers[0].adjustment = LayerFilter(kind: .levels)
+        var adjusted = before
+        adjusted.layers[0].adjustment?.amount = 0.3
+        #expect(EditScope(from: before, to: adjusted).kind == .adjustment)
+        #expect(EditScope(from: before, to: adjusted).coalesces)
+
+        var filled = before
+        filled.layers[0].fillOpacity = 0.4
+        #expect(EditScope(from: before, to: filled).kind == .fill)
+        #expect(EditScope(from: before, to: filled).coalesces)
+
+        var removed = before
+        removed.layers[0].adjustment = nil
+        #expect(!EditScope(from: before, to: removed).coalesces)
+    }
 }
 
 @MainActor
