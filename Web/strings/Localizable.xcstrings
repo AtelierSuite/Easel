@@ -456,6 +456,41 @@
         }
       }
     },
+    "Web.Export.PSB" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Photoshop Large Document (Layers)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Photoshop ラージドキュメント（レイヤー付き）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Photoshop 대형 문서(레이어 포함)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Photoshop 大型文档（含图层）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Photoshop 大型文件（含圖層）"
+          }
+        }
+      }
+    },
     "Web.Exporting" : {
       "extractionState" : "manual",
       "localizations" : {

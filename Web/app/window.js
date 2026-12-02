@@ -219,6 +219,7 @@ export class EaselWindow {
       { label: t("Export.PNG"), action: () => this.export("png") },
       { label: t("Export.JPEG"), action: () => this.export("jpeg") },
       { label: t("Export.PSD"), action: () => this.export("psd") },
+      { label: t("Web.Export.PSB"), action: () => this.export("psb") },
       { label: t("Export.SVG"), action: () => this.export("svg") },
       { label: t("Export.Easel"), action: () => this.export("easel") },
     ];
@@ -494,7 +495,7 @@ export class EaselWindow {
   async export(format) {
     if (this.doc === null) return;
     const kinds = {
-      png: ["png", "image/png"], jpeg: ["jpg", "image/jpeg"], psd: ["psd", "image/vnd.adobe.photoshop"],
+      png: ["png", "image/png"], jpeg: ["jpg", "image/jpeg"], psd: ["psd", "image/vnd.adobe.photoshop"], psb: ["psb", "image/vnd.adobe.photoshop"],
       svg: ["svg", "image/svg+xml"], easel: ["easel.zip", "application/zip"],
     };
     const [ext, type] = kinds[format];
