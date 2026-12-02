@@ -60,6 +60,7 @@ struct CanvasView: View {
             )
             #if os(macOS)
             .drawingOwnCursor(state.tool.usesStrokes || state.tool == .liquify)
+            .erasingWithEraserTip { state.useEraserTip($0) }
             #endif
             .accessibilityIdentifier("canvas")
 

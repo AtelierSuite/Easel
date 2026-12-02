@@ -21,6 +21,21 @@ final class EditorState {
     var tool: Tool = .brush {
         didSet { toolDidChange(from: oldValue) }
     }
+    /// The tool in hand before a tablet pen was turned over to its eraser end.
+    @ObservationIgnored private var toolBeforeEraserTip: Tool?
+
+    /// Takes up the eraser while a tablet pen's eraser end is near the
+    /// tablet, and puts the tool back when the pen is turned over again.
+    func useEraserTip(_ isEraser: Bool) {
+        if isEraser {
+            guard tool != .eraser else { return }
+            toolBeforeEraserTip = tool
+            tool = .eraser
+        } else if let previous = toolBeforeEraserTip {
+            toolBeforeEraserTip = nil
+            if tool == .eraser { tool = previous }
+        }
+    }
     var activeLayerID: Layer.ID? {
         didSet {
             if activeLayerID != oldValue {
