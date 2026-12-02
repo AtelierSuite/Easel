@@ -636,6 +636,7 @@ export class LayersInspector {
   key(event) {
     const rows = this.info?.rows ?? [];
     const index = rows.findIndex((row) => row.id === this.window.selected);
+    if ((event.key === " " || event.key === "Enter") && event.target.closest("button")) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const next = rows[Math.min(Math.max(index + (event.key === "ArrowDown" ? 1 : -1), 0), rows.length - 1)];
