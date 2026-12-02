@@ -405,7 +405,7 @@ private struct Patch {
         var transform = layer.transform
         // Effects and filters Pixelmator would not know are drawn into the
         // pixels, mask and all.
-        if layer.hasActiveFilters || layer.hasActiveEffects {
+        if layer.hasActiveFilters || layer.isStyled {
             let flat = layer.rasterized(in: composition.size)
             image = flat.image
             mask = nil
@@ -440,7 +440,7 @@ private struct Patch {
               layer.image === source.image, change.isAffine,
               Self.isSamePlacement(layer.transform, change.applied(to: standIn.transform)),
               layer.mask?.image === source.mask, layer.mask?.isEnabled == standIn.isMaskEnabled,
-              !layer.isClipped, layer.adjustment == nil, !layer.hasActiveFilters, !layer.hasActiveEffects
+              !layer.isClipped, layer.adjustment == nil, !layer.hasActiveFilters, !layer.isStyled
         else { return nil }
         claimed.insert(source.identifier)
         return Planned(

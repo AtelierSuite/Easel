@@ -115,6 +115,18 @@ struct PXDWriterTests {
         #expect(abs(sky.transform.rotation + .pi / 2) < 0.001)
     }
 
+    @Test func fillOpacityIsDrawnIntoThePixels() throws {
+        let original = try document()
+        var composition = try PXDReader.composition(from: original)
+        let index = try #require(composition.layers.firstIndex { $0.name == "Red" })
+        composition.layers[index].fillOpacity = 0.5
+        let written = try PXDWriter.fileWrapper(for: composition, original: original)
+
+        let red = try layer(try PXDReader.composition(from: written), "Red")
+        let alpha = try #require(Bitmap.pixels(of: red.image.cgImage)).color(x: 2, y: 2).alpha
+        #expect(alpha > 110 && alpha < 145, "\(alpha)")
+    }
+
     /// Pixelmator keeps a lock and a clipping mask as bits of the flags,
     /// which come in and go back with the rest.
     @Test func locksAndClippingAreWrittenBack() throws {
