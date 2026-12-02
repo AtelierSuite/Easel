@@ -217,7 +217,7 @@ export class EaselWindow {
   exportItems() {
     return [
       { label: t("Export.PNG"), action: () => this.export("png") },
-      { label: t("Export.JPEG"), action: () => this.export("jpeg") },
+      { label: t("Export.JPEG"), action: () => this.exportJPEG() },
       { label: t("Export.PSD"), action: () => this.export("psd") },
       { label: t("Web.Export.PSB"), action: () => this.export("psb") },
       { label: t("Export.SVG"), action: () => this.export("svg") },
@@ -492,7 +492,49 @@ export class EaselWindow {
     form.querySelector("#new-width").select();
   }
 
-  async export(format) {
+  /** Asks for a JPEG's quality, remembering the last one chosen, then exports. */
+  exportJPEG() {
+    if (this.doc === null) return;
+    let quality = 92;
+    try {
+      quality = Number(localStorage.getItem("easel.jpegQuality")) || quality;
+    } catch {
+      // Storage may be unavailable; the default stands.
+    }
+    const backdrop = this.sheet(`
+      <form class="ds-sheet" role="dialog" aria-labelledby="jpeg-title">
+        <div class="ds-sheet__body">
+          <h2 class="ds-sheet__title" id="jpeg-title">${escapeHTML(t("Export.JPEG"))}</h2>
+          <div class="ds-form">
+            <label class="ds-form__label" for="jpeg-quality">${escapeHTML(t("ExportPreset.Quality"))}</label>
+            <div class="ds-slider"><input id="jpeg-quality" type="range" min="10" max="100" step="1" value="${quality}"><span class="ds-numeric app__setting-value">${quality}%</span></div>
+          </div>
+        </div>
+        <div class="ds-sheet__buttons">
+          <button class="ds-button" type="button" data-cancel>${escapeHTML(t("Common.Cancel"))}</button>
+          <button class="ds-button ds-button--primary" type="submit">${escapeHTML(t("Menu.Export"))}</button>
+        </div>
+      </form>`);
+    const form = backdrop.querySelector("form");
+    const input = form.querySelector("#jpeg-quality");
+    input.addEventListener("input", () => {
+      form.querySelector(".app__setting-value").textContent = `${input.value}%`;
+    });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const chosen = Number(input.value);
+      try {
+        localStorage.setItem("easel.jpegQuality", String(chosen));
+      } catch {
+        // Not remembered; nothing else depends on it.
+      }
+      dismissSheet(backdrop);
+      this.export("jpeg", { quality: chosen / 100 });
+    });
+    input.focus();
+  }
+
+  async export(format, options = {}) {
     if (this.doc === null) return;
     const kinds = {
       png: ["png", "image/png"], jpeg: ["jpg", "image/jpeg"], psd: ["psd", "image/vnd.adobe.photoshop"], psb: ["psb", "image/vnd.adobe.photoshop"],
@@ -501,7 +543,7 @@ export class EaselWindow {
     const [ext, type] = kinds[format];
     this.setBusy(t("Web.Exporting"));
     try {
-      const { payload } = await this.engine.call("export", { doc: this.doc, format });
+      const { payload } = await this.engine.call("export", { doc: this.doc, format, ...options });
       this.setBusy(null);
       await saveFile(payload, `${this.name}.${ext}`, type);
     } catch (error) {
