@@ -24,9 +24,19 @@ final class CompositionHistory {
     /// How long a pause ends a run of changes that would otherwise be one
     /// step, such as dragging an opacity slider.
     static let coalescingInterval: TimeInterval = 1
-    /// Each step can hold a full-size copy of a layer, so the history is
-    /// kept short enough to stay within memory.
-    static let levels = 40
+    /// The most steps kept. Each step can hold a full-size copy of a layer,
+    /// so on large canvases, and when the system runs short of memory, fewer
+    /// are kept: see `levels(for:)`.
+    nonisolated static let levels = 40
+    /// How much of the device's memory the steps may take.
+    nonisolated static let memoryShare: UInt64 = 8
+
+    /// How many steps of a canvas this size fit in memory.
+    nonisolated static func levels(for canvasSize: CGSize, memory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> Int {
+        let step = max(1, canvasSize.width * canvasSize.height * 4)
+        let budget = Double(memory / memoryShare)
+        return min(levels, max(3, Int(budget / step)))
+    }
 
     /// The editor's own undo manager. Not the window's: a document window's
     /// undo manager also gets a step of SwiftUI's for every change to the
@@ -49,6 +59,12 @@ final class CompositionHistory {
     /// The undo manager groups every change in one event into a step, and
     /// the list of steps follows it.
     @ObservationIgnored private var groupIsOpen = false
+    /// How many steps are kept now.
+    @ObservationIgnored private var currentLevels = CompositionHistory.levels
+    /// Halved each time the system runs short of memory, for the rest of
+    /// the session.
+    @ObservationIgnored private var pressureLimit = CompositionHistory.levels
+    @ObservationIgnored private var memoryPressure: DispatchSourceMemoryPressure?
 
     private var undoManager: UndoManager? { attachedManager ?? fallbackManager }
 
@@ -66,7 +82,9 @@ final class CompositionHistory {
         guard manager !== attachedManager else { return }
         attachedManager = manager
         observers.forEach(NotificationCenter.default.removeObserver)
-        manager.levelsOfUndo = Self.levels
+        currentLevels = min(Self.levels(for: read().size), pressureLimit)
+        manager.levelsOfUndo = currentLevels
+        watchMemoryPressure()
         let names: [Notification.Name] = [
             .NSUndoManagerDidCloseUndoGroup, .NSUndoManagerDidUndoChange,
             .NSUndoManagerDidRedoChange, .NSUndoManagerCheckpoint,
@@ -102,6 +120,7 @@ final class CompositionHistory {
            now.timeIntervalSince(lastChange) < Self.coalescingInterval {
             return
         }
+        limit(to: min(Self.levels(for: new.size), pressureLimit))
         register(restoring: old, with: undoManager)
         let name = HistoryNaming.name(from: old, to: new, tool: tool)
         if groupIsOpen, position > 0 {
@@ -114,13 +133,46 @@ final class CompositionHistory {
         // A new step drops whatever could have been redone.
         steps = Array(steps.prefix(position + 1)) + [name]
         position += 1
-        // The undo manager forgets the oldest steps past its limit.
-        let overflow = steps.count - (Self.levels + 1)
+        trimSteps()
+        refresh()
+    }
+
+    /// Keeps at most `levels` steps to undo, and as many to redo, letting
+    /// go of the oldest.
+    private func limit(to levels: Int) {
+        guard levels != currentLevels, let undoManager else { return }
+        currentLevels = levels
+        // Lowering the limit makes the undo manager forget steps past it.
+        undoManager.levelsOfUndo = levels
+        trimSteps()
+        refresh()
+    }
+
+    /// The list of steps, cut to what the undo manager still keeps.
+    private func trimSteps() {
+        let overflow = position - currentLevels
         if overflow > 0 {
             steps.removeFirst(overflow)
             position -= overflow
         }
-        refresh()
+        let redoable = steps.count - 1 - position
+        if redoable > currentLevels {
+            steps.removeLast(redoable - currentLevels)
+        }
+    }
+
+    private func watchMemoryPressure() {
+        guard memoryPressure == nil else { return }
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.pressureLimit = max(3, min(self.pressureLimit, self.currentLevels) / 2)
+                self.limit(to: min(self.currentLevels, self.pressureLimit))
+            }
+        }
+        source.resume()
+        memoryPressure = source
     }
 
     func undo() {
@@ -170,7 +222,7 @@ final class CompositionHistory {
 /// small change — a slider being dragged, text being typed — is one step.
 struct EditScope: Equatable {
     enum Kind: Equatable {
-        case opacity, blendMode, transform, text, vector, filters, effects, name, visibility, other
+        case opacity, fill, blendMode, transform, text, vector, filters, effects, adjustment, name, visibility, other
     }
 
     var layerID: Layer.ID?
@@ -221,10 +273,15 @@ struct EditScope: Equatable {
             // Only a slider moving, as for filters.
             kind = before.effects.map(\.id) == after.effects.map(\.id)
                 && before.effects.map(\.isEnabled) == after.effects.map(\.isEnabled) ? .effects : .other
+        } else if before.adjustment != after.adjustment {
+            kind = before.adjustment?.id == after.adjustment?.id && before.adjustment?.isEnabled == after.adjustment?.isEnabled
+                ? .adjustment : .other
         } else if before.isClipped != after.isClipped {
             kind = .other
         } else if before.opacity != after.opacity {
             kind = .opacity
+        } else if before.fillOpacity != after.fillOpacity {
+            kind = .fill
         } else if before.blendMode != after.blendMode {
             kind = .blendMode
         } else if before.transform != after.transform {
@@ -245,7 +302,7 @@ struct EditScope: Equatable {
     /// Pixel edits and structural changes are always steps of their own.
     var coalesces: Bool {
         switch kind {
-        case .opacity, .transform, .text, .vector, .filters, .effects, .name: return true
+        case .opacity, .fill, .transform, .text, .vector, .filters, .effects, .adjustment, .name: return true
         case .blendMode, .visibility, .other: return false
         }
     }

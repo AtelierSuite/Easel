@@ -41,12 +41,20 @@ struct CanvasInteraction: NSViewRepresentable {
     /// Whether the tool in hand draws its own outline under the pointer, in
     /// place of the system's cursor.
     var drawsOwnCursor = false
+    /// Told whether a tablet pen coming near is its eraser end, and when it leaves.
+    var eraserTip: (Bool) -> Void = { _ in /* Optional. */ }
 
     /// The same, with the system's cursor left out while the tool in hand
     /// draws its own outline under the pointer.
     func drawingOwnCursor(_ draws: Bool) -> Self {
         var interaction = self
         interaction.drawsOwnCursor = draws
+        return interaction
+    }
+
+    func erasingWithEraserTip(_ eraserTip: @escaping (Bool) -> Void) -> Self {
+        var interaction = self
+        interaction.eraserTip = eraserTip
         return interaction
     }
 
@@ -269,6 +277,7 @@ final class CanvasInputView: NSView {
 
     override func tabletProximity(with event: NSEvent) {
         if !event.isEnteringProximity { interaction?.hovered(nil) }
+        interaction?.eraserTip(event.isEnteringProximity && event.pointingDeviceType == .eraser)
     }
 
     /// Escape abandons the stroke under way.

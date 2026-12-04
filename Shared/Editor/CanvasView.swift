@@ -60,6 +60,7 @@ struct CanvasView: View {
             )
             #if os(macOS)
             .drawingOwnCursor(state.tool.usesStrokes || state.tool == .liquify)
+            .erasingWithEraserTip { state.useEraserTip($0) }
             #endif
             .accessibilityIdentifier("canvas")
 
@@ -261,12 +262,45 @@ struct CanvasView: View {
         .frame(width: viewport.viewportSize.width, height: viewport.viewportSize.height, alignment: .topLeading))
     }
 
-    /// `below`, and over it `below` as an adjustment layer changes it, where
-    /// the adjustment's mask shows, mixed in as the layer says. Strokes on
-    /// their way into the mask show as they are drawn. As when exporting,
-    /// the mixing is done on `below` made opaque and its transparency put
-    /// back after, so the adjustment never makes it more solid.
+    /// `below` as an adjustment layer changes it, where the adjustment's
+    /// mask shows, mixed in as the layer says, worked out by one shader on
+    /// `below` with the mask handed to it as an image. Drawing `below` more
+    /// than once here would multiply with each adjustment stacked over
+    /// another, so only while a stroke is on its way into the mask, which
+    /// can only show as a view, is the layer drawn the slower way.
     private func adjusted(_ below: AnyView, by layer: Layer, _ viewport: CanvasViewport) -> AnyView {
+        let maskStrokes = strokes(on: layer.id, mask: true)
+        if !maskStrokes.isEmpty {
+            return adjustedWithStrokes(below, by: layer, maskStrokes: maskStrokes, viewport)
+        }
+        let cube = layer.adjustment.map(ColorCube.image(for:)) ?? Bitmap.empty
+        let cubeSize = layer.adjustment.map(ColorCube.size(for:)) ?? ColorCube.size
+        let nearest: Float = layer.adjustment.map(ColorCube.isStepped) == true ? 1 : 0
+        let mask = layer.activeMask
+        let toMask = mask.map { _ in Self.screenToMask(layer, viewport) } ?? .identity
+        let canvas = viewport.canvasFrame
+        return AnyView(below.colorEffect(ShaderLibrary.adjustLayers(
+            .image(Image(decorative: cube, scale: 1)), .float(Float(cubeSize)), .float(nearest),
+            .image(Image(decorative: mask?.image.cgImage ?? Bitmap.empty, scale: 1)), .float(mask == nil ? 0 : 1),
+            .float4(toMask.a, toMask.b, toMask.c, toMask.d), .float2(toMask.tx, toMask.ty),
+            .float(layer.opacity), .float(Float(layer.blendMode.adjustmentShaderMode)),
+            .float2(canvas.minX, canvas.minY), .float(viewport.scale)
+        )))
+    }
+
+    /// From a point of the canvas view to where it falls on a layer's mask,
+    /// 0...1 across, as `LayerView` places the layer.
+    private static func screenToMask(_ layer: Layer, _ viewport: CanvasViewport) -> CGAffineTransform {
+        let size = layer.image.size
+        return layer.affineTransform.concatenating(viewport.transform).inverted()
+            .concatenating(CGAffineTransform(scaleX: 1 / max(size.width, 1), y: 1 / max(size.height, 1)))
+    }
+
+    /// `below`, and over it `below` as an adjustment layer changes it, where
+    /// the mask with the strokes on their way into it shows. As when
+    /// exporting, the mixing is done on `below` made opaque and its
+    /// transparency put back after.
+    private func adjustedWithStrokes(_ below: AnyView, by layer: Layer, maskStrokes: [Stroke], _ viewport: CanvasViewport) -> AnyView {
         let cube = layer.adjustment.map(ColorCube.image(for:)) ?? Bitmap.empty
         let cubeSize = layer.adjustment.map(ColorCube.size(for:)) ?? ColorCube.size
         let nearest: Float = layer.adjustment.map(ColorCube.isStepped) == true ? 1 : 0
@@ -281,7 +315,7 @@ struct CanvasView: View {
                 if let mask = layer.activeMask {
                     LayerView(
                         layer: maskLayer, displayed: mask.image.cgImage, masksItself: false,
-                        strokes: strokes(on: layer.id, mask: true), maskStrokes: [], retouch: nil,
+                        strokes: maskStrokes, maskStrokes: [], retouch: nil,
                         canvasSize: composition.size, viewport: viewport, displayScale: displayScale
                     )
                 } else {
@@ -860,6 +894,33 @@ struct Checkerboard: View {
                 }
             }
             context.fill(path, with: .color(Color(white: 0.86)))
+        }
+    }
+}
+
+private extension LayerBlendMode {
+    /// How `adjustLayers` in Shaders.metal knows the mode.
+    var adjustmentShaderMode: Int {
+        if let custom = BlendModes.Custom(self) { return custom.rawValue }
+        switch self {
+        case .multiply: return 101
+        case .screen: return 102
+        case .overlay: return 103
+        case .darken: return 104
+        case .lighten: return 105
+        case .colorDodge: return 106
+        case .colorBurn: return 107
+        case .softLight: return 108
+        case .hardLight: return 109
+        case .difference: return 110
+        case .exclusion: return 111
+        case .hue: return 112
+        case .saturation: return 113
+        case .color: return 114
+        case .luminosity: return 115
+        case .plusDarker: return 116
+        case .plusLighter: return 117
+        default: return 100
         }
     }
 }

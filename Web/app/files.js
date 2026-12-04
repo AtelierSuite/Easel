@@ -19,6 +19,9 @@ const DOCUMENT_TYPES = {
   "image/bmp": [".bmp"],
 };
 
+/** The longest side the engine keeps a picture at, as `Bitmap.maximumDimension`. */
+const MAX_SIDE = 8192;
+
 const ENGINE_READS = new Set(["psd", "psb", "pxd", "easel", "zip", "png", "jpg", "jpeg", "gif"]);
 
 const extension = (name) => (name.includes(".") ? name.slice(name.lastIndexOf(".") + 1).toLowerCase() : "");
@@ -132,6 +135,12 @@ async function readChildren(directory, prefix, entries) {
   }
 }
 
+/** Whether a file is a picture rather than a layered document. */
+export function isPicture(file) {
+  const kind = extension(file.name);
+  return file.type.startsWith("image/") ? !["psd", "psb", "pxd", "easel", "zip"].includes(kind) : ["png", "jpg", "jpeg", "gif"].includes(kind);
+}
+
 /**
  * The bytes to hand the engine for a file: as they are where it reads the
  * format itself, or the browser's decoding of a picture.
@@ -139,9 +148,44 @@ async function readChildren(directory, prefix, entries) {
 export async function bytesForEngine(file) {
   const kind = extension(file.name);
   if (ENGINE_READS.has(kind) || (!file.type.startsWith("image/") && !["heic", "heif", "webp", "tif", "tiff", "avif", "bmp"].includes(kind))) {
-    return new Uint8Array(await file.arrayBuffer());
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    // A picture larger than the engine keeps is shrunk by the browser, rather than decoded whole in the engine's memory.
+    const size = pictureSize(bytes);
+    if (size && Math.max(size.width, size.height) > MAX_SIDE) return decodePicture(file, size);
+    return bytes;
   }
   return decodePicture(file);
+}
+
+/** A PNG's or JPEG's size from its header, or null. */
+export function pictureSize(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.length >= 24 && view.getUint32(0) === 0x89504e47 && view.getUint32(12) === 0x49484452) {
+    return { width: view.getUint32(16), height: view.getUint32(20) };
+  }
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  let at = 2;
+  while (at + 9 < bytes.length) {
+    if (bytes[at] !== 0xff) return null;
+    const marker = bytes[at + 1];
+    if (marker === 0xff) {
+      at += 1;
+      continue;
+    }
+    const length = view.getUint16(at + 2);
+    // Start of frame, any kind but the DHT, JPG and DAC markers among them.
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      return { width: view.getUint16(at + 7), height: view.getUint16(at + 5) };
+    }
+    at += 2 + length;
+  }
+  return null;
+}
+
+/** The size a picture is decoded at: no side past what the engine keeps. */
+function fitted({ width, height }) {
+  const scale = Math.min(1, MAX_SIDE / Math.max(width, height));
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
 
 /** The key the engine finds a picture by: its length and FNV-1a hash, as DecodedPictures works it out. */
@@ -206,10 +250,23 @@ export async function picturesInside(bytes) {
 }
 
 /** A picture decoded by the browser, behind the header the engine reads as raw pixels. */
-export async function decodePicture(blob) {
+export async function decodePicture(blob, size = null) {
   let picture;
   try {
-    const bitmap = await createImageBitmap(blob, { premultiplyAlpha: "none", colorSpaceConversion: "default" });
+    const options = { premultiplyAlpha: "none", colorSpaceConversion: "default" };
+    let bitmap;
+    if (size && Math.max(size.width, size.height) > MAX_SIDE) {
+      const target = fitted(size);
+      bitmap = await createImageBitmap(blob, { ...options, resizeWidth: target.width, resizeHeight: target.height, resizeQuality: "high" });
+    } else {
+      bitmap = await createImageBitmap(blob, options);
+      if (Math.max(bitmap.width, bitmap.height) > MAX_SIDE) {
+        const target = fitted(bitmap);
+        const whole = bitmap;
+        bitmap = await createImageBitmap(whole, { ...options, resizeWidth: target.width, resizeHeight: target.height, resizeQuality: "high" });
+        whole.close();
+      }
+    }
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
     const context = canvas.getContext("2d");
     context.drawImage(bitmap, 0, 0);

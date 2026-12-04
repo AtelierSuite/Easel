@@ -23,6 +23,8 @@ const ICONS = {
   more: icon('<circle cx="3.5" cy="8" r="1.2" fill="currentColor"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><circle cx="12.5" cy="8" r="1.2" fill="currentColor"/>'),
   lock: icon('<rect x="3.5" y="7" width="9" height="7" rx="1" fill="currentColor"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor"/>'),
   clipped: icon('<path d="M4 2.5v6.5h7M8.5 6.5L11 9l-2.5 2.5" fill="none" stroke="currentColor"/>'),
+  effects: icon('<path d="M8 1.5l1.6 4.9 4.9 1.6-4.9 1.6L8 14.5l-1.6-4.9L1.5 8l4.9-1.6z" fill="none" stroke="currentColor"/>'),
+  filters: icon('<circle cx="6" cy="6" r="3.5" fill="none" stroke="currentColor"/><circle cx="10" cy="6" r="3.5" fill="none" stroke="currentColor"/><circle cx="8" cy="10" r="3.5" fill="none" stroke="currentColor"/>'),
   mask: icon('<rect x="1.5" y="2.5" width="13" height="11" rx="1" fill="none" stroke="currentColor"/><circle cx="8" cy="8" r="3.5" fill="currentColor"/>'),
 };
 
@@ -193,6 +195,8 @@ export class LayersInspector {
       <canvas class="app__thumbnail${selected && !editing && row.type !== "adjustment" ? " is-target" : ""}" width="48" height="48" aria-hidden="true"></canvas>
       ${mask}
       <span class="app__layer-text"><span class="app__layer-name">${escapeHTML(row.name)}</span>${detail}</span>
+      ${row.effects ? `<span class="app__layer-state" title="${escapeHTML(t("Panel.Effects.Title"))}">${ICONS.effects}</span>` : ""}
+      ${row.filters ? `<span class="app__layer-state" title="${escapeHTML(t("Panel.Filters.Title"))}">${ICONS.filters}</span>` : ""}
       ${lock}
       ${kind ? `<span class="app__layer-kind">${ICONS[kind]}</span>` : ""}`;
     const cached = this.window.thumbnails.get(row.id);
@@ -636,6 +640,7 @@ export class LayersInspector {
   key(event) {
     const rows = this.info?.rows ?? [];
     const index = rows.findIndex((row) => row.id === this.window.selected);
+    if ((event.key === " " || event.key === "Enter") && event.target.closest("button")) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const next = rows[Math.min(Math.max(index + (event.key === "ArrowDown" ? 1 : -1), 0), rows.length - 1)];

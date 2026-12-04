@@ -99,16 +99,17 @@ export class TextHost {
     const tokens = [];
     let offset = 0;
     fragments.forEach((fragment, index) => {
-      for (const part of fragment.text.split(/(\n|\s+)/)) {
+      for (const part of fragment.text.split(/(\r?\n|[^\S\n]+)/)) {
         if (!part) continue;
-        if (part === "\n") tokens.push({ fragment: index, start: offset, length: 1, newline: true });
+        if (/^\r?\n$/.test(part)) tokens.push({ fragment: index, start: offset, length: part.length, newline: true });
         else tokens.push({ fragment: index, start: offset, length: part.length, text: part, space: /^\s+$/.test(part) });
         offset += part.length;
       }
     });
     const lines = [];
     let line = { pieces: [], width: 0, ascent: 0, descent: 0 };
-    const finish = () => {
+    const finish = (wrapped = false) => {
+      line.wrapped = wrapped;
       // Spaces at the end of a broken line don't count towards its width.
       while (line.pieces.length && line.pieces[line.pieces.length - 1].space) {
         const last = line.pieces.pop();
@@ -131,7 +132,7 @@ export class TextHost {
       }
       const fragment = fragments[token.fragment];
       const m = this.measure(fragment, token.text);
-      if (width && line.width + m.width > width && line.pieces.some((p) => !p.space) && !token.space) finish();
+      if (width && line.width + m.width > width && line.pieces.some((p) => !p.space) && !token.space) finish(true);
       if (token.space && !line.pieces.length && lines.length && width) continue;
       line.pieces.push({ fragment: token.fragment, start: token.start, length: token.length, x: line.width, width: m.width, space: token.space });
       line.width += m.width;
@@ -148,18 +149,28 @@ export class TextHost {
       y += height;
       const free = Math.max(0, boxWidth - l.width);
       const x = align === "center" ? free / 2 : align === "right" ? free : 0;
+      // A justified line spreads its free width between the spaces after its first word; the last line of a paragraph doesn't.
+      const firstWord = l.pieces.findIndex((p) => !p.space);
+      const gaps = align === "justify" && l.wrapped && firstWord >= 0 ? l.pieces.filter((p, i) => p.space && i > firstWord).length : 0;
+      const extra = gaps ? free / gaps : 0;
       // Neighbouring pieces of one fragment become one.
       const pieces = [];
-      for (const piece of l.pieces) {
+      let shift = 0;
+      let split = false;
+      l.pieces.forEach((piece, i) => {
+        const left = piece.x + shift + x;
+        const widen = extra && piece.space && i > firstWord ? extra : 0;
         const last = pieces[pieces.length - 1];
-        if (last && last.fragment === piece.fragment && last.start + last.length === piece.start) {
+        if (last && !split && last.fragment === piece.fragment && last.start + last.length === piece.start) {
           last.length += piece.length;
-          last.width = piece.x + piece.width - last.x;
+          last.width = left + piece.width + widen - last.x;
         } else {
-          pieces.push({ fragment: piece.fragment, start: piece.start, length: piece.length, x: piece.x + x, width: piece.width });
+          pieces.push({ fragment: piece.fragment, start: piece.start, length: piece.length, x: left, width: piece.width + widen });
         }
-      }
-      return { x, baseline, ascent: l.ascent, descent: l.descent, width: l.width, pieces };
+        shift += widen;
+        split = widen > 0;
+      });
+      return { x, baseline, ascent: l.ascent, descent: l.descent, width: l.width + shift, pieces };
     });
     return { width: Math.max(0, ...lines.map((l) => l.width)), height: y, lines: result };
   }

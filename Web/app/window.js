@@ -4,7 +4,7 @@
 import { attachMenuBar, attachToolbarOverflow, openMenu } from "../design/menus.js";
 import { dismissSheet } from "../design/sheets.js";
 import { t, language } from "./i18n.js";
-import { chooseFile, choosePackage, droppedDocument, bytesForEngine, picturesInside, readHandle, saveFile } from "./files.js";
+import { chooseFile, choosePackage, droppedDocument, bytesForEngine, decodePicture, isPicture, picturesInside, readHandle, saveFile } from "./files.js";
 import * as storage from "./storage.js";
 import { Tools } from "./tools.js";
 import { GPUCanvas } from "./canvas.js";
@@ -62,6 +62,7 @@ export class EaselWindow {
     this.renderToken = 0;
     this.thumbnails = new Map();
     this.build();
+    engine.addEventListener("fatal", () => this.crashed());
   }
 
   // ------------------------------------------------------------ Building
@@ -216,8 +217,9 @@ export class EaselWindow {
   exportItems() {
     return [
       { label: t("Export.PNG"), action: () => this.export("png") },
-      { label: t("Export.JPEG"), action: () => this.export("jpeg") },
+      { label: t("Export.JPEG"), action: () => this.exportJPEG() },
       { label: t("Export.PSD"), action: () => this.export("psd") },
+      { label: t("Web.Export.PSB"), action: () => this.export("psb") },
       { label: t("Export.SVG"), action: () => this.export("svg") },
       { label: t("Export.Easel"), action: () => this.export("easel") },
     ];
@@ -336,7 +338,13 @@ export class EaselWindow {
 
   /** Opens a file, remembering it in Open Recent by its handle, or else by a copy of it. */
   async openFile(file, { handle = null, record = null } = {}) {
-    const copy = handle || record?.kept ? null : new Uint8Array(await file.arrayBuffer());
+    let copy = null;
+    try {
+      if (!handle && !record?.kept) copy = new Uint8Array(await file.arrayBuffer());
+    } catch (error) {
+      this.alert(t("Web.Error.Open %@ %@", file.name, error.message));
+      return;
+    }
     await this.load(async () => {
       let bytes;
       try {
@@ -344,7 +352,14 @@ export class EaselWindow {
       } catch {
         throw new Error(t("Web.Error.Picture"));
       }
-      return this.openInEngine({ name: file.name }, bytes);
+      try {
+        return await this.openInEngine({ name: file.name }, bytes);
+      } catch (error) {
+        // A picture the engine's decoder rejects, such as a 12-bit JPEG, may still be one the browser reads.
+        const decoded = error.fatal || !isPicture(file) ? null : await decodePicture(file).catch(() => null);
+        if (!decoded) throw error;
+        return this.openInEngine({ name: file.name }, decoded);
+      }
     }, file.name, { handle, bytes: copy, record });
   }
 
@@ -477,16 +492,58 @@ export class EaselWindow {
     form.querySelector("#new-width").select();
   }
 
-  async export(format) {
+  /** Asks for a JPEG's quality, remembering the last one chosen, then exports. */
+  exportJPEG() {
+    if (this.doc === null) return;
+    let quality = 92;
+    try {
+      quality = Number(localStorage.getItem("easel.jpegQuality")) || quality;
+    } catch {
+      // Storage may be unavailable; the default stands.
+    }
+    const backdrop = this.sheet(`
+      <form class="ds-sheet" role="dialog" aria-labelledby="jpeg-title">
+        <div class="ds-sheet__body">
+          <h2 class="ds-sheet__title" id="jpeg-title">${escapeHTML(t("Export.JPEG"))}</h2>
+          <div class="ds-form">
+            <label class="ds-form__label" for="jpeg-quality">${escapeHTML(t("ExportPreset.Quality"))}</label>
+            <div class="ds-slider"><input id="jpeg-quality" type="range" min="10" max="100" step="1" value="${quality}"><span class="ds-numeric app__setting-value">${quality}%</span></div>
+          </div>
+        </div>
+        <div class="ds-sheet__buttons">
+          <button class="ds-button" type="button" data-cancel>${escapeHTML(t("Common.Cancel"))}</button>
+          <button class="ds-button ds-button--primary" type="submit">${escapeHTML(t("Menu.Export"))}</button>
+        </div>
+      </form>`);
+    const form = backdrop.querySelector("form");
+    const input = form.querySelector("#jpeg-quality");
+    input.addEventListener("input", () => {
+      form.querySelector(".app__setting-value").textContent = `${input.value}%`;
+    });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const chosen = Number(input.value);
+      try {
+        localStorage.setItem("easel.jpegQuality", String(chosen));
+      } catch {
+        // Not remembered; nothing else depends on it.
+      }
+      dismissSheet(backdrop);
+      this.export("jpeg", { quality: chosen / 100 });
+    });
+    input.focus();
+  }
+
+  async export(format, options = {}) {
     if (this.doc === null) return;
     const kinds = {
-      png: ["png", "image/png"], jpeg: ["jpg", "image/jpeg"], psd: ["psd", "image/vnd.adobe.photoshop"],
+      png: ["png", "image/png"], jpeg: ["jpg", "image/jpeg"], psd: ["psd", "image/vnd.adobe.photoshop"], psb: ["psb", "image/vnd.adobe.photoshop"],
       svg: ["svg", "image/svg+xml"], easel: ["easel.zip", "application/zip"],
     };
     const [ext, type] = kinds[format];
     this.setBusy(t("Web.Exporting"));
     try {
-      const { payload } = await this.engine.call("export", { doc: this.doc, format });
+      const { payload } = await this.engine.call("export", { doc: this.doc, format, ...options });
       this.setBusy(null);
       await saveFile(payload, `${this.name}.${ext}`, type);
     } catch (error) {
@@ -905,10 +962,14 @@ export class EaselWindow {
     content.addEventListener("drop", async (event) => {
       event.preventDefault();
       this.root.classList.remove("is-dropping");
-      const dropped = await droppedDocument(event.dataTransfer);
-      if (!dropped) return;
-      if (dropped.file) await this.openFile(dropped.file, { handle: dropped.handle });
-      else await this.openPackageBytes(dropped.name, dropped.bytes);
+      try {
+        const dropped = await droppedDocument(event.dataTransfer);
+        if (!dropped) return;
+        if (dropped.file) await this.openFile(dropped.file, { handle: dropped.handle });
+        else await this.openPackageBytes(dropped.name, dropped.bytes);
+      } catch (error) {
+        this.alert(error.message);
+      }
     });
   }
 
@@ -917,7 +978,12 @@ export class EaselWindow {
     if (!("launchQueue" in window)) return;
     window.launchQueue.setConsumer(async (params) => {
       const handle = params.files?.[0];
-      if (handle) await this.openFile(await handle.getFile(), { handle });
+      if (!handle) return;
+      try {
+        await this.openFile(await handle.getFile(), { handle });
+      } catch (error) {
+        this.alert(t("Web.Error.Open %@ %@", handle.name, error.message));
+      }
     });
   }
 
@@ -938,7 +1004,27 @@ export class EaselWindow {
     return backdrop;
   }
 
+  /** Once the engine has trapped nothing more can be done but reload. */
+  crashed() {
+    if (this.hasCrashed) return;
+    this.hasCrashed = true;
+    this.setBusy(null);
+    for (const sheet of this.root.querySelectorAll(".ds-sheet-backdrop")) sheet.remove();
+    const backdrop = this.sheet(`
+      <div class="ds-sheet ds-alert" role="alertdialog" aria-labelledby="crash-message">
+        <div class="ds-sheet__body">
+          <svg class="ds-alert__icon" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 30 28H2z"/><path d="M16 11v9M16 23v2" stroke="var(--ds-layer-01)" stroke-width="2.5" stroke-linecap="round"/></svg>
+          <div><p class="ds-sheet__message" id="crash-message">${escapeHTML(t("Web.Error.Crashed"))}</p></div>
+        </div>
+        <div class="ds-sheet__buttons"><button class="ds-button ds-button--primary" type="button" data-reload>${escapeHTML(t("Web.Common.Reload"))}</button></div>
+      </div>`);
+    const reload = backdrop.querySelector("[data-reload]");
+    reload.addEventListener("click", () => location.reload());
+    reload.focus();
+  }
+
   alert(message) {
+    if (this.hasCrashed) return;
     const backdrop = this.sheet(`
       <div class="ds-sheet ds-alert" role="alertdialog" aria-labelledby="alert-message">
         <div class="ds-sheet__body">

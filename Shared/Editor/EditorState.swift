@@ -21,6 +21,21 @@ final class EditorState {
     var tool: Tool = .brush {
         didSet { toolDidChange(from: oldValue) }
     }
+    /// The tool in hand before a tablet pen was turned over to its eraser end.
+    @ObservationIgnored private var toolBeforeEraserTip: Tool?
+
+    /// Takes up the eraser while a tablet pen's eraser end is near the
+    /// tablet, and puts the tool back when the pen is turned over again.
+    func useEraserTip(_ isEraser: Bool) {
+        if isEraser {
+            guard tool != .eraser else { return }
+            toolBeforeEraserTip = tool
+            tool = .eraser
+        } else if let previous = toolBeforeEraserTip {
+            toolBeforeEraserTip = nil
+            if tool == .eraser { tool = previous }
+        }
+    }
     var activeLayerID: Layer.ID? {
         didSet {
             if activeLayerID != oldValue {
@@ -271,7 +286,9 @@ final class EditorState {
     /// The picture being edited. Kept here as well as in the host's binding:
     /// a document's binding hands back its old value until the next update,
     /// so an edit that reads straight after another would undo it.
-    private(set) var composition: Composition = .blank()
+    private(set) var composition: Composition = .blank() {
+        didSet { dropUnusedPreviews() }
+    }
     /// Hands each edit on to the host, which keeps or saves it.
     @ObservationIgnored private var publish: (Composition) -> Void = { _ in /* Replaced on attach. */ }
     /// What was handed to the host lately, newest last. A document reports
@@ -594,6 +611,19 @@ final class EditorState {
                 dropLandedStrokes()
             }
             filteringLayers.remove(layerID)
+        }
+    }
+
+    /// Lets go of the filtered and styled copies of layers that are gone or
+    /// no longer have filters or effects.
+    private func dropUnusedPreviews() {
+        guard !filteredDisplay.isEmpty || !styledDisplay.isEmpty else { return }
+        let layers = Dictionary(composition.layers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for id in filteredDisplay.keys where layers[id]?.hasActiveFilters != true {
+            filteredDisplay[id] = nil
+        }
+        for id in styledDisplay.keys where layers[id]?.isStyled != true {
+            styledDisplay[id] = nil
         }
     }
 

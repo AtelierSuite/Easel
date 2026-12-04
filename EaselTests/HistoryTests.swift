@@ -57,6 +57,31 @@ struct HistoryTests {
         after.layers[1].opacity = 0.5
         #expect(!EditScope(from: before, to: after).coalesces)
     }
+
+    @Test func largeCanvasesKeepFewerSteps() {
+        let gigabytes: UInt64 = 8 << 30
+        #expect(CompositionHistory.levels(for: CGSize(width: 1000, height: 1000), memory: gigabytes) == CompositionHistory.levels)
+        #expect(CompositionHistory.levels(for: CGSize(width: 4000, height: 3000), memory: gigabytes) == 22)
+        #expect(CompositionHistory.levels(for: CGSize(width: 16000, height: 16000), memory: gigabytes) == 3)
+    }
+
+    @Test func adjustmentAndFillSlidersCoalesce() {
+        var before = Composition.blank(size: CGSize(width: 10, height: 10))
+        before.layers[0].adjustment = LayerFilter(kind: .levels)
+        var adjusted = before
+        adjusted.layers[0].adjustment?.amount = 0.3
+        #expect(EditScope(from: before, to: adjusted).kind == .adjustment)
+        #expect(EditScope(from: before, to: adjusted).coalesces)
+
+        var filled = before
+        filled.layers[0].fillOpacity = 0.4
+        #expect(EditScope(from: before, to: filled).kind == .fill)
+        #expect(EditScope(from: before, to: filled).coalesces)
+
+        var removed = before
+        removed.layers[0].adjustment = nil
+        #expect(!EditScope(from: before, to: removed).coalesces)
+    }
 }
 
 @MainActor

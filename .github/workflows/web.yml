@@ -14,9 +14,9 @@ name: Web
 on:
   push:
     branches: [main]
-    paths: ["Web/**", "Paintbrush/**", ".github/workflows/web.yml"]
+    paths: ["Web/**", "Paintbrush/**", "Shared/Support/Localizable.xcstrings", ".github/workflows/web.yml"]
   pull_request:
-    paths: ["Web/**", "Paintbrush/**", ".github/workflows/web.yml"]
+    paths: ["Web/**", "Paintbrush/**", "Shared/Support/Localizable.xcstrings", ".github/workflows/web.yml"]
   workflow_dispatch:
 
 concurrency:
