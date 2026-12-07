@@ -425,21 +425,28 @@ class MoveTool {
   options() {
     const row = this.tools.window.selectedRow();
     if (!row) return "";
-    const layer = row.kind === "layer";
+    return this.placementOptions(row) + action("align", "Align.Title");
+  }
+
+  /** Flipping, turning, scaling, fitting and resetting, which Transform's 2D mode shows too. */
+  placementOptions(row) {
     return action("flipHorizontal", "Options.FlipHorizontal") + action("flipVertical", "Options.FlipVertical") + action("rotate", "Options.RotateLayer")
-      + (layer
+      + (row.kind === "layer"
         ? slider("scale", "Options.Scale", 1, 400, Math.round((row.scale ?? 1) * 100), "%")
           + slider("rotation", "Options.Rotation", -180, 180, Math.round(row.rotation ?? 0), "°")
           + action("fit", "Options.FitToCanvas") + action("reset", "Options.ResetTransform")
-        : "")
-      + action("align", "Align.Title");
+        : "");
   }
 
-  bind(element) {
+  bindPlacement(element) {
     bindOptions(element, (key, value) => {
       clearTimeout(this.placing);
       this.placing = setTimeout(() => this.place({ action: key, value: key === "scale" ? value / 100 : value }), 150);
     });
+  }
+
+  bind(element) {
+    this.bindPlacement(element);
     bindActions(element, (name, button) => {
       if (name !== "align") return this.place({ action: name });
       const group = this.tools.window.selectedRow()?.kind === "group";
@@ -945,13 +952,91 @@ function warpPoint(points, u, v) {
   return projective(points, u, v);
 }
 
-const TRANSFORM_MODES = [["distort", "Transform.Distort"], ["warp", "Transform.Warp"], ["cylinder", "Transform.Cylinder"]];
+const TRANSFORM_MODES = [["free", "Transform.Free"], ["distort", "Transform.Distort"], ["warp", "Transform.Warp"], ["cylinder", "Transform.Cylinder"]];
 
-/** Transform: drags the active layer's corners in perspective, a grid over it as a sheet, or round a cylinder. */
+const BOX_SIDES = [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]];
+const KNOB_OFFSET = 32;
+
+/** The 2D box round a layer placed by `p`: its centre, its turn, and how far it reaches along its own axes. */
+function placementBox(p) {
+  return { x: p.x, y: p.y, rotation: p.rotation, halfWidth: (Math.abs(p.scaleX) * p.width) / 2, halfHeight: (Math.abs(p.scaleY) * p.height) / 2 };
+}
+
+/** A point given along the box's axes, on the canvas. */
+function boxPoint(box, lx, ly) {
+  const c = Math.cos(box.rotation), s = Math.sin(box.rotation);
+  return { x: box.x + lx * c - ly * s, y: box.y + lx * s + ly * c };
+}
+
+/** A canvas offset measured along the box's axes. */
+function boxLocal(box, dx, dy) {
+  const c = Math.cos(box.rotation), s = Math.sin(box.rotation);
+  return { x: dx * c + dy * s, y: -dx * s + dy * c };
+}
+
+function boxHandle(box, [sx, sy]) {
+  return boxPoint(box, sx * box.halfWidth, sy * box.halfHeight);
+}
+
+function boxContains(box, point) {
+  const local = boxLocal(box, point.x - box.x, point.y - box.y);
+  return Math.abs(local.x) <= box.halfWidth && Math.abs(local.y) <= box.halfHeight;
+}
+
+/** The layer's pixels to the canvas, as LayerTransform.affineTransform: [a, b, c, d, tx, ty]. */
+function placementMatrix(p) {
+  const cos = Math.cos(p.rotation), sin = Math.sin(p.rotation);
+  const a = cos * p.scaleX, b = sin * p.scaleX, c = -sin * p.scaleY, d = cos * p.scaleY;
+  return [a, b, c, d, p.x - (a * p.width) / 2 - (c * p.height) / 2, p.y - (b * p.width) / 2 - (d * p.height) / 2];
+}
+
+/** `m` after `n`. */
+function concatMatrix(m, n) {
+  return [
+    m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1],
+    m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3],
+    m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5],
+  ];
+}
+
+function invertMatrix([a, b, c, d, e, f]) {
+  const det = a * d - b * c;
+  return [d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det];
+}
+
+/** The placement with the box's `side` pulled `moved` along its axes; the other side, or with Option the centre, stays. */
+function resizedPlacement(origin, box, [sx, sy], moved, { free, fromCenter }) {
+  const handle = { x: sx * box.halfWidth + moved.x, y: sy * box.halfHeight + moved.y };
+  const anchor = fromCenter ? { x: 0, y: 0 } : { x: -sx * box.halfWidth, y: -sy * box.halfHeight };
+  const minimum = 0.5;
+  let halfWidth = box.halfWidth, halfHeight = box.halfHeight;
+  if (sx && sy && !free) {
+    // A corner keeps the layer's proportions, following the pointer along the diagonal.
+    const diagonal = { x: sx * box.halfWidth - anchor.x, y: sy * box.halfHeight - anchor.y };
+    const length = diagonal.x ** 2 + diagonal.y ** 2;
+    if (!length) return origin;
+    const ratio = ((handle.x - anchor.x) * diagonal.x + (handle.y - anchor.y) * diagonal.y) / length;
+    const factor = Math.max(ratio, minimum / Math.max(Math.min(box.halfWidth, box.halfHeight), minimum));
+    halfWidth *= factor;
+    halfHeight *= factor;
+  } else {
+    const span = fromCenter ? 1 : 2;
+    if (sx) halfWidth = Math.max((sx * (handle.x - anchor.x)) / span, minimum);
+    if (sy) halfHeight = Math.max((sy * (handle.y - anchor.y)) / span, minimum);
+  }
+  const center = boxPoint(box, fromCenter || !sx ? 0 : anchor.x + sx * halfWidth, fromCenter || !sy ? 0 : anchor.y + sy * halfHeight);
+  return {
+    ...origin, x: center.x, y: center.y,
+    scaleX: origin.width > 0 ? (Math.sign(origin.scaleX) || 1) * ((halfWidth * 2) / origin.width) : origin.scaleX,
+    scaleY: origin.height > 0 ? (Math.sign(origin.scaleY) || 1) * ((halfHeight * 2) / origin.height) : origin.scaleY,
+  };
+}
+
+/** Transform: moves, sizes and turns the active layer in 2D, or drags its corners in perspective, a grid over it as a sheet, or round a cylinder. */
 class TransformTool {
   constructor(tools) {
     this.tools = tools;
-    this.mode = "distort";
+    this.mode = "free";
     this.draft = null;
     this.preview = null;
     this.drawing = null;
@@ -962,23 +1047,35 @@ class TransformTool {
     return this.tools.window;
   }
 
+  get isFree() {
+    return this.mode === "free";
+  }
+
   get isChanged() {
     const draft = this.draft;
+    if (this.isFree) return false;
     return Boolean(draft) && (draft.points.length === 5 || draft.points.some((p, i) => Math.abs(p.x - draft.original[i].x) > 0.01 || Math.abs(p.y - draft.original[i].y) > 0.01));
   }
 
   options() {
+    const modes = TRANSFORM_MODES.map(([id, label]) => action(id, label, this.mode === id)).join("");
+    if (this.isFree) {
+      const row = this.window.selectedRow();
+      return modes + (row?.kind === "layer" && row.type !== "adjustment" ? this.tools.tools.move.placementOptions(row) : "");
+    }
     const changed = this.isChanged;
     const disabled = (button) => (changed ? button : button.replace("<button", "<button disabled"));
-    return TRANSFORM_MODES.map(([id, label]) => action(id, label, this.mode === id)).join("")
-      + disabled(action("reset", "Transform.Reset")) + disabled(action("apply", "Transform.Apply"));
+    return modes + disabled(action("reset", "Transform.Reset")) + disabled(action("apply", "Transform.Apply"));
   }
 
   bind(element) {
+    const move = this.tools.tools.move;
+    if (this.isFree) move.bindPlacement(element);
     bindActions(element, (name) => {
-      if (name === "apply") this.apply();
+      if (TRANSFORM_MODES.some(([id]) => id === name)) this.setMode(name);
+      else if (this.isFree) move.place({ action: name });
+      else if (name === "apply") this.apply();
       else if (name === "reset") this.reset();
-      else this.setMode(name);
     });
   }
 
@@ -993,6 +1090,7 @@ class TransformTool {
   }
 
   changed() {
+    if (this.free) return;
     if (this.draft && this.draft.layer === this.window.selected && this.isChanged) return;
     this.load();
   }
@@ -1010,7 +1108,7 @@ class TransformTool {
         doc: window.doc, layer, action: "handles", mode: this.mode, ...(points ? { points: points.flatMap((p) => [p.x, p.y]) } : {}),
       });
       const pairs = (flat) => flat.reduce((list, value, i) => (i % 2 ? list.at(-1).y = value : list.push({ x: value, y: 0 }), list), []);
-      this.draft = { layer, points: pairs(response.points), original: pairs(response.original) };
+      this.draft = { layer, points: pairs(response.points), original: pairs(response.original), placement: response.placement };
       if (!points) this.clearPreview();
       else this.requestPreview();
     } catch {
@@ -1022,8 +1120,10 @@ class TransformTool {
 
   setMode(mode) {
     if (mode === this.mode) return;
+    const keep = this.isChanged ? this.draft.points : null;
     this.mode = mode;
-    this.load(this.isChanged ? this.draft.points : null);
+    if (this.isFree) this.clearPreview();
+    this.load(this.isFree ? null : keep);
   }
 
   /** Warp's eight handles round its box, which scale the grid from the opposite side. */
@@ -1051,9 +1151,13 @@ class TransformTool {
     return [index, row * 4 + nextColumn, nextRow * 4 + column, nextRow * 4 + nextColumn];
   }
 
-  begin(point) {
+  begin(point, event) {
     const draft = this.draft;
     if (!draft || this.window.selectedRow()?.groupLocked) return;
+    if (this.isFree) {
+      this.beginFree(point, event);
+      return;
+    }
     const reach = 30 / this.window.zoom;
     const distance = (p) => Math.hypot(p.x - point.x, p.y - point.y);
     const all = draft.points.map((origin, index) => ({ index, origin }));
@@ -1073,6 +1177,10 @@ class TransformTool {
   }
 
   update(points) {
+    if (this.free) {
+      this.updateFree(points.at(-1));
+      return;
+    }
     const drag = this.drawing, draft = this.draft;
     if (!drag || !draft) return;
     const p = points.at(-1), dx = p.x - drag.start.x, dy = p.y - drag.start.y;
@@ -1099,12 +1207,22 @@ class TransformTool {
   }
 
   end() {
+    if (this.free) {
+      this.endFree();
+      return;
+    }
     if (!this.drawing) return;
     this.drawing = null;
     this.tools.renderOptions();
   }
 
   cancel() {
+    if (this.free) {
+      this.free = null;
+      this.window.canvasView?.placeActive(null);
+      this.show();
+      return;
+    }
     const drag = this.drawing;
     this.drawing = null;
     if (!drag || !this.draft) return;
@@ -1151,8 +1269,90 @@ class TransformTool {
     this.window.canvasView?.hideActive(false);
   }
 
+  // ---------------------------------------------------------- 2D
+
+  /** The layer's placement as it shows now: mid-drag, where the drag has it. */
+  get placement() {
+    return this.free?.placement ?? this.draft?.placement ?? null;
+  }
+
+  beginFree(point, event) {
+    const origin = this.draft.placement;
+    if (!origin) return;
+    const box = placementBox(origin), zoom = this.window.zoom;
+    const reach = 22 / zoom;
+    const distance = (p) => Math.hypot(p.x - point.x, p.y - point.y);
+    const inside = boxContains(box, point);
+    // Inside a small box, the handles leave room in the middle to move it by.
+    const handleReach = inside ? Math.min(reach, Math.min(box.halfWidth, box.halfHeight) / 2) : reach;
+    const nearest = BOX_SIDES.reduce((best, side) => (!best || distance(boxHandle(box, side)) < distance(boxHandle(box, best)) ? side : best), null);
+    let kind;
+    if (distance(boxPoint(box, 0, -box.halfHeight - KNOB_OFFSET / zoom)) <= reach) kind = "rotate";
+    else if (distance(boxHandle(box, nearest)) <= handleReach) kind = "resize";
+    else kind = inside ? "move" : "rotate";
+    this.free = {
+      kind, side: nearest, start: point, origin, box, placement: origin,
+      shift: Boolean(event?.shiftKey), option: Boolean(event?.altKey),
+    };
+  }
+
+  updateFree(point) {
+    const drag = this.free;
+    const { origin, box, start } = drag;
+    let placement = origin;
+    if (drag.kind === "move") {
+      placement = { ...origin, x: origin.x + point.x - start.x, y: origin.y + point.y - start.y };
+    } else if (drag.kind === "rotate") {
+      let angle = origin.rotation + Math.atan2(point.y - box.y, point.x - box.x) - Math.atan2(start.y - box.y, start.x - box.x);
+      if (drag.shift) angle = Math.round(angle / (Math.PI / 12)) * (Math.PI / 12);
+      placement = { ...origin, rotation: Math.atan2(Math.sin(angle), Math.cos(angle)) };
+    } else {
+      const moved = boxLocal(box, point.x - start.x, point.y - start.y);
+      placement = resizedPlacement(origin, box, drag.side, moved, { free: drag.shift, fromCenter: drag.option });
+    }
+    drag.placement = placement;
+    this.window.canvasView?.placeActive(concatMatrix(placementMatrix(placement), invertMatrix(placementMatrix(origin))));
+    this.show();
+  }
+
+  async endFree() {
+    const drag = this.free;
+    const { placement, origin } = drag;
+    if (placement === origin) {
+      this.free = null;
+      return;
+    }
+    const done = await this.tools.tools.move.place({
+      action: "set", x: placement.x, y: placement.y, scaleX: placement.scaleX, scaleY: placement.scaleY, rotation: placement.rotation,
+    });
+    if (this.free === drag) this.free = null;
+    if (!done) this.window.canvasView?.placeActive(null);
+    this.load();
+  }
+
+  showFree() {
+    const window = this.window, placement = this.placement;
+    if (!placement) {
+      window.draft();
+      return;
+    }
+    const box = placementBox(placement);
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map((side) => boxHandle(box, side));
+    const top = boxHandle(box, [0, -1]), knob = boxPoint(box, 0, -box.halfHeight - KNOB_OFFSET / window.zoom);
+    const radius = 7 / window.zoom;
+    window.draft(
+      `<path class="app__draft-line" d="${polyline([...corners, corners[0]])}${polyline([top, knob])}"/>`
+      + BOX_SIDES.map((side) => handle(window, boxHandle(box, side))).join("")
+      + `<circle class="app__draft-handle" cx="${number(knob.x)}" cy="${number(knob.y)}" r="${number(radius)}"/>`,
+    );
+  }
+
   show() {
     const draft = this.draft, window = this.window;
+    if (this.isFree && window.info) {
+      this.showFree();
+      return;
+    }
     if (!draft || !window.info) {
       window.draft();
       return;

@@ -2,6 +2,8 @@
 // (CanvasParts.swift), mixed with the engine's own blend formulas, and the
 // stroke being drawn shown inside the layer it lands on.
 
+const IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+
 const MODES = [
   "normal", "dissolve", "multiply", "darken", "colorBurn", "plusDarker", "darkerColor",
   "screen", "lighten", "colorDodge", "plusLighter", "lighterColor",
@@ -33,7 +35,7 @@ uniform int inkMode;
 uniform float inkOpacity;
 uniform bool bake;
 uniform vec2 canvasPixels;
-uniform vec2 shift;
+uniform mat3 placing;
 
 float lum(vec3 c) { return 0.3 * c.r + 0.59 * c.g + 0.11 * c.b; }
 vec3 clipColor(vec3 c) {
@@ -84,7 +86,7 @@ float dissolveThreshold(ivec2 p) {
 }
 
 void main() {
-  vec2 at = uv - shift;
+  vec2 at = (placing * vec3(uv, 1.0)).xy;
   vec4 s = all(greaterThanEqual(at, vec2(0.0))) && all(lessThanEqual(at, vec2(1.0))) ? texture(layer, at) : vec4(0.0);
   if (inkMode != 0) {
     float cover = texture(ink, uv).a * inkOpacity;
@@ -258,14 +260,29 @@ export class GPUCanvas {
       }
     });
     this.belowValid = false;
-    if (response.rendered.includes(this.activeIndex)) this.shift = null;
+    if (response.rendered.includes(this.activeIndex)) this.placing = null;
     this.draw();
   }
 
   /** Shows the layer being moved `dx`, `dy` picture pixels from where it is, until the engine's moved picture comes. */
   moveActive(dx, dy) {
-    const scale = this.scale ?? 1;
-    this.shift = [dx / scale / this.width, dy / scale / this.height];
+    this.placeActive(dx || dy ? [1, 0, 0, 1, dx, dy] : null);
+  }
+
+  /** Shows the layer taken by the affine `matrix` ([a, b, c, d, tx, ty], in picture pixels), until the engine's picture comes. */
+  placeActive(matrix) {
+    if (!matrix) {
+      this.placing = null;
+      this.draw();
+      return;
+    }
+    const [a, b, c, d, e, f] = matrix, det = a * d - b * c;
+    if (Math.abs(det) < 1e-12) return;
+    const width = this.width * (this.scale ?? 1), height = this.height * (this.scale ?? 1);
+    const ia = d / det, ib = -b / det, ic = -c / det, id = a / det;
+    const ie = (c * f - d * e) / det, iff = (b * e - a * f) / det;
+    // Each shown point reads the layer where the inverse takes it, in the texture's 0–1 coordinates.
+    this.placing = [ia, (ib * width) / height, 0, (ic * height) / width, id, 0, ie / width, iff / height, 1];
     this.draw();
   }
 
@@ -356,7 +373,7 @@ export class GPUCanvas {
     });
   }
 
-  pass(target, { backdrop = this.empty, layer, mode = 0, opacity = 1, inkMode = 0, inkOpacity = 1, bake = false, shift = [0, 0] }) {
+  pass(target, { backdrop = this.empty, layer, mode = 0, opacity = 1, inkMode = 0, inkOpacity = 1, bake = false, placing = IDENTITY }) {
     const gl = this.gl, program = this.mix, u = program.uniforms;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target, 0);
@@ -378,7 +395,7 @@ export class GPUCanvas {
     gl.uniform1f(u.inkOpacity, inkOpacity);
     gl.uniform1i(u.bake, bake ? 1 : 0);
     gl.uniform1i(u.flip, 0);
-    gl.uniform2f(u.shift, shift[0], shift[1]);
+    gl.uniformMatrix3fv(u.placing, false, placing);
     gl.uniform2f(u.canvasPixels, this.width * (this.scale ?? 1), this.height * (this.scale ?? 1));
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
@@ -416,7 +433,7 @@ export class GPUCanvas {
       this.pass(to, {
         backdrop: from, layer: part.texture, mode: Math.max(0, MODES.indexOf(part.blendMode)), opacity: index === active && this.hidden ? 0 : part.opacity,
         inkMode: inking ? (this.stroke.erase ? 2 : 1) : 0, inkOpacity: this.stroke?.opacity ?? 1,
-        shift: index === active && this.shift ? this.shift : [0, 0],
+        placing: index === active && this.placing ? this.placing : IDENTITY,
       });
       [from, to] = [to, from];
     }

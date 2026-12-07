@@ -30,7 +30,14 @@ enum Transforming {
         let corners = layer.corners
         let shape: WarpShape? = points(request).map { WarpShape(points: $0) } ?? layer.canvasWarp
         let handles = shape.map { points(of: $0, as: mode) } ?? WarpShape.points(for: mode, quad: corners)
-        return ["points": flat(handles), "original": flat(WarpShape.points(for: mode, quad: corners))]
+        let t = layer.transform
+        return [
+            "points": flat(handles), "original": flat(WarpShape.points(for: mode, quad: corners)),
+            "placement": [
+                "x": Double(t.position.x), "y": Double(t.position.y), "scaleX": t.scaleX, "scaleY": t.scaleY,
+                "rotation": t.rotation, "width": Double(layer.image.size.width), "height": Double(layer.image.size.height),
+            ],
+        ]
     }
 
     private static func points(of shape: WarpShape, as mode: TransformMode) -> [CGPoint] {

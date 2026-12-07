@@ -45,6 +45,12 @@ enum Arranging {
         case "rotation":
             let value = (request["value"] as? Double ?? 0) * .pi / 180
             change { t, _ in t.rotation = normalized(value) }
+        case "set":
+            // The Transform tool's 2D box: a whole placement at once.
+            let number = { (key: String) in request[key] as? Double }
+            guard let x = number("x"), let y = number("y"), let scaleX = number("scaleX"), let scaleY = number("scaleY"),
+                  let rotation = number("rotation"), scaleX != 0, scaleY != 0 else { return }
+            change { t, _ in t = LayerTransform(position: CGPoint(x: x, y: y), scaleX: scaleX, scaleY: scaleY, rotation: rotation) }
         case "reset": change { t, _ in t = LayerTransform(position: center) }
         case "fit":
             change { t, layer in
