@@ -153,6 +153,19 @@ final class Bridge {
             selections[documentID] = selection
             return describe(documentID).merging(result) { mine, _ in mine }
 
+        case "resize":
+            let documentID = try id(request)
+            let limit = Double(Bitmap.maximumDimension)
+            let size = CGSize(
+                width: max(1, min((request["width"] as? Double ?? 0).rounded(), limit)),
+                height: max(1, min((request["height"] as? Double ?? 0).rounded(), limit))
+            )
+            let result = try edit(request) { composition in
+                if request["canvas"] as? Bool == true { composition.resizeCanvas(to: size) } else { composition.resizeImage(to: size) }
+            }
+            selections[documentID] = nil
+            return describe(documentID).merging(result) { mine, _ in mine }
+
         case "hit":
             let composition = try document(request)
             let point = CGPoint(x: request["x"] as? Double ?? 0, y: request["y"] as? Double ?? 0)

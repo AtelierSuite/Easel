@@ -54,7 +54,7 @@ The app is published at [easel.atelier.ktgk.app](https://easel.atelier.ktgk.app)
 
 ## How it fits together
 
-- **Engine.** `engine/swift/Sources/EaselWasm` links Paintbrush into a WebAssembly reactor that exports a few C functions. Requests and responses are JSON, with file contents and pixels passed as raw bytes alongside.
+- **Engine.** `engine/swift/Sources/EaselBridge` puts Paintbrush behind a few C functions, which `EaselWasm` links into a WebAssembly reactor (and the Windows app into `EaselCore.dll`). Requests and responses are JSON, with file contents and pixels passed as raw bytes alongside.
 - **Paintbrush, unchanged.** `Sources/Paintbrush` is a link to `../Paintbrush`, compiled exactly as the Apple apps compile it. What it imports from Apple's SDK is supplied by modules of the same names in `Sources/Portable`, which implement only what Paintbrush uses:
   - `CoreGraphics`: bitmap contexts drawn in software (scanline polygons with 16 sample rows a pixel, every blend mode, clipping masks, transparency layers, shadows, gradients, mipmapped image drawing), paths with stroking and dashing, images, colours, `String(localized:)` over the page's string tables, and Foundation pieces WebAssembly lacks (`FileWrapper`).
   - `CoreImage`: an image is a recipe asked for regions, as in Core Image; contexts draw a tile at a time, in linear light. Every filter Paintbrush names is implemented.

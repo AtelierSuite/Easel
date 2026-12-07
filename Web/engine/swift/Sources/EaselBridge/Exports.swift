@@ -1,3 +1,4 @@
+import EaselHost
 import Foundation
 
 // The engine's whole interface to JavaScript: a C ABI with no dependencies.
@@ -44,8 +45,13 @@ public func easelCall(
 ) -> Int32 {
     let requestData = Data(bytes: request, count: Int(requestLength))
     let inputData = input.map { Data(bytes: $0, count: Int(inputLength)) }
+    #if os(WASI)
     // The engine runs on the one thread WebAssembly has, which is the main actor's.
     let (json, output) = MainActor.assumeIsolated { Bridge.shared.handle(requestData, payload: inputData) }
+    #else
+    // Windows calls from one engine thread of its own, never two at once.
+    let (json, output) = onEngineThread { Bridge.shared.handle(requestData, payload: inputData) }
+    #endif
     response.replace(with: json)
     payload.replace(with: output ?? Data())
     return 0
@@ -66,3 +72,15 @@ public func easelPayloadPointer() -> UnsafeMutableRawPointer? { payload.pointer 
 @_expose(wasm, "easel_payload_length")
 @_cdecl("easel_payload_length")
 public func easelPayloadLength() -> Int32 { Int32(payload.count) }
+
+#if !os(WASI)
+private func onEngineThread<T>(_ body: @MainActor () -> T) -> T {
+    withoutActuallyEscaping(body) { unsafeBitCast($0, to: (() -> T).self)() }
+}
+
+/// The host's text system, which the engine asks to lay out and draw type.
+@_cdecl("easel_set_text_host")
+public func easelSetTextHost(_ text: easel_host_text_function?, _ result: easel_host_result_function?) {
+    easel_host_install(text, result)
+}
+#endif
