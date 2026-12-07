@@ -192,29 +192,34 @@ struct ToolOptionsBar: View {
 
     // MARK: - Arranging
 
+    /// Flipping, turning, sizing and resetting the layer's placement.
+    @ViewBuilder private var placementButtons: some View {
+        GlassGroup(scrollsHorizontally: true) {
+            GlassIconButton(symbol: "arrow.left.and.right.righttriangle.left.righttriangle.right", label: "Options.FlipHorizontal") {
+                state.updateTransform { $0.scaleX = -$0.scaleX; $0.rotation = -$0.rotation }
+            }
+            GlassIconButton(symbol: "arrow.up.and.down.righttriangle.up.righttriangle.down", label: "Options.FlipVertical") {
+                state.updateTransform { $0.scaleY = -$0.scaleY; $0.rotation = -$0.rotation }
+            }
+            GlassIconButton(symbol: "rotate.right", label: "Options.RotateLayer") {
+                state.updateTransform { $0.rotation = Self.normalized($0.rotation + .pi / 2) }
+            }
+            TransformSettingsButton(state: state)
+        }
+        GlassGroup(scrollsHorizontally: true) {
+            GlassIconButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Options.FitToCanvas") {
+                state.fitLayerToCanvas()
+            }
+            GlassIconButton(symbol: "arrow.counterclockwise", label: "Options.ResetTransform") {
+                state.resetTransform()
+            }
+        }
+    }
+
     private var moveOptions: some View {
         let isLocked = state.isActiveLayerLocked
         return Group {
-            GlassGroup(scrollsHorizontally: true) {
-                GlassIconButton(symbol: "arrow.left.and.right.righttriangle.left.righttriangle.right", label: "Options.FlipHorizontal") {
-                    state.updateTransform { $0.scaleX = -$0.scaleX; $0.rotation = -$0.rotation }
-                }
-                GlassIconButton(symbol: "arrow.up.and.down.righttriangle.up.righttriangle.down", label: "Options.FlipVertical") {
-                    state.updateTransform { $0.scaleY = -$0.scaleY; $0.rotation = -$0.rotation }
-                }
-                GlassIconButton(symbol: "rotate.right", label: "Options.RotateLayer") {
-                    state.updateTransform { $0.rotation = Self.normalized($0.rotation + .pi / 2) }
-                }
-                TransformSettingsButton(state: state)
-            }
-            GlassGroup(scrollsHorizontally: true) {
-                GlassIconButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Options.FitToCanvas") {
-                    state.fitLayerToCanvas()
-                }
-                GlassIconButton(symbol: "arrow.counterclockwise", label: "Options.ResetTransform") {
-                    state.resetTransform()
-                }
-            }
+            placementButtons
             GlassGroup(scrollsHorizontally: true) {
                 GlassMenuButton(symbol: "align.horizontal.center", label: "Align.Title") {
                     Section(state.activeGroupID == nil ? "Align.ToCanvas" : "Align.ToEachOther") {
@@ -386,6 +391,10 @@ struct ToolOptionsBar: View {
         let draft = state.transformDraft
         return Group {
             GlassGroup(scrollsHorizontally: true) {
+                GlassIconButton(symbol: "square.resize", label: "Transform.Free", isOn: state.transformMode == .free) {
+                    state.setTransformMode(.free)
+                }
+                .accessibilityIdentifier("transform.free")
                 GlassIconButton(symbol: "perspective", label: "Transform.Distort", isOn: state.transformMode == .distort) {
                     state.setTransformMode(.distort)
                 }
@@ -396,16 +405,20 @@ struct ToolOptionsBar: View {
                     state.setTransformMode(.cylinder)
                 }
             }
-            GlassGroup(scrollsHorizontally: true) {
-                GlassIconButton(symbol: "xmark", label: "Transform.Reset") {
-                    state.resetTransformDraft()
+            if state.transformMode == .free {
+                placementButtons
+            } else {
+                GlassGroup(scrollsHorizontally: true) {
+                    GlassIconButton(symbol: "xmark", label: "Transform.Reset") {
+                        state.resetTransformDraft()
+                    }
+                    GlassIconButton(symbol: "checkmark", label: "Transform.Apply", isOn: true) {
+                        state.applyTransform()
+                    }
+                    .accessibilityIdentifier("applyTransform")
                 }
-                GlassIconButton(symbol: "checkmark", label: "Transform.Apply", isOn: true) {
-                    state.applyTransform()
-                }
-                .accessibilityIdentifier("applyTransform")
+                .disabled(!(draft?.isChanged ?? false))
             }
-            .disabled(!(draft?.isChanged ?? false))
         }
         .disabled(state.activeLayer.map { state.composition.isLocked($0) } ?? true)
     }

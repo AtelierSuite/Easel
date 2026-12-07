@@ -36,7 +36,7 @@ enum Transforming {
     private static func points(of shape: WarpShape, as mode: TransformMode) -> [CGPoint] {
         switch mode {
         case .warp: return (0..<16).map { shape.point(Double($0 % 4) / 3, Double($0 / 4) / 3) }
-        case .distort: return shape.corners
+        case .distort, .free: return shape.corners
         case .cylinder:
             if case .cylinder(let points) = shape { return points }
             return WarpShape.points(for: .cylinder, quad: shape.corners)

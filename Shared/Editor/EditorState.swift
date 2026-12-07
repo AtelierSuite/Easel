@@ -245,6 +245,7 @@ final class EditorState {
     /// The bent layer as it will look, canvas-aligned and shrunk.
     var transformPreview: LayerPreview?
     @ObservationIgnored var transformDrag: TransformDrag?
+    @ObservationIgnored var freeTransformDrag: FreeTransformDrag?
     @ObservationIgnored var transformPreviewTask: Task<Void, Never>?
 
     // MARK: View
@@ -975,7 +976,7 @@ final class EditorState {
             }
             nodesBegan(at: point)
         case .transform:
-            transformBegan(at: point)
+            transformBegan(at: point, modifiers: modifiers)
         case .shape:
             draftShape = ShapeSpec(
                 kind: shapeKind, start: point, end: point, isFilled: shapeIsFilled,
@@ -1247,6 +1248,7 @@ final class EditorState {
         draftStraighten = nil
         snapLines = []
         draggedGuide = nil
+        cancelFreeTransformDrag()
         if let drag = transformDrag, var draft = transformDraft {
             for handle in drag.handles { draft.points[handle.index] = handle.origin }
             transformDraft = draft

@@ -128,6 +128,9 @@ struct CanvasOverlay: View {
 
         if state.tool == .transform, let draft = state.transformDraft {
             drawTransform(draft, in: &context, transform: transform)
+        } else if state.tool == .transform, state.transformMode == .free, let layer = state.activeLayer,
+                  !layer.isAdjustment {
+            drawFreeTransform(FreeTransformBox(layer), in: &context, transform: transform)
         }
 
         if state.tool == .clone, let source = state.cloneSource {
@@ -283,6 +286,31 @@ struct CanvasOverlay: View {
             context.fill(knob, with: .color(.white))
             context.stroke(knob, with: .color(.accentColor), lineWidth: 2)
         }
+    }
+
+    /// The 2D box round the layer: eight handles to size it by and a knob
+    /// above to turn it.
+    private func drawFreeTransform(_ box: FreeTransformBox, in context: inout GraphicsContext, transform: CGAffineTransform) {
+        let scale = max(viewport.scale, 0.0001)
+        let corners = box.corners.map { $0.applying(transform) }
+        var outline = Path()
+        outline.addLines(corners)
+        outline.closeSubpath()
+        let top = box.handle((0, -1)).applying(transform)
+        let knob = box.rotationKnob(offset: FreeTransformBox.knobOffset / scale).applying(transform)
+        outline.move(to: top)
+        outline.addLine(to: knob)
+        context.stroke(outline, with: .color(.black.opacity(0.4)), lineWidth: 2.5)
+        context.stroke(outline, with: .color(.accentColor), lineWidth: 1.25)
+        for handle in TransformResizeHandle.all {
+            let center = box.handle(handle.side).applying(transform)
+            let square = Path(CGRect(x: center.x - 5, y: center.y - 5, width: 10, height: 10))
+            context.fill(square, with: .color(.white))
+            context.stroke(square, with: .color(.accentColor), lineWidth: 1.5)
+        }
+        let circle = Path(ellipseIn: CGRect(x: knob.x - 7, y: knob.y - 7, width: 14, height: 14))
+        context.fill(circle, with: .color(.white))
+        context.stroke(circle, with: .color(.accentColor), lineWidth: 2)
     }
 
     /// The selection's handles: a box with eight to resize it by, or when
