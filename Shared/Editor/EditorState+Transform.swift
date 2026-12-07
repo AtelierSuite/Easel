@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import Paintbrush
+import SwiftUI
 
 /// A layer being bent by the Transform tool, shown on the canvas until it is
 /// applied or cancelled.
@@ -92,6 +93,12 @@ extension EditorState {
             transformDraft = nil
             return
         }
+        guard transformMode != .free else {
+            transformPreviewTask?.cancel()
+            transformDraft = nil
+            transformPreview = nil
+            return
+        }
         if let draft = transformDraft, draft.layerID == layer.id { return }
         let quad = layer.corners
         var points = WarpShape.points(for: transformMode, quad: quad)
@@ -109,7 +116,7 @@ extension EditorState {
         switch mode {
         case .warp:
             return (0..<16).map { shape.point(Double($0 % 4) / 3, Double($0 / 4) / 3) }
-        case .distort:
+        case .distort, .free:
             return shape.corners
         case .cylinder:
             if case .cylinder(let points) = shape { return points }
@@ -121,7 +128,13 @@ extension EditorState {
     /// new mode can.
     func setTransformMode(_ mode: TransformMode) {
         transformMode = mode
-        guard var draft = transformDraft, draft.mode != mode else { return }
+        guard mode != .free, let current = transformDraft else {
+            // 2D works on the layer itself; the others start a fresh draft.
+            beginTransformDraft()
+            return
+        }
+        var draft = current
+        guard draft.mode != mode else { return }
         let shape = draft.shape
         draft.mode = mode
         draft.points = Self.points(of: shape, as: mode)
@@ -129,7 +142,11 @@ extension EditorState {
         updateTransformPreview()
     }
 
-    func transformBegan(at point: CGPoint) {
+    func transformBegan(at point: CGPoint, modifiers: EventModifiers = []) {
+        if transformMode == .free {
+            freeTransformBegan(at: point, modifiers: modifiers)
+            return
+        }
         guard let draft = transformDraft, let layer = activeLayer, !composition.isLocked(layer) else { return }
         // A handle from this far away on screen.
         let scale = max(viewport.scale, 0.0001)
@@ -156,6 +173,10 @@ extension EditorState {
     }
 
     func transformMoved(to point: CGPoint) {
+        if freeTransformDrag != nil {
+            freeTransformMoved(to: point)
+            return
+        }
         guard let drag = transformDrag, var draft = transformDraft else { return }
         let dx = point.x - drag.start.x, dy = point.y - drag.start.y
         if let resize = drag.resize {
@@ -184,6 +205,7 @@ extension EditorState {
     }
 
     func transformEnded() {
+        freeTransformEnded()
         transformDrag = nil
     }
 

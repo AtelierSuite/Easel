@@ -4,7 +4,8 @@ import SwiftUI
 /// What a finger or pencil does on the canvas.
 enum Tool: String, CaseIterable, Identifiable, Sendable {
     case move, select, crop
-    /// Bends the active layer: its corners in perspective, or as a sheet.
+    /// Sizes and turns the active layer, or bends it: its corners in
+    /// perspective, as a sheet, or round a cylinder.
     case transform
     case brush, eraser, fill, gradient, eyedropper
     case censor, heal

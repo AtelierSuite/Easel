@@ -2,6 +2,9 @@ import CoreGraphics
 
 /// The ways the Transform tool bends a layer.
 package enum TransformMode: String, CaseIterable, Identifiable, Sendable {
+    /// Drag the box round the layer: move, resize, stretch and turn it,
+    /// keeping its pixels whole.
+    case free
     /// Drag the corners: skew and perspective.
     case distort
     /// Drag a grid of points: bend the layer like a sheet.
@@ -118,7 +121,7 @@ package enum WarpShape: Equatable, Sendable {
     /// cylinder starts a little curved, so there is something to see.
     package static func points(for mode: TransformMode, quad: [CGPoint]) -> [CGPoint] {
         switch mode {
-        case .distort: return quad
+        case .distort, .free: return quad
         case .warp: return points(warp: true, quad: quad)
         case .cylinder: return cylinder(corners: quad, depth: 0.15).handles
         }
