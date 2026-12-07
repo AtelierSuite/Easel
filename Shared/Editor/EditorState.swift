@@ -241,7 +241,7 @@ final class EditorState {
     var draftStraighten: (start: CGPoint, end: CGPoint)?
     /// The layer the Transform tool is bending, and how.
     var transformDraft: TransformDraft?
-    var transformMode: TransformMode = .distort
+    var transformMode: TransformMode = .free
     /// The bent layer as it will look, canvas-aligned and shrunk.
     var transformPreview: LayerPreview?
     @ObservationIgnored var transformDrag: TransformDrag?
