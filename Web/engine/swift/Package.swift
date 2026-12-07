@@ -1,9 +1,9 @@
 // swift-tools-version:6.0
 //
-// The Easel engine for the web: Paintbrush (../../../Paintbrush, linked as
-// Sources/Paintbrush) built for WebAssembly behind a small C interface, plus
-// the tool that turns string catalogues into the JSON the web app loads.
-// Built by Web/build.sh.
+// The Easel engine for the web and Windows: Paintbrush (../../../Paintbrush,
+// linked as Sources/Paintbrush) behind a small C interface (EaselBridge), built
+// for WebAssembly by Web/build.sh and as EaselCore.dll by Windows/build.ps1,
+// plus the tool that turns string catalogues into the JSON both apps load.
 //
 // Paintbrush is compiled exactly as the Apple apps compile it. What it imports
 // from Apple's SDK is provided here by portable stand-ins of the same names
@@ -30,16 +30,26 @@ let standIns: [Target] = [
     .target(name: "simd", path: "Sources/Portable/simd"),
 ]
 
+#if os(Windows)
+// Dispatch's concurrentPerform takes only Sendable work outside Apple's
+// platforms, and Paintbrush's parallel loops capture buffers, which Swift 6
+// rejects; Swift 5 lets them run in parallel as they do on Apple's.
+let paintbrushLanguageMode = SwiftLanguageMode.v5
+#else
+let paintbrushLanguageMode = SwiftLanguageMode.v6
+#endif
+
 let package = Package(
     name: "EaselWeb",
     // The strings tool runs on the Mac doing the build.
     platforms: [.macOS(.v15)],
     products: [
         .executable(name: "EaselWasm", targets: ["EaselWasm"]),
+        .library(name: "EaselCore", type: .dynamic, targets: ["EaselBridge"]),
         .executable(name: "strings-tool", targets: ["StringsTool"]),
     ],
     targets: standIns + [
-        .target(name: "zlib", path: "Sources/zlib", cSettings: [.define("Z_HAVE_UNISTD_H")]),
+        .target(name: "zlib", path: "Sources/zlib", cSettings: [.define("Z_HAVE_UNISTD_H", .when(platforms: [.wasi, .macOS, .linux]))]),
         .target(name: "EaselHost", path: "Sources/EaselHost"),
         .target(
             name: "SQLite3",
@@ -60,11 +70,16 @@ let package = Package(
                 "AppKit", "CoreText", "CoreVideo", "Vision", "SwiftUI", "simd", "zlib", "SQLite3",
             ],
             path: "Sources/Paintbrush",
-            swiftSettings: [.swiftLanguageMode(.v6)]
+            swiftSettings: [.swiftLanguageMode(paintbrushLanguageMode)]
+        ),
+        .target(
+            name: "EaselBridge",
+            dependencies: ["Paintbrush", "CoreGraphics", "EaselHost"],
+            path: "Sources/EaselBridge"
         ),
         .executableTarget(
             name: "EaselWasm",
-            dependencies: ["Paintbrush", "CoreGraphics"],
+            dependencies: ["EaselBridge"],
             path: "Sources/EaselWasm",
             linkerSettings: [
                 // A reactor: no main entry point, just the exported functions.
