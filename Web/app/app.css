@@ -727,3 +727,14 @@ body {
 .app__gradient-alpha {
   flex: 1;
 }
+
+.app__status-losses[hidden] {
+  display: none;
+}
+
+.app__sheet-list {
+  margin: var(--ds-spacing-03) 0 0;
+  padding-left: var(--ds-spacing-05);
+  font: var(--ds-type-body);
+  color: var(--ds-text-secondary);
+}

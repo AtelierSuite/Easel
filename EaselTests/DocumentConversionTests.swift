@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import Testing
 @testable import Easel
 @testable import Paintbrush
@@ -39,9 +40,46 @@ struct DocumentConversionTests {
             #expect(DocumentConversion.requiresCopy(url, composition: lossy))
             #expect(!DocumentConversion.canConvert(url))
         }
-        for name in ["Photo.png", "Photo.jpg", "Painting.easel"] {
-            #expect(!DocumentConversion.requiresCopy(URL(filePath: "/tmp/\(name)"), composition: lossy))
-        }
+        #expect(!DocumentConversion.requiresCopy(URL(filePath: "/tmp/Painting.easel"), composition: lossy))
+    }
+
+    /// A picture too large for a canvas is read smaller, so it is never
+    /// written back over the file it came from.
+    @Test func oversizePicturesAreLeftAsTheyWere() throws {
+        let size = CGSize(width: Bitmap.maximumDimension + 8, height: 2)
+        let panorama = try ImageCodec.encode(Bitmap.solid(size: size, color: .white), as: .png)
+        let file = FileWrapper(regularFileWithContents: panorama)
+        let document = EaselDocument(composition: try EaselDocument.composition(from: file, contentType: .png))
+        #expect(Int(document.composition.size.width) == Bitmap.maximumDimension)
+        #expect(document.composition.writeBackLosses == [.resolution])
+        #expect(DocumentConversion.requiresCopy(URL(filePath: "/tmp/Panorama.png"), composition: document.composition))
+        #expect(try document.written(as: .png, existing: file).regularFileContents == panorama)
+        // Written anywhere else, it is the picture as Easel shows it.
+        let other = try #require(try document.written(as: .jpeg, existing: file).regularFileContents)
+        #expect(try ImageCodec.decode(other).width == Bitmap.maximumDimension)
+
+        let small = try ImageCodec.encode(TestImages.solid(.white), as: .png)
+        let read = try EaselDocument.composition(from: FileWrapper(regularFileWithContents: small), contentType: .png)
+        #expect(read.writeBackLosses.isEmpty)
+    }
+
+    @Test func picturesSavedInPlaceKeepTheirMetadata() throws {
+        let taken: [CFString: Any] = [
+            kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2024:05:06 07:08:09"],
+            kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 35.5, kCGImagePropertyGPSLatitudeRef: "N"],
+        ]
+        let photo = try ImageCodec.encode(TestImages.solid(.white, width: 4, height: 4), as: .jpeg, metadata: taken)
+        let document = EaselDocument(composition: try EaselDocument.composition(
+            from: FileWrapper(regularFileWithContents: photo), contentType: .jpeg
+        ))
+        let saved = try #require(try document.written(
+            as: .jpeg, existing: FileWrapper(regularFileWithContents: photo)
+        ).regularFileContents)
+        let kept = try #require(ImageCodec.metadata(of: saved))
+        let exif = kept[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        let gps = kept[kCGImagePropertyGPSDictionary] as? [CFString: Any]
+        #expect(exif?[kCGImagePropertyExifDateTimeOriginal] as? String == "2024:05:06 07:08:09")
+        #expect(gps?[kCGImagePropertyGPSLatitude] as? Double == 35.5)
     }
 
     /// Asking for a copy says what writing back would lose, each in words.

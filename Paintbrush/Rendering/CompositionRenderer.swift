@@ -16,13 +16,15 @@ package enum CompositionRenderer {
         layers(composition.drawItems, size: composition.size)
     }
 
-    private static func layers(_ items: [DrawItem], size: CGSize) -> [Layer] {
-        items.compactMap { item in
+    /// `below` is what the items lie over, which comes back with them.
+    private static func layers(_ items: [DrawItem], size: CGSize, over below: [Layer] = []) -> [Layer] {
+        var result = below
+        for item in items {
             switch item {
             case .layer(let layer):
-                return layer
+                result.append(layer)
             case .group(let group, let inside):
-                guard group.isVisible, group.opacity > 0 else { return nil }
+                guard group.isVisible, group.opacity > 0 else { continue }
                 var layer = Layer(
                     name: group.name, image: LayerImage(render(layers: layers(inside, size: size), size: size)), canvasSize: size
                 )
@@ -34,9 +36,27 @@ package enum CompositionRenderer {
                 // A group of its own, so nothing above clips to it, as
                 // nothing does on the canvas.
                 layer.groupID = UUID()
-                return layer
+                result.append(layer)
+            case .faded(let group, let inside):
+                guard group.isVisible, group.opacity > 0 else { continue }
+                // What is beneath, and that with the group's layers mixed
+                // into it, in the group's share of each.
+                let backdrop = render(layers: result, size: size)
+                let through = render(layers: layers(inside, size: size, over: result), size: size)
+                let rect = CGRect(origin: .zero, size: size)
+                let mixed = Bitmap.render(size: size) { context in
+                    context.setAlpha(1 - group.opacity)
+                    Bitmap.draw(backdrop, in: rect, context: context)
+                    context.setBlendMode(.plusLighter)
+                    context.setAlpha(group.opacity)
+                    Bitmap.draw(through, in: rect, context: context)
+                }
+                var layer = Layer(name: group.name, image: LayerImage(mixed), canvasSize: size)
+                layer.groupID = UUID()
+                result = [layer]
             }
         }
+        return result
     }
 
     package static func render(layers: [Layer], size: CGSize, background: RGBAColor? = nil) -> CGImage {

@@ -45,7 +45,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         toolbar.autosavesConfiguration = true
         window.toolbar = toolbar
 
-        document.compositionReplaced = { [weak session] in session?.state.sync($0) }
+        // Read again, as by Revert To, the picture starts over: its edits
+        // are not there to undo back to.
+        document.compositionReplaced = { [weak session] in
+            session?.state.revert(to: $0)
+            session?.history.reset()
+        }
         if document.requiresCopyBeforeEditing {
             let losses = WriteBackLoss.allCases.filter(document.composition.writeBackLosses.contains)
             session.state.copyBeforeEditing = CopyBeforeEditing(

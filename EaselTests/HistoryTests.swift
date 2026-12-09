@@ -27,6 +27,28 @@ struct HistoryTests {
         #expect(published.layers[0].transform.position == start.layers[0].transform.position)
     }
 
+    @Test func revertingForgetsTheStepsBeforeIt() {
+        let state = EditorState()
+        let history = CompositionHistory()
+        let start = Composition.blank(size: CGSize(width: 10, height: 10))
+        var published = start
+        state.attach(to: start) { published = $0 }
+        state.edited = { history.record(from: $0, to: $1) }
+        history.attach(to: nil, read: { state.read() }, write: { state.write($0) }, restored: { state.showRestored($0) })
+
+        state.updateActiveLayer { $0.opacity = 0.5 }
+        #expect(history.canUndo)
+        // The file is read again, as it was saved before the edit.
+        state.revert(to: start)
+        history.reset()
+        #expect(state.composition == start)
+        #expect(!history.canUndo && !history.canRedo)
+        #expect(history.steps.count == 1 && history.position == 0)
+        history.undo()
+        #expect(state.composition == start)
+        #expect(published.layers[0].opacity == 0.5)
+    }
+
     @Test func undoingATurnPutsTheSelectionBackWithIt() {
         let state = EditorState()
         let history = CompositionHistory()

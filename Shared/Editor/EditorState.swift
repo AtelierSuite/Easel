@@ -502,6 +502,20 @@ final class EditorState {
         }
     }
 
+    /// Takes in the picture as its file has it, read again, in place of
+    /// the one being edited and whatever was held back or handed over.
+    func revert(to composition: Composition) {
+        heldEdit = nil
+        isAskingToCopy = false
+        unsaved = nil
+        recentlyPublished = []
+        replaced = nil
+        canvasSelections = []
+        self.composition = composition
+        selection = nil
+        showRestored(composition)
+    }
+
     /// Lets go of the held edits, putting the editor back as it was.
     func cancelHeldEdit() {
         heldEdit = nil

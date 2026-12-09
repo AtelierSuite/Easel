@@ -51,7 +51,12 @@ enum MainMenu {
         menu.addItem(item(String(localized: "Menu.Duplicate"), #selector(NSDocument.duplicate(_:)), "s", [.command, .shift]))
         menu.addItem(item(String(localized: "Menu.Rename"), #selector(NSDocument.rename(_:))))
         menu.addItem(item(String(localized: "Menu.MoveTo"), #selector(NSDocument.move(_:))))
-        menu.addItem(item(String(localized: "Menu.RevertToSaved"), #selector(NSDocument.revertToSaved(_:))))
+        let revert = NSMenuItem(title: String(localized: "Menu.RevertTo"), action: nil, keyEquivalent: "")
+        let revertMenu = NSMenu(title: revert.title)
+        revertMenu.addItem(item(String(localized: "Menu.RevertToSaved"), #selector(NSDocument.revertToSaved(_:))))
+        revertMenu.addItem(item(String(localized: "Menu.BrowseAllVersions"), #selector(NSDocument.browseVersions(_:))))
+        revert.submenu = revertMenu
+        menu.addItem(revert)
         menu.addItem(.separator())
         menu.addItem(item(String(localized: "Menu.ImportImage"), #selector(EditorViewController.importImage(_:)), "i", [.command, .option]))
         let export = NSMenuItem(title: String(localized: "Menu.Export"), action: nil, keyEquivalent: "")

@@ -99,6 +99,8 @@ export class EaselWindow {
       <aside class="ds-inspector app__inspector" aria-label="${escapeHTML(t("Web.Layers.Title"))}" hidden></aside>
       <div class="ds-status-bar app__status" hidden>
         <span class="app__status-size ds-numeric"></span><span class="app__status-layers ds-numeric"></span>
+        <span class="ds-status-bar__spacer"></span>
+        <button class="ds-button ds-button--ghost ds-button--xs app__status-losses" type="button" hidden>${escapeHTML(t("Toolbar.UnsupportedFeatures"))}</button>
       </div>`;
     const $ = (selector) => this.root.querySelector(selector);
     this.toolbar = $(".app__toolbar");
@@ -140,6 +142,7 @@ export class EaselWindow {
       const button = event.target.closest("[data-action]");
       if (button && !button.disabled) this.perform(button.dataset.action);
     });
+    $(".app__status-losses").addEventListener("click", () => this.showLosses());
     this.panel = new LayersInspector(this, this.inspector);
     document.addEventListener("paste", (event) => this.pasted(event));
     this.viewport.addEventListener("wheel", (event) => this.wheel(event), { passive: false });
@@ -150,6 +153,11 @@ export class EaselWindow {
     window.addEventListener("resize", () => this.doc && this.layout());
     this.watchDrops();
     this.watchLaunches();
+    window.addEventListener("beforeunload", (event) => {
+      if (!this.edited || this.leaving || this.hasCrashed) return;
+      event.preventDefault();
+      event.returnValue = "";
+    });
   }
 
   menus() {
@@ -418,6 +426,7 @@ export class EaselWindow {
 
   /** Runs `request`, which makes a document, and shows it. */
   async load(request, name, remembering = null) {
+    if (!(await this.discardChanges())) return;
     this.setBusy(t("Web.Opening"));
     try {
       const { response } = await request();
@@ -444,8 +453,19 @@ export class EaselWindow {
     }
   }
 
-  close() {
-    if (this.doc === null) return;
+  /** Whether the document has changes that no export has saved. */
+  get edited() {
+    return this.doc !== null && Boolean(this.info?.edited);
+  }
+
+  /** Asks before the document's unsaved changes are thrown away; resolves to whether they may be. */
+  async discardChanges() {
+    if (!this.edited || this.hasCrashed) return true;
+    return this.confirm({ message: t("Web.Discard.Message %@", this.name), confirm: t("Web.Discard.Confirm"), danger: true });
+  }
+
+  async close() {
+    if (this.doc === null || !(await this.discardChanges())) return;
     this.engine.call("close", { doc: this.doc }).catch(() => {});
     this.doc = null;
     this.info = null;
@@ -541,11 +561,15 @@ export class EaselWindow {
       svg: ["svg", "image/svg+xml"], easel: ["easel.zip", "application/zip"],
     };
     const [ext, type] = kinds[format];
+    if ((format === "psd" || format === "psb") && this.info.losses.length > 0 && !(await this.showLosses(true))) return;
     this.setBusy(t("Web.Exporting"));
     try {
-      const { payload } = await this.engine.call("export", { doc: this.doc, format, ...options });
+      const doc = this.doc;
+      const { payload } = await this.engine.call("export", { doc, format, ...options });
       this.setBusy(null);
-      await saveFile(payload, `${this.name}.${ext}`, type);
+      if (!(await saveFile(payload, `${this.name}.${ext}`, type)) || this.doc !== doc) return;
+      const { response } = await this.engine.call("saved", { doc });
+      if (this.doc === doc) this.info = { ...this.info, ...response };
     } catch (error) {
       this.alert(t("Web.Error.Export %@", error.message));
     } finally {
@@ -731,6 +755,7 @@ export class EaselWindow {
     this.root.querySelector(".app__status-size").textContent = t("Web.Status.Size %lld %lld", number.format(Math.round(info.width)), number.format(Math.round(info.height)));
     this.root.querySelector(".app__status-layers").textContent = t("Web.Status.Layers %lld", info.rows.filter((row) => row.kind === "layer").length);
     this.subtitle.textContent = this.root.querySelector(".app__status-size").textContent;
+    this.root.querySelector(".app__status-losses").hidden = info.losses.length === 0;
     this.panel.render();
   }
 
@@ -891,6 +916,48 @@ export class EaselWindow {
         dismissSheet(backdrop);
       });
       input.select();
+    });
+  }
+
+  /** Asks a yes-or-no question; resolves to whether it was confirmed. */
+  confirm({ title = null, message, items = [], confirm = null, danger = false }) {
+    return new Promise((resolve) => {
+      const heading = title === null ? "" : `<h2 class="ds-sheet__title">${escapeHTML(title)}</h2>`;
+      const list = items.length === 0 ? "" : `<ul class="app__sheet-list">${items.map((item) => `<li>${escapeHTML(item)}</li>`).join("")}</ul>`;
+      const buttons = confirm === null
+        ? `<button class="ds-button ds-button--primary" type="button" data-cancel>${escapeHTML(t("Web.Common.OK"))}</button>`
+        : `<button class="ds-button" type="button" data-cancel>${escapeHTML(t("Common.Cancel"))}</button>
+            <button class="ds-button ${danger ? "ds-button--danger" : "ds-button--primary"}" type="button" data-confirm>${escapeHTML(confirm)}</button>`;
+      const backdrop = this.sheet(`
+        <div class="ds-sheet ds-alert" role="alertdialog" aria-labelledby="confirm-message">
+          <div class="ds-sheet__body">
+            <svg class="ds-alert__icon" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 30 28H2z"/><path d="M16 11v9M16 23v2" stroke="var(--ds-layer-01)" stroke-width="2.5" stroke-linecap="round"/></svg>
+            <div>${heading}<p class="ds-sheet__message" id="confirm-message">${escapeHTML(message)}</p>${list}</div>
+          </div>
+          <div class="ds-sheet__buttons">
+            ${buttons}
+          </div>
+        </div>`);
+      let answer = false;
+      const observer = new MutationObserver(() => {
+        if (backdrop.isConnected) return;
+        observer.disconnect();
+        resolve(answer);
+      });
+      observer.observe(this.root, { childList: true });
+      backdrop.querySelector("[data-confirm]")?.addEventListener("click", () => {
+        answer = true;
+        dismissSheet(backdrop);
+      });
+      backdrop.querySelector("[data-cancel]").focus();
+    });
+  }
+
+  /** Lists what a Photoshop export would lose; resolves to whether to export anyway. */
+  showLosses(exporting = false) {
+    return this.confirm({
+      title: t("Web.Losses.Title"), message: t("Web.Losses.Message"), items: this.info.losses,
+      confirm: exporting ? t("Web.Losses.Export") : null,
     });
   }
 
@@ -1064,7 +1131,9 @@ export class EaselWindow {
 
   offerUpdate(download) {
     this.updateButton.classList.add("is-offered");
-    this.updateButton.onclick = () => this.showUpdate(download);
+    this.updateButton.onclick = async () => {
+      if (await this.discardChanges()) this.showUpdate(download);
+    };
   }
 
   showUpdate(download) {
@@ -1098,7 +1167,11 @@ export class EaselWindow {
           progress.style.setProperty("--ds-progress", `${percent}%`);
           progress.setAttribute("aria-valuenow", String(percent));
         });
-        if (open) location.reload();
+        if (open) {
+          // Already asked about, before the download.
+          this.leaving = true;
+          location.reload();
+        }
       } catch {
         if (!open) return;
         message.textContent = t("Web.Update.Failed");

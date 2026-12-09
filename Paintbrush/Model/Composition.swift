@@ -120,6 +120,21 @@ package struct Composition: Equatable, Sendable {
         return layer
     }
 
+    /// The adjustment layer at `index` as pixels: what it makes of the
+    /// layers beneath, for files that have nothing like its filter. Its
+    /// mask, opacity and blend mode stay settings of the layer.
+    package func flattenedAdjustment(at index: Int) -> Layer {
+        var layer = layers[index]
+        var plain = layer.with(opacity: 1, blendMode: .normal)
+        plain.mask = nil
+        plain.isVisible = true
+        let below = displayLayers[..<index].filter(\.isVisible)
+        layer.image = LayerImage(CompositionRenderer.render(layers: below + [plain], size: size))
+        layer.adjustment = nil
+        layer.transform = LayerTransform(position: CGPoint(x: size.width / 2, y: size.height / 2))
+        return layer
+    }
+
     /// A layer showing `image` in the middle of the canvas, shrunk to fit if
     /// it is larger: scaled rather than resampled, so the pixels stay as sharp
     /// as they came until something is painted on them.

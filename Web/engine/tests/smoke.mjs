@@ -82,6 +82,17 @@ await test("PNG round trip", () => {
   near(pixel(payload, 40, 5, 25), [0, 255, 0, 128]);
 });
 
+await test("a document knows whether it has changes to save", () => {
+  const { response } = call({ op: "new", width: 16, height: 16, fill: [1, 1, 1, 1] });
+  const doc = response.doc;
+  assert.equal(response.edited, false);
+  assert.deepEqual(response.losses, []);
+  assert.equal(call({ op: "update", doc, id: response.rows[0].id, opacity: 0.5 }).response.edited, true);
+  call({ op: "export", doc, format: "png" });
+  assert.equal(call({ op: "saved", doc }).response.edited, false);
+  call({ op: "close", doc });
+});
+
 await test("JPEG export reads back", () => {
   const jpeg = call({ op: "export", doc: pictureDoc, format: "jpeg" }).payload;
   assert.deepEqual([...jpeg.subarray(0, 2)], [0xff, 0xd8]);

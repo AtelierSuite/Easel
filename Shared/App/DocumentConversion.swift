@@ -23,9 +23,10 @@ enum DocumentConversion {
     /// Whether the file has to be saved as an Easel copy before it is edited:
     /// a Photoshop or Pixelmator Pro document whose reader found something —
     /// layers, effects, masks, depth — that would not survive being written
-    /// back. Anything else is saved in place.
+    /// back, or a picture read smaller than it is. Anything else is saved
+    /// in place.
     static func requiresCopy(_ fileURL: URL, composition: Composition) -> Bool {
-        isLayeredDocument(fileURL) && composition.needsCopyBeforeEditing
+        fileURL.pathExtension.lowercased() != "easel" && composition.needsCopyBeforeEditing
     }
 
     /// Moves the file to an `.easel` name beside it and writes the

@@ -30,6 +30,58 @@ struct LayerGroupTests {
         #expect(abs(composition.displayLayers[0].opacity - 0.25) < 0.0001)
     }
 
+    /// The middle pixel of the picture with its first group at `opacity`.
+    private func middle(_ composition: Composition, groupOpacity: Double) -> (red: Double, green: Double, blue: Double, alpha: Double) {
+        var composition = composition
+        composition.groups[0].opacity = groupOpacity
+        return TestImages.pixel(CompositionRenderer.render(composition), x: 4, y: 4)
+    }
+
+    /// Blue covering red in a group at half strength shows half of what
+    /// was beneath the group and half of the blue, and none of the red.
+    @Test func passThroughGroupsFadeAsOne() {
+        let group = LayerGroup(name: "G")
+        let composition = Composition(size: size, layers: [
+            layer("White", .white),
+            layer("Red", RGBAColor(red: 1, green: 0, blue: 0), group: group.id),
+            layer("Blue", RGBAColor(red: 0, green: 0, blue: 1), group: group.id),
+        ], groups: [group])
+        let beneath = middle(composition, groupOpacity: 0), full = middle(composition, groupOpacity: 1)
+        let half = middle(composition, groupOpacity: 0.5)
+        #expect(abs(half.red - (beneath.red + full.red) / 2) < 2)
+        #expect(abs(half.green - (beneath.green + full.green) / 2) < 2)
+        #expect(abs(half.blue - (beneath.blue + full.blue) / 2) < 2)
+        #expect(abs(half.red - half.green) < 2)
+        #expect(half.alpha > 250)
+    }
+
+    /// With a layer that mixes with what is beneath, the group still
+    /// passes through: multiplied into the white, then shown at half.
+    @Test func fadedGroupsStillPassThrough() throws {
+        var group = LayerGroup(name: "G")
+        var red = layer("Red", RGBAColor(red: 1, green: 0, blue: 0), group: group.id)
+        red.blendMode = .multiply
+        let composition = Composition(size: size, layers: [layer("White", .white), red], groups: [group])
+        let beneath = middle(composition, groupOpacity: 0), full = middle(composition, groupOpacity: 1)
+        let half = middle(composition, groupOpacity: 0.5)
+        #expect(full.green < 100 && beneath.green > 250)
+        #expect(abs(half.red - (beneath.red + full.red) / 2) < 2)
+        #expect(abs(half.green - (beneath.green + full.green) / 2) < 2)
+        #expect(half.alpha > 250)
+
+        group.opacity = 0.5
+        var faded = Composition(size: size, layers: [layer("White", .white), red], groups: [group])
+        guard case .faded = try #require(faded.drawItems.last) else {
+            Issue.record("Expected the group to fade over what is beneath")
+            return
+        }
+        // Over nothing, multiplying shows the layer itself, at half.
+        faded.layers.removeFirst()
+        let alone = TestImages.pixel(CompositionRenderer.render(faded), x: 4, y: 4)
+        #expect(abs(alone.red - full.red) < 3)
+        #expect(alone.alpha > 120 && alone.alpha < 135)
+    }
+
     @Test func normalizingKeepsGroupsTogetherAndDropsEmptyOnes() {
         let group = LayerGroup(name: "G")
         let empty = LayerGroup(name: "Empty")

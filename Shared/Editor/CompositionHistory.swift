@@ -197,6 +197,18 @@ final class CompositionHistory {
         while position < index, canRedo { redo() }
     }
 
+    /// Forgets every step, as when the picture is read from its file again.
+    func reset() {
+        undoManager?.removeAllActions()
+        steps = [String(localized: "History.Opened")]
+        position = 0
+        original = read()
+        restoring = nil
+        lastScope = nil
+        groupIsOpen = false
+        refresh()
+    }
+
     /// Run from inside an undo, the inverse it registers lands on the redo
     /// stack, and the other way round.
     private func register(restoring target: Composition, with undoManager: UndoManager) {

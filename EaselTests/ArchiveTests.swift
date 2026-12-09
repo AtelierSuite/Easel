@@ -48,6 +48,41 @@ struct ArchiveTests {
         #expect(TestImages.isBlue(read.layers[0].image.cgImage, x: 6, y: 1))
     }
 
+    /// What a Photoshop file had that Easel does not use goes into the
+    /// Easel copy with it, still tied to the pixels it describes.
+    @Test func whatPhotoshopKeptIsSavedWithTheDocument() throws {
+        var composition = sample()
+        let layer = composition.layers[0]
+        var extras = PhotoshopExtras(
+            blocks: [.init(key: "TySh", data: Data([1, 2, 3])), .init(key: "lclr", data: Data([4]))],
+            blendingRanges: Data([5, 6]), maskParameters: Data([7]),
+            source: .init(image: layer.image.id, mask: nil, transform: layer.transform, filters: [])
+        )
+        extras.layerID = 12
+        composition.layers[0].photoshop = extras
+        composition.layers[2].photoshop = PhotoshopExtras(
+            blocks: [.init(key: "TySh", data: Data([8]))],
+            source: .init(image: UUID(), mask: nil, transform: composition.layers[2].transform, filters: [])
+        )
+        composition.photoshop = PhotoshopDocumentExtras(
+            resources: [.init(id: 1036, name: [65], data: Data([9, 9]))], blocks: [.init(key: "Txt2", data: Data([10]))],
+            colorProfile: Data([11, 12]), losses: [.depth]
+        )
+
+        let read = try CompositionArchive.composition(from: try CompositionArchive.fileWrapper(for: composition))
+        let kept = try #require(read.layers[0].photoshop)
+        #expect(kept.blocks(for: read.layers[0]).map(\.key) == ["TySh", "lclr"])
+        #expect(kept.blendingRanges == Data([5, 6]) && kept.maskParameters == Data([7]) && kept.layerID == 12)
+        // A layer changed since its file was read stays changed.
+        #expect(read.layers[2].photoshop?.blocks(for: read.layers[2]).isEmpty == true)
+        #expect(read.layers[1].photoshop == nil)
+        #expect(read.photoshop?.resources == composition.photoshop?.resources)
+        #expect(read.photoshop?.blocks == composition.photoshop?.blocks)
+        #expect(read.photoshop?.colorProfile == Data([11, 12]))
+        #expect(read.photoshop?.losses.isEmpty == true)
+        #expect(read.writeBackLosses.isEmpty)
+    }
+
     @Test func layersSharingPixelsAreWrittenOnce() throws {
         var composition = sample()
         composition.duplicate(composition.layers[0].id)

@@ -27,6 +27,16 @@ package enum ImageCodec {
         return try decode(source)
     }
 
+    /// Whether the picture is larger than a canvas may be, and so is read
+    /// smaller than it is.
+    package static func isReadSmaller(_ data: Data) -> Bool {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int else { return false }
+        return max(width, height) > Bitmap.maximumDimension
+    }
+
     /// The first image in the source, turned the way its orientation tag
     /// says, no larger than a canvas may be, and redrawn into the app's own
     /// pixel layout.
@@ -88,8 +98,15 @@ package enum ImageCodec {
     /// The metadata worth carrying from an original into an edit: where and
     /// when it was taken and with what, without the parts describing pixels.
     package static func metadata(contentsOf url: URL) -> [CFString: Any]? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              var properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return nil }
+        CGImageSourceCreateWithURL(url as CFURL, nil).flatMap(metadata)
+    }
+
+    package static func metadata(of data: Data) -> [CFString: Any]? {
+        CGImageSourceCreateWithData(data as CFData, nil).flatMap(metadata)
+    }
+
+    private static func metadata(_ source: CGImageSource) -> [CFString: Any]? {
+        guard var properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return nil }
         for key in [kCGImagePropertyOrientation, kCGImagePropertyPixelWidth, kCGImagePropertyPixelHeight,
                     kCGImagePropertyDepth, kCGImagePropertyProfileName, kCGImagePropertyColorModel] {
             properties[key] = nil
@@ -97,6 +114,14 @@ package enum ImageCodec {
         if var tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] {
             tiff[kCGImagePropertyTIFFOrientation] = nil
             properties[kCGImagePropertyTIFFDictionary] = tiff
+        }
+        if var png = properties[kCGImagePropertyPNGDictionary] as? [CFString: Any] {
+            // The pixels are written in the app's own colours.
+            for key in [kCGImagePropertyPNGGamma, kCGImagePropertyPNGChromaticities, kCGImagePropertyPNGsRGBIntent,
+                        kCGImagePropertyPNGInterlaceType] {
+                png[key] = nil
+            }
+            properties[kCGImagePropertyPNGDictionary] = png
         }
         return properties
     }

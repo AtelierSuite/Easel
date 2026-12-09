@@ -310,6 +310,16 @@ package enum PSDReader {
                     )
                 }
                 if groupExtras != PhotoshopExtras() { groups[index].photoshop = groupExtras }
+                // Its mask covers the canvas, as an adjustment layer's does.
+                var whole = record
+                (whole.left, whole.top, whole.right, whole.bottom) = (0, 0, Int(canvas.width), Int(canvas.height))
+                if let mask = userMask(record, planes: planes, frame: whole, canvas: canvas) {
+                    groups[index].mask = GroupMask(
+                        image: mask.image, transform: LayerTransform(position: CGPoint(x: canvas.width / 2, y: canvas.height / 2)),
+                        isEnabled: mask.isEnabled
+                    )
+                }
+                if record.realMask != nil, planes[-3] != nil { extras.losses.insert(.masks) }
                 if let rect = record.blocks["artb"].flatMap(PSDDocumentInfo.artboardRect) {
                     extras.artboards.append(Artboard(name: groups[index].name, rect: rect, groupID: id))
                 }

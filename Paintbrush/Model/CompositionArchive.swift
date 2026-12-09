@@ -43,6 +43,18 @@ package enum CompositionArchive {
         package var layerComps: [LayerComp]?
         package var artboards: [Artboard]?
         package var resolution: Double?
+        /// What the Photoshop file it came from had beyond its layers, kept
+        /// as a file of its own.
+        package var photoshopFile: String?
+    }
+
+    /// What a layer's Photoshop file had that Easel does not use, and the
+    /// pixels and mask it was true of when it was saved, which are new
+    /// images once read again.
+    private struct KeptPhotoshop: Codable {
+        var extras: PhotoshopExtras
+        var image: UUID
+        var mask: UUID?
     }
 
     package struct GroupMaskRecord: Codable {
@@ -92,6 +104,9 @@ package enum CompositionArchive {
         package var isBlank: Bool?
         /// The layer's identifier in the Pixelmator Pro document it came from.
         package var pixelmatorID: String?
+        /// What its Photoshop file had that Easel does not use, kept as a
+        /// file of its own.
+        package var photoshopFile: String?
     }
 
     // MARK: - Package
@@ -190,6 +205,13 @@ package enum CompositionArchive {
                 try write(name, try mask.image.pngData())
                 filterMaskFile = name
             }
+            var photoshopFile: String?
+            if let extras = layer.photoshop {
+                let name = "\(layer.id.uuidString)-photoshop.plist"
+                let kept = KeptPhotoshop(extras: extras, image: layer.image.id, mask: layer.mask?.image.id)
+                try write(name, try PropertyListEncoder.binary.encode(kept))
+                photoshopFile = name
+            }
             records.append(LayerRecord(
                 id: layer.id, name: layer.name, file: file, text: layer.text, vector: layer.vector,
                 filters: layer.filters.isEmpty ? nil : layer.filters,
@@ -203,7 +225,8 @@ package enum CompositionArchive {
                 isVisible: layer.isVisible, isLocked: layer.isLocked,
                 groupID: layer.groupID,
                 isBlank: layer.image.isBlank ? true : nil,
-                pixelmatorID: layer.pixelmator.flatMap { $0.isPreview ? nil : $0.identifier }
+                pixelmatorID: layer.pixelmator.flatMap { $0.isPreview ? nil : $0.identifier },
+                photoshopFile: photoshopFile
             ))
         }
         var groupMasks: [GroupMaskRecord] = []
@@ -219,6 +242,11 @@ package enum CompositionArchive {
             try write(file, try pattern.image.pngData())
             patterns.append(PatternRecord(id: pattern.id, name: pattern.name, file: file))
         }
+        var photoshopFile: String?
+        if let extras = composition.photoshop {
+            photoshopFile = "photoshop.plist"
+            try write("photoshop.plist", try PropertyListEncoder.binary.encode(extras))
+        }
         return Manifest(
             version: currentVersion, width: composition.size.width, height: composition.size.height, layers: records,
             groups: composition.groups.isEmpty ? nil : composition.groups,
@@ -228,7 +256,8 @@ package enum CompositionArchive {
             patterns: patterns.isEmpty ? nil : patterns,
             layerComps: composition.layerComps.isEmpty ? nil : composition.layerComps,
             artboards: composition.artboards.isEmpty ? nil : composition.artboards,
-            resolution: composition.resolution
+            resolution: composition.resolution,
+            photoshopFile: photoshopFile
         )
     }
 
@@ -268,6 +297,14 @@ package enum CompositionArchive {
             layer.adjustment = record.adjustment
             layer.missingLink = record.missingLink
             layer.pixelmator = record.pixelmatorID.map { PixelmatorSource(identifier: $0) }
+            if let kept = record.photoshopFile.flatMap(read).flatMap({ try? PropertyListDecoder().decode(KeptPhotoshop.self, from: $0) }) {
+                // Still true of the layer if it was when it was saved.
+                var extras = kept.extras
+                if extras.source?.image == kept.image { extras.source?.image = image.id }
+                if let mask, extras.source?.mask == kept.mask { extras.source?.mask = mask.image.id }
+                if extras.smartObject?.value.image == kept.image { extras.smartObject?.value.image = image.id }
+                layer.photoshop = extras
+            }
             if let file = record.filterMaskFile {
                 guard let data = read(file) else { throw Failure.missingLayer(file) }
                 layer.filterMask = LayerMask(
@@ -297,6 +334,9 @@ package enum CompositionArchive {
         composition.layerComps = manifest.layerComps ?? []
         composition.artboards = manifest.artboards ?? []
         composition.resolution = manifest.resolution
+        composition.photoshop = manifest.photoshopFile.flatMap(read).flatMap {
+            try? PropertyListDecoder().decode(PhotoshopDocumentExtras.self, from: $0)
+        }
         composition.patterns = try (manifest.patterns ?? []).map { record in
             guard let data = read(record.file) else { throw Failure.missingLayer(record.file) }
             return PatternSwatch(id: record.id, name: record.name, image: LayerImage(try ImageCodec.decode(data), encoded: data))

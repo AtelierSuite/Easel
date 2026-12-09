@@ -17,7 +17,7 @@ import Foundation
 ///
 /// A warp group comes in as one layer standing in for it, drawn bent and
 /// masked as Pixelmator shows it; written back unchanged, the group is kept.
-/// Other groups keep their masks, which are written back as they were.
+/// Other groups keep their masks, which are written back when they change.
 ///
 /// Text, shapes and Pixelmator's effects have no pixels saved for them, so
 /// when a document has any, its own preview comes in as a hidden top layer
@@ -77,6 +77,7 @@ package enum PXDReader {
                     if let maskID = structure.masks[row.identifier], let maskRow = structure.row(maskID),
                        let maskInfo = structure.info[maskRow.id] {
                         folder.mask = groupMask(maskRow, info: maskInfo, files: files, canvas: canvas)
+                        folder.pixelmatorMask = folder.mask
                     }
                     groups.append(folder)
                     visit(row.identifier, groupID: folder.id)
