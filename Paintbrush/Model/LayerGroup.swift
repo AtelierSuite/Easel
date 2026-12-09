@@ -90,6 +90,20 @@ package struct GroupMask: Equatable, Sendable {
 package enum DrawItem {
     case layer(Layer)
     case group(LayerGroup, [DrawItem])
+    /// A group that passes through, faded: its layers mix with what is
+    /// beneath one by one, and the result shows at the group's opacity
+    /// over what was there before.
+    case faded(LayerGroup, [DrawItem])
+
+    /// Whether the item mixes with what is beneath as a plain layer does,
+    /// so that items like it can be put together first and give the same.
+    fileprivate var mixesPlainly: Bool {
+        switch self {
+        case .layer(let layer): return !layer.isVisible || (layer.blendMode == .normal && !layer.isAdjustment)
+        case .group(let group, _): return !group.isVisible || (group.blendMode ?? .normal) == .normal
+        case .faded(let group, _): return !group.isVisible
+        }
+    }
 }
 
 extension Composition {
@@ -114,8 +128,8 @@ extension Composition {
         ancestors(of: id).contains { $0.id == other }
     }
 
-    /// The layers as they are drawn: hidden when any group they are in is
-    /// hidden, and faded by every group's opacity.
+    /// The layers with their groups' settings counted in: hidden when any
+    /// group they are in is hidden, and faded by every group's opacity.
     package var displayLayers: [Layer] {
         guard !groups.isEmpty else { return layers }
         return layers.map { layer in
@@ -129,8 +143,8 @@ extension Composition {
     }
 
     /// The stack as it is drawn, bottom first. Groups that pass through
-    /// leave their layers in the stack, hidden and faded with the group;
-    /// the others hold theirs, faded and hidden by the groups around them.
+    /// leave their layers in the stack, hidden with the group; the others
+    /// hold theirs. A faded group fades as one, whichever it is.
     package var drawItems: [DrawItem] {
         guard !groups.isEmpty else { return layers.map { .layer($0) } }
         func items(_ members: [Layer], in parent: UUID?, isVisible: Bool, opacity: Double) -> [DrawItem] {
@@ -155,7 +169,20 @@ extension Composition {
                 let inside = members.filter { member in
                     member.groupID == child || ancestors(of: member.groupID).contains { $0.id == child }
                 }
-                if folder.blendMode == nil, folder.activeMask == nil {
+                let passes = folder.blendMode == nil && folder.activeMask == nil
+                let fades = isVisible && folder.isVisible && folder.opacity > 0 && folder.opacity * opacity < 1
+                if passes, fades {
+                    let drawn = items(inside, in: child, isVisible: true, opacity: 1)
+                    var shown = folder
+                    shown.opacity = folder.opacity * opacity
+                    if drawn.allSatisfy(\.mixesPlainly) {
+                        // Put together first, plain layers fade the same.
+                        shown.blendMode = .normal
+                        result.append(.group(shown, drawn))
+                    } else {
+                        result.append(.faded(shown, drawn))
+                    }
+                } else if passes {
                     result += items(inside, in: child, isVisible: isVisible && folder.isVisible, opacity: opacity * folder.opacity)
                 } else {
                     var shown = folder

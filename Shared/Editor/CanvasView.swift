@@ -132,18 +132,21 @@ struct CanvasView: View {
     private enum StackItem: Identifiable {
         case unit(ClippingUnit)
         case group(LayerGroup, [StackItem])
+        /// A group whose layers mix with what is beneath one by one, the
+        /// result showing at the group's opacity.
+        case faded(LayerGroup, [StackItem])
 
         var id: UUID {
             switch self {
             case .unit(let unit): return unit.id
-            case .group(let group, _): return group.id
+            case .group(let group, _), .faded(let group, _): return group.id
             }
         }
 
         var isVisible: Bool {
             switch self {
             case .unit(let unit): return unit.base.isVisible
-            case .group(let group, _): return group.isVisible && group.opacity > 0
+            case .group(let group, _), .faded(let group, _): return group.isVisible && group.opacity > 0
             }
         }
 
@@ -151,6 +154,7 @@ struct CanvasView: View {
             switch self {
             case .unit(let unit): return unit.base.blendMode
             case .group(let group, _): return group.blendMode ?? .normal
+            case .faded: return .normal
             }
         }
 
@@ -170,6 +174,9 @@ struct CanvasView: View {
                 case .group(let group, let inside):
                     flush()
                     result.append(.group(group, items(inside)))
+                case .faded(let group, let inside):
+                    flush()
+                    result.append(.faded(group, items(inside)))
                 }
             }
             flush()
@@ -177,21 +184,34 @@ struct CanvasView: View {
         }
     }
 
-    /// Layers drawn bottom first. An adjustment layer changes everything
-    /// drawn before it, and a layer in a blend mode SwiftUI does not have
-    /// is mixed with it by hand, so the stack is split at the topmost one.
-    private func stacked(_ items: ArraySlice<StackItem>, _ viewport: CanvasViewport) -> AnyView {
+    /// Layers drawn bottom first, over `bottom` when they lie on something.
+    /// An adjustment layer changes everything drawn before it, a layer in
+    /// a blend mode SwiftUI does not have is mixed with it by hand, and a
+    /// faded group that passes through mixes into it, so the stack is
+    /// split at the topmost one.
+    private func stacked(_ items: ArraySlice<StackItem>, _ viewport: CanvasViewport, over bottom: AnyView? = nil) -> AnyView {
         let splits: (StackItem) -> Bool = { item in
             guard item.isVisible else { return false }
             if case .unit(let unit) = item, unit.base.isActiveAdjustment { return true }
+            if case .faded = item { return true }
             return item.blendMode.isCustom
         }
         if let index = items.lastIndex(where: splits) {
             let item = items[index]
-            let below = stacked(items[..<index], viewport)
+            let below = stacked(items[..<index], viewport, over: bottom)
             return AnyView(ZStack(alignment: .topLeading) {
                 if case .unit(let unit) = item, unit.base.isAdjustment {
                     adjusted(below, by: unit.base, viewport)
+                } else if case .faded(let group, let inside) = item {
+                    // What is beneath, and that with the group's layers
+                    // mixed into it, in the group's share of each.
+                    ZStack(alignment: .topLeading) {
+                        below.compositingGroup().opacity(1 - group.opacity)
+                        stacked(inside[...], viewport, over: below).compositingGroup()
+                            .opacity(group.opacity)
+                            .blendMode(.plusLighter)
+                    }
+                    .compositingGroup()
                 } else {
                     blended(below, itemView(item, mixing: false, viewport), mode: item.blendMode, viewport)
                 }
@@ -200,6 +220,7 @@ struct CanvasView: View {
             .frame(width: viewport.viewportSize.width, height: viewport.viewportSize.height, alignment: .topLeading))
         }
         return AnyView(ZStack(alignment: .topLeading) {
+            if let bottom { bottom }
             ForEach(Array(items)) { item in
                 itemView(item, mixing: true, viewport)
             }
@@ -238,6 +259,9 @@ struct CanvasView: View {
             return AnyView(together
                 .opacity(group.opacity)
                 .blendMode(mixing ? item.blendMode.swiftUI : .normal))
+        case .faded:
+            // Shown, it is where the stack splits.
+            return AnyView(EmptyView())
         }
     }
 
