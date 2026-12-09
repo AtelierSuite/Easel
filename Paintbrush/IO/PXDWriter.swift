@@ -13,7 +13,9 @@ import UniformTypeIdentifiers
 /// blend mode, mask, order and grouping. Layers Easel did not read, such as text and shapes,
 /// keep their rows and stay where they were among the layers around them.
 /// Painted layers whose pixels changed are saved again in the format they
-/// came in; placed pictures and new layers are saved as PNG pictures. A warp
+/// came in; placed pictures and new layers are saved as PNG pictures. An
+/// adjustment layer Pixelmator has no control for is saved as the pixels it
+/// makes of the layers beneath. A warp
 /// group stays while the layer standing in for it is only moved with the
 /// canvas, its patches moved too; once that layer is painted on, moved by
 /// itself or masked, it is saved in the group's stead.
@@ -317,8 +319,8 @@ private struct Patch {
         // Layers and groups, each matched to a row of the document.
         var claimed: Set<String> = []
         var planned: [Planned] = []
-        for layer in composition.layers {
-            guard let plan = plan(layer, claimed: &claimed) else { continue }
+        for (index, layer) in composition.layers.enumerated() {
+            guard let plan = plan(layer, at: index, claimed: &claimed) else { continue }
             planned.append(plan)
         }
         var groupIdentifiers: [UUID: String] = [:]
@@ -387,12 +389,19 @@ private struct Patch {
 
     // MARK: Matching
 
-    private func plan(_ layer: Layer, claimed: inout Set<String>) -> Planned? {
+    private func plan(_ layer: Layer, at index: Int, claimed: inout Set<String>) -> Planned? {
         // Pixelmator's preview is not part of the document unless it was
         // painted on.
         if let source = layer.pixelmator, source.isPreview, source.image === layer.image { return nil }
         if let plan = planStandIn(layer, claimed: &claimed) { return plan }
-        if let filter = layer.adjustment { return planAdjustment(layer, filter: filter, claimed: &claimed) }
+        var layer = layer
+        if let filter = layer.adjustment {
+            if let plan = planAdjustment(layer, filter: filter, claimed: &claimed) { return plan }
+            // An adjustment Pixelmator has nothing like goes as what it
+            // makes of the layers beneath, shown as the adjustment is.
+            layer = composition.flattenedAdjustment(at: index)
+            if let mask = layer.mask, mask.isEnabled, Self.revealsAll(mask) { layer.mask = nil }
+        }
 
         var identifier = layer.id.uuidString
         if let source = layer.pixelmator, !source.isPreview, structure.layers.contains(source.identifier),

@@ -198,13 +198,41 @@ struct PXDWriterTests {
         #expect(try rows(try PXDWriter.fileWrapper(for: changed, original: once)).allSatisfy { $0.type != PXDFormat.adjustmentsLayer })
     }
 
-    /// Filters Pixelmator has no control like stay out of the document.
-    @Test func adjustmentsPixelmatorHasNothingLikeAreLeftOut() throws {
+    /// Filters Pixelmator has no control like go as the pixels they make
+    /// of the layers beneath, so the picture stays as it was.
+    @Test func adjustmentsPixelmatorHasNothingLikeAreWrittenAsPixels() throws {
         let original = try document()
         var composition = try PXDReader.composition(from: original)
-        composition.layers.append(composition.adjustmentLayer(.gradientMap))
+        var adjustment = composition.adjustmentLayer(.gradientMap)
+        adjustment.opacity = 0.5
+        composition.layers.append(adjustment)
+        #expect(PXDAdjustments.section(for: try #require(adjustment.adjustment)) == nil)
         let written = try PXDWriter.fileWrapper(for: composition, original: original)
-        #expect(try rows(written).allSatisfy { $0.type != PXDFormat.adjustmentsLayer })
+        let table = try rows(written)
+        #expect(table.allSatisfy { $0.type != PXDFormat.adjustmentsLayer })
+        #expect(table.first { $0.identifier == adjustment.id.uuidString }?.type == PXDFormat.pixelLayer)
+        #expect(table.filter { $0.parent == adjustment.id.uuidString }.isEmpty)
+
+        let reread = try PXDReader.composition(from: written)
+        let flat = try layer(reread, adjustment.name)
+        #expect(!flat.isAdjustment)
+        #expect(abs(flat.opacity - 0.5) < 0.001)
+        let before = TestImages.pixel(CompositionRenderer.render(composition), x: 1, y: 1)
+        let after = TestImages.pixel(CompositionRenderer.render(reread), x: 1, y: 1)
+        #expect(abs(before.red - after.red) < 3 && abs(before.green - after.green) < 3 && abs(before.blue - after.blue) < 3)
+        #expect(abs(before.red - TestImages.pixel(CompositionRenderer.render(try PXDReader.composition(from: original)), x: 1, y: 1).red) > 20)
+
+        // One Pixelmator had a control for, changed to one it has not,
+        // leaves its row for the pixels.
+        var supported = try PXDReader.composition(from: original)
+        supported.layers.append(supported.adjustmentLayer(.saturation))
+        let once = try PXDWriter.fileWrapper(for: supported, original: original)
+        var changed = try PXDReader.composition(from: once)
+        let index = try #require(changed.layers.firstIndex { $0.isAdjustment })
+        changed.layers[index].adjustment = LayerFilter(kind: .gradientMap)
+        let twice = try rows(try PXDWriter.fileWrapper(for: changed, original: once))
+        #expect(twice.allSatisfy { $0.type != PXDFormat.adjustmentsLayer })
+        #expect(twice.filter { $0.parent == nil }.count == 4)
     }
 
     /// Colour adjustments layers Pixelmator made come in when they amount

@@ -193,20 +193,13 @@ package enum PSDWriter {
                                             maskParameters: group.photoshop?.maskParameters.map { [UInt8]($0) } ?? [], large: large))
             }
         }
-        let shown = composition.displayLayers
         for (index, original) in composition.layers.enumerated() {
             var layer = original
             if layer.adjustment != nil, layer.photoshop?.adjustmentBlocks(for: layer) == nil,
                layer.adjustment.flatMap(PSDAdjustments.blocks(for:)) == nil {
                 // An adjustment Photoshop has nothing like goes as what it
                 // makes of the layers beneath, shown as the adjustment is.
-                var plain = layer.with(opacity: 1, blendMode: .normal)
-                plain.mask = nil
-                plain.isVisible = true
-                let below = shown[..<index].filter(\.isVisible)
-                layer.image = LayerImage(CompositionRenderer.render(layers: below + [plain], size: composition.size))
-                layer.adjustment = nil
-                layer.transform = LayerTransform(position: CGPoint(x: composition.size.width / 2, y: composition.size.height / 2))
+                layer = composition.flattenedAdjustment(at: index)
             }
             let chain = composition.ancestors(of: layer.groupID).reversed().map(\.id)
             var common = 0
