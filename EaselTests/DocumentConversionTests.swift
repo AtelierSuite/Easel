@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import Testing
 @testable import Easel
 @testable import Paintbrush
@@ -42,6 +43,25 @@ struct DocumentConversionTests {
         for name in ["Photo.png", "Photo.jpg", "Painting.easel"] {
             #expect(!DocumentConversion.requiresCopy(URL(filePath: "/tmp/\(name)"), composition: lossy))
         }
+    }
+
+    @Test func picturesSavedInPlaceKeepTheirMetadata() throws {
+        let taken: [CFString: Any] = [
+            kCGImagePropertyExifDictionary: [kCGImagePropertyExifDateTimeOriginal: "2024:05:06 07:08:09"],
+            kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 35.5, kCGImagePropertyGPSLatitudeRef: "N"],
+        ]
+        let photo = try ImageCodec.encode(TestImages.solid(.white, width: 4, height: 4), as: .jpeg, metadata: taken)
+        let document = EaselDocument(composition: try EaselDocument.composition(
+            from: FileWrapper(regularFileWithContents: photo), contentType: .jpeg
+        ))
+        let saved = try #require(try document.written(
+            as: .jpeg, existing: FileWrapper(regularFileWithContents: photo)
+        ).regularFileContents)
+        let kept = try #require(ImageCodec.metadata(of: saved))
+        let exif = kept[kCGImagePropertyExifDictionary] as? [CFString: Any]
+        let gps = kept[kCGImagePropertyGPSDictionary] as? [CFString: Any]
+        #expect(exif?[kCGImagePropertyExifDateTimeOriginal] as? String == "2024:05:06 07:08:09")
+        #expect(gps?[kCGImagePropertyGPSLatitude] as? Double == 35.5)
     }
 
     /// Asking for a copy says what writing back would lose, each in words.

@@ -89,7 +89,9 @@ struct EaselDocument: FileDocument {
             return try CompositionArchive.fileWrapper(for: composition)
         }
         let image = CompositionRenderer.render(composition)
-        return FileWrapper(regularFileWithContents: try ImageCodec.encode(image, as: type))
+        // Where and when the picture was taken stay with it.
+        let metadata = existing?.regularFileContents.flatMap(ImageCodec.metadata(of:))
+        return FileWrapper(regularFileWithContents: try ImageCodec.encode(image, as: type, metadata: metadata))
     }
 
     /// A Pixelmator Pro document is written by patching the file it was read
