@@ -121,8 +121,8 @@ package struct PhotoshopExtras: Codable, Equatable, Sendable {
 
 /// What a Photoshop document had beyond its layers that Easel does not use:
 /// image resources and tagged blocks for the whole document.
-package struct PhotoshopDocumentExtras: Equatable, Sendable {
-    package struct Resource: Equatable, Sendable {
+package struct PhotoshopDocumentExtras: Codable, Equatable, Sendable {
+    package struct Resource: Codable, Equatable, Sendable {
         package var id: Int
         package var name: [UInt8]
         package var data: Data
@@ -142,7 +142,13 @@ package struct PhotoshopDocumentExtras: Equatable, Sendable {
     /// Easel's are as read.
     package var comps: KeptComps?
 
-    package struct KeptComps: Equatable, Sendable {
+    /// What the file would have lost is true of that file alone, so it is
+    /// not kept with a copy.
+    private enum CodingKeys: String, CodingKey {
+        case resources, blocks, patternBlocks, colorProfile, comps
+    }
+
+    package struct KeptComps: Codable, Equatable, Sendable {
         /// The `CompList` resource as it came.
         package var resource: Data
         /// What Easel made of the comps.
