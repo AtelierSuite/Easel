@@ -13,6 +13,10 @@ final class Bridge {
     private var documents: [Int: Composition] = [:]
     private var histories: [Int: History] = [:]
     private var selections: [Int: Selection] = [:]
+    /// Each document as it was opened or last saved by the page, and as
+    /// it was last exported, which the page may yet save.
+    private var saved: [Int: Composition] = [:]
+    private var exported: [Int: Composition] = [:]
     private var nextID = 1
 
     struct Failure: LocalizedError {
@@ -66,6 +70,8 @@ final class Bridge {
             documents[try id(request)] = nil
             histories[try id(request)] = nil
             selections[try id(request)] = nil
+            saved[try id(request)] = nil
+            exported[try id(request)] = nil
             return [:]
 
         case "describe":
@@ -250,7 +256,14 @@ final class Bridge {
             let composition = try document(request)
             let format = request["format"] as? String ?? "png"
             output = try Documents.export(composition, as: format, quality: request["quality"] as? Double ?? 0.92)
+            exported[try id(request)] = composition
             return [:]
+
+        case "saved":
+            // The export the page asked for last has reached a file.
+            let documentID = try id(request)
+            saved[documentID] = exported[documentID] ?? documents[documentID]
+            return describe(documentID)
 
         default:
             throw Failure(message: "Unknown request \(op)")
@@ -271,6 +284,7 @@ final class Bridge {
         let id = nextID
         nextID += 1
         documents[id] = composition
+        saved[id] = composition
         var result = describe(id)
         result["doc"] = id
         return result
@@ -289,12 +303,22 @@ final class Bridge {
         return describe(documentID)
     }
 
+    /// Whether the document has changes no export has saved. A group
+    /// opened or closed in the Layers list is not one.
+    private func isEdited(_ documentID: Int) -> Bool {
+        guard var now = documents[documentID], var then = saved[documentID], now != then else { return false }
+        for index in now.groups.indices { now.groups[index].isExpanded = true }
+        for index in then.groups.indices { then.groups[index].isExpanded = true }
+        return now != then
+    }
+
     private func describe(_ documentID: Int) -> [String: Any] {
         guard let composition = documents[documentID] else { return [:] }
         var result = describe(composition)
         let history = histories[documentID] ?? History()
         result["canUndo"] = history.canUndo
         result["canRedo"] = history.canRedo
+        result["edited"] = isEdited(documentID)
         result["selection"] = Arranging.outline(of: selections[documentID], in: composition.size) ?? NSNull()
         return result
     }

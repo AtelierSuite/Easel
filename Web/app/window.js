@@ -150,6 +150,11 @@ export class EaselWindow {
     window.addEventListener("resize", () => this.doc && this.layout());
     this.watchDrops();
     this.watchLaunches();
+    window.addEventListener("beforeunload", (event) => {
+      if (!this.edited || this.leaving || this.hasCrashed) return;
+      event.preventDefault();
+      event.returnValue = "";
+    });
   }
 
   menus() {
@@ -418,6 +423,7 @@ export class EaselWindow {
 
   /** Runs `request`, which makes a document, and shows it. */
   async load(request, name, remembering = null) {
+    if (!(await this.discardChanges())) return;
     this.setBusy(t("Web.Opening"));
     try {
       const { response } = await request();
@@ -444,8 +450,19 @@ export class EaselWindow {
     }
   }
 
-  close() {
-    if (this.doc === null) return;
+  /** Whether the document has changes that no export has saved. */
+  get edited() {
+    return this.doc !== null && Boolean(this.info?.edited);
+  }
+
+  /** Asks before the document's unsaved changes are thrown away; resolves to whether they may be. */
+  async discardChanges() {
+    if (!this.edited || this.hasCrashed) return true;
+    return this.confirm({ message: t("Web.Discard.Message %@", this.name), confirm: t("Web.Discard.Confirm"), danger: true });
+  }
+
+  async close() {
+    if (this.doc === null || !(await this.discardChanges())) return;
     this.engine.call("close", { doc: this.doc }).catch(() => {});
     this.doc = null;
     this.info = null;
@@ -543,9 +560,12 @@ export class EaselWindow {
     const [ext, type] = kinds[format];
     this.setBusy(t("Web.Exporting"));
     try {
-      const { payload } = await this.engine.call("export", { doc: this.doc, format, ...options });
+      const doc = this.doc;
+      const { payload } = await this.engine.call("export", { doc, format, ...options });
       this.setBusy(null);
-      await saveFile(payload, `${this.name}.${ext}`, type);
+      if (!(await saveFile(payload, `${this.name}.${ext}`, type)) || this.doc !== doc) return;
+      const { response } = await this.engine.call("saved", { doc });
+      if (this.doc === doc) this.info = { ...this.info, ...response };
     } catch (error) {
       this.alert(t("Web.Error.Export %@", error.message));
     } finally {
@@ -894,6 +914,35 @@ export class EaselWindow {
     });
   }
 
+  /** Asks a yes-or-no question; resolves to whether it was confirmed. */
+  confirm({ message, confirm, danger = false }) {
+    return new Promise((resolve) => {
+      const backdrop = this.sheet(`
+        <div class="ds-sheet ds-alert" role="alertdialog" aria-labelledby="confirm-message">
+          <div class="ds-sheet__body">
+            <svg class="ds-alert__icon" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 30 28H2z"/><path d="M16 11v9M16 23v2" stroke="var(--ds-layer-01)" stroke-width="2.5" stroke-linecap="round"/></svg>
+            <div><p class="ds-sheet__message" id="confirm-message">${escapeHTML(message)}</p></div>
+          </div>
+          <div class="ds-sheet__buttons">
+            <button class="ds-button" type="button" data-cancel>${escapeHTML(t("Common.Cancel"))}</button>
+            <button class="ds-button ${danger ? "ds-button--danger" : "ds-button--primary"}" type="button" data-confirm>${escapeHTML(confirm)}</button>
+          </div>
+        </div>`);
+      let answer = false;
+      const observer = new MutationObserver(() => {
+        if (backdrop.isConnected) return;
+        observer.disconnect();
+        resolve(answer);
+      });
+      observer.observe(this.root, { childList: true });
+      backdrop.querySelector("[data-confirm]").addEventListener("click", () => {
+        answer = true;
+        dismissSheet(backdrop);
+      });
+      backdrop.querySelector("[data-cancel]").focus();
+    });
+  }
+
   /** A picture pasted with ⌘V becomes a layer of its own. */
   pasted(event) {
     if (this.doc === null || event.target.closest?.("input, textarea")) return;
@@ -1064,7 +1113,9 @@ export class EaselWindow {
 
   offerUpdate(download) {
     this.updateButton.classList.add("is-offered");
-    this.updateButton.onclick = () => this.showUpdate(download);
+    this.updateButton.onclick = async () => {
+      if (await this.discardChanges()) this.showUpdate(download);
+    };
   }
 
   showUpdate(download) {
@@ -1098,7 +1149,11 @@ export class EaselWindow {
           progress.style.setProperty("--ds-progress", `${percent}%`);
           progress.setAttribute("aria-valuenow", String(percent));
         });
-        if (open) location.reload();
+        if (open) {
+          // Already asked about, before the download.
+          this.leaving = true;
+          location.reload();
+        }
       } catch {
         if (!open) return;
         message.textContent = t("Web.Update.Failed");
