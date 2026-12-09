@@ -20,12 +20,23 @@ final class ImageDocument: NSDocument {
     var compositionReplaced: ((Composition) -> Void)?
 
     private var isPublishing = false
+    /// The picture as last saved or opened, as the file holds it now that
+    /// it may have been autosaved since, and as the save under way takes it.
+    private var saved: Composition?
+    private var autosaved: Composition?
+    private var saving: Composition?
     /// The file as last read or written: Pixelmator Pro documents are saved
     /// by patching it, and a file that has to be copied first is written
     /// back exactly as it was.
     private var fileContents: FileWrapper?
     /// Set while a Save panel offers only an Easel image, for the copy.
     private var isSavingCopy = false
+
+    override init() {
+        super.init()
+        saved = composition
+        autosaved = composition
+    }
 
     override class var autosavesInPlace: Bool { true }
 
@@ -38,14 +49,40 @@ final class ImageDocument: NSDocument {
         isPublishing = true
         self.composition = composition
         isPublishing = false
-        updateChangeCount(.changeDone)
+        // Undone back to the saved picture there is nothing to save, unless
+        // an autosave since has to be put right first.
+        updateChangeCount(composition == saved && composition == autosaved ? .changeCleared : .changeDone)
+    }
+
+    override func changeCountToken(for saveOperation: NSDocument.SaveOperationType) -> Any {
+        saving = composition
+        return super.changeCountToken(for: saveOperation)
+    }
+
+    override func updateChangeCount(withToken changeCountToken: Any, for saveOperation: NSDocument.SaveOperationType) {
+        super.updateChangeCount(withToken: changeCountToken, for: saveOperation)
+        switch saveOperation {
+        case .saveToOperation, .autosaveElsewhereOperation:
+            // A copy saved elsewhere leaves the document's own file as it was.
+            break
+        case .autosaveInPlaceOperation:
+            autosaved = saving
+            if saving == saved, composition == saved { updateChangeCount(.changeCleared) }
+        default:
+            saved = saving
+            autosaved = saving
+        }
+        saving = nil
     }
 
     // MARK: - Reading and writing
 
     override func read(from fileWrapper: FileWrapper, ofType typeName: String) throws {
         guard let contentType = UTType(typeName) else { throw CocoaError(.fileReadUnknown) }
-        composition = try EaselDocument.composition(from: fileWrapper, contentType: contentType)
+        let read = try EaselDocument.composition(from: fileWrapper, contentType: contentType)
+        saved = read
+        autosaved = read
+        composition = read
         fileContents = fileWrapper
     }
 
