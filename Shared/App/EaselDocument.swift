@@ -1,3 +1,4 @@
+import ImageIO
 import Paintbrush
 import SwiftUI
 import UniformTypeIdentifiers
@@ -23,7 +24,8 @@ struct EaselDocument: FileDocument {
     /// Every type Easel opens it can also write back. Photoshop and
     /// Pixelmator Pro files are edited where they lie, written back into
     /// themselves, unless their reader found something that would be lost;
-    /// then they are saved as an Easel copy before they are edited.
+    /// then they are saved as an Easel copy before they are edited, as is
+    /// a picture too large to be read whole.
     static let readableContentTypes: [UTType] = [
         .easelImage, .png, .jpeg, .heic, .photoshopImage, .photoshopLargeImage,
         .pixelmatorProImage, .pixelmatorProPackage,
@@ -59,7 +61,9 @@ struct EaselDocument: FileDocument {
             return try PSDReader.composition(from: data)
         } else {
             guard let data = file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
-            return Composition(image: try ImageCodec.decode(data), name: String(localized: "Layer.DefaultName.Background"))
+            var composition = Composition(image: try ImageCodec.decode(data), name: String(localized: "Layer.DefaultName.Background"))
+            if ImageCodec.isReadSmaller(data) { composition.writeBackLosses = [.resolution] }
+            return composition
         }
     }
 
@@ -69,9 +73,10 @@ struct EaselDocument: FileDocument {
 
     /// The document as a file of this type, given the file it is saved over.
     func written(as contentType: UTType, existing: FileWrapper?) throws -> FileWrapper {
-        // A Photoshop or Pixelmator Pro file that would lose something is
-        // left exactly as it was until it has been saved as a copy.
-        if composition.needsCopyBeforeEditing, Self.isLayeredDocument(contentType), let existing {
+        // A file that would lose something is left exactly as it was until
+        // it has been saved as a copy.
+        if composition.needsCopyBeforeEditing, let existing,
+           Self.isLayeredDocument(contentType) || Self.isPicture(existing, of: contentType) {
             return existing
         }
         if contentType.conforms(to: .photoshopLargeImage) {
@@ -115,6 +120,14 @@ struct EaselDocument: FileDocument {
     static func isLayeredDocument(_ contentType: UTType) -> Bool {
         isPixelmator(contentType) || contentType.conforms(to: .photoshopImage)
             || contentType.conforms(to: .photoshopLargeImage)
+    }
+
+    /// Whether the file is a picture of the type being written.
+    private static func isPicture(_ file: FileWrapper, of contentType: UTType) -> Bool {
+        guard let type = pictureType(for: contentType), let data = file.regularFileContents,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let held = CGImageSourceGetType(source) else { return false }
+        return UTType(held as String)?.conforms(to: type) ?? false
     }
 
     private static func pictureType(for contentType: UTType) -> UTType? {

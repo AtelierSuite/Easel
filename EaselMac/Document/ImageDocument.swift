@@ -8,8 +8,7 @@ import UniformTypeIdentifiers
 ///
 /// Reading and writing are the iOS app's, through `EaselDocument`; this adds
 /// what a Mac document does besides: autosaving, versions, and the copy a
-/// Photoshop or Pixelmator Pro file that would lose something is saved as
-/// before it is edited.
+/// file that would lose something is saved as before it is edited.
 final class ImageDocument: NSDocument {
     /// The picture as the editor last handed it over.
     var composition: Composition = .blank() {
@@ -78,8 +77,8 @@ final class ImageDocument: NSDocument {
 
     // MARK: - Copying before editing
 
-    /// Whether the file is a Photoshop or Pixelmator Pro document that would
-    /// lose something written back, not yet saved as an Easel copy.
+    /// Whether the file would lose something written back, and is not yet
+    /// saved as an Easel copy.
     var requiresCopyBeforeEditing: Bool {
         guard let fileURL else { return false }
         return DocumentConversion.requiresCopy(fileURL, composition: composition)

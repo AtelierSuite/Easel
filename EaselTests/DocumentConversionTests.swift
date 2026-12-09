@@ -40,9 +40,27 @@ struct DocumentConversionTests {
             #expect(DocumentConversion.requiresCopy(url, composition: lossy))
             #expect(!DocumentConversion.canConvert(url))
         }
-        for name in ["Photo.png", "Photo.jpg", "Painting.easel"] {
-            #expect(!DocumentConversion.requiresCopy(URL(filePath: "/tmp/\(name)"), composition: lossy))
-        }
+        #expect(!DocumentConversion.requiresCopy(URL(filePath: "/tmp/Painting.easel"), composition: lossy))
+    }
+
+    /// A picture too large for a canvas is read smaller, so it is never
+    /// written back over the file it came from.
+    @Test func oversizePicturesAreLeftAsTheyWere() throws {
+        let size = CGSize(width: Bitmap.maximumDimension + 8, height: 2)
+        let panorama = try ImageCodec.encode(Bitmap.solid(size: size, color: .white), as: .png)
+        let file = FileWrapper(regularFileWithContents: panorama)
+        let document = EaselDocument(composition: try EaselDocument.composition(from: file, contentType: .png))
+        #expect(Int(document.composition.size.width) == Bitmap.maximumDimension)
+        #expect(document.composition.writeBackLosses == [.resolution])
+        #expect(DocumentConversion.requiresCopy(URL(filePath: "/tmp/Panorama.png"), composition: document.composition))
+        #expect(try document.written(as: .png, existing: file).regularFileContents == panorama)
+        // Written anywhere else, it is the picture as Easel shows it.
+        let other = try #require(try document.written(as: .jpeg, existing: file).regularFileContents)
+        #expect(try ImageCodec.decode(other).width == Bitmap.maximumDimension)
+
+        let small = try ImageCodec.encode(TestImages.solid(.white), as: .png)
+        let read = try EaselDocument.composition(from: FileWrapper(regularFileWithContents: small), contentType: .png)
+        #expect(read.writeBackLosses.isEmpty)
     }
 
     @Test func picturesSavedInPlaceKeepTheirMetadata() throws {

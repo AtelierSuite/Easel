@@ -19,9 +19,8 @@ struct DocumentView: View {
         fileURL?.deletingPathExtension().lastPathComponent ?? String(localized: "Export.DefaultName")
     }
 
-    /// A Photoshop or Pixelmator Pro file that would lose something written
-    /// back, not yet saved as an Easel copy, which stays untouched until it
-    /// is: it opens to look at, and the first edit asks for the copy.
+    /// A file that would lose something written back, not yet saved as an
+    /// Easel copy, which stays untouched until it is: it opens to look at, and the first edit asks for the copy.
     private var copyBeforeEditing: CopyBeforeEditing? {
         guard let fileURL, DocumentConversion.requiresCopy(fileURL, composition: document.composition) else { return nil }
         let losses = WriteBackLoss.allCases.filter(document.composition.writeBackLosses.contains)
@@ -134,7 +133,7 @@ struct DocumentView: View {
     @ViewBuilder
     private var titleMenu: some View {
         RenameButton()
-        if let fileURL, DocumentConversion.canConvert(fileURL) {
+        if let fileURL, DocumentConversion.canConvert(fileURL), !document.composition.needsCopyBeforeEditing {
             Section {
                 Button("TitleMenu.ConvertToEasel", systemImage: "square.3.layers.3d") {
                     let composition = document.composition

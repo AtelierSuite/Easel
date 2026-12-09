@@ -27,6 +27,16 @@ package enum ImageCodec {
         return try decode(source)
     }
 
+    /// Whether the picture is larger than a canvas may be, and so is read
+    /// smaller than it is.
+    package static func isReadSmaller(_ data: Data) -> Bool {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int else { return false }
+        return max(width, height) > Bitmap.maximumDimension
+    }
+
     /// The first image in the source, turned the way its orientation tag
     /// says, no larger than a canvas may be, and redrawn into the app's own
     /// pixel layout.

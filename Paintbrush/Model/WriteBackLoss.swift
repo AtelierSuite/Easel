@@ -1,7 +1,6 @@
 import Foundation
 
-/// Something in a Photoshop or Pixelmator Pro file that saving it back
-/// from Easel would lose.
+/// Something in a file that saving it back from Easel would lose.
 package enum WriteBackLoss: String, Sendable, CaseIterable {
     /// 16 or 32 bits a channel, which Easel keeps as 8.
     case depth
@@ -15,6 +14,8 @@ package enum WriteBackLoss: String, Sendable, CaseIterable {
     case adjustments
     /// A user mask and a vector mask, kept only as one.
     case masks
+    /// A picture larger than a canvas may be, read smaller.
+    case resolution
 
     /// What is lost, as the person is told when asked to save a copy.
     package var label: String {
@@ -25,6 +26,7 @@ package enum WriteBackLoss: String, Sendable, CaseIterable {
         case .layers: String(localized: "WriteBackLoss.Layers")
         case .adjustments: String(localized: "WriteBackLoss.Adjustments")
         case .masks: String(localized: "WriteBackLoss.Masks")
+        case .resolution: String(localized: "WriteBackLoss.Resolution")
         }
     }
 }
