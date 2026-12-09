@@ -354,7 +354,7 @@ final class Bridge {
             "adjustmentKinds": LayerActions.adjustmentKinds,
             "groups": composition.groups.map { ["id": $0.id.uuidString, "name": $0.name] },
             "patterns": composition.patterns.map { ["id": $0.id.uuidString, "name": $0.name] },
-            "losses": composition.writeBackLosses.map { String(describing: $0) },
+            "losses": WriteBackLoss.allCases.filter(composition.writeBackLosses.contains).map(\.label),
         ]
     }
 
