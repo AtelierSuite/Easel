@@ -29,6 +29,10 @@ package struct LayerGroup: Identifiable, Codable, Equatable, Sendable {
     /// its own rather than with the group's settings.
     package var mask: GroupMask?
 
+    /// The mask as the Pixelmator Pro document it was read from has it,
+    /// which is left there while this one is the same.
+    package var pixelmatorMask: GroupMask?
+
     /// The mask, when it is turned on.
     package var activeMask: GroupMask? { mask?.isEnabled == true ? mask : nil }
 

@@ -189,7 +189,8 @@ package enum PSDWriter {
                 blocks += kept(group.photoshop?.blocks.filter { !PhotoshopExtras.contentKeys.contains($0.key) } ?? [], besides: blocks)
                 records.append(folderRecord(name: group.name, opacity: group.opacity, isVisible: group.isVisible,
                                             type: group.isExpanded ? 1 : 2, blendKey: group.blendMode.map(blendKey) ?? "pass",
-                                            blocks: blocks, large: large))
+                                            blocks: blocks, mask: group.mask.flatMap { groupMask($0, canvasSize: composition.size, large: large) },
+                                            maskParameters: group.photoshop?.maskParameters.map { [UInt8]($0) } ?? [], large: large))
             }
         }
         let shown = composition.displayLayers
@@ -337,7 +338,7 @@ package enum PSDWriter {
             channels = [-1, 0, 1, 2].map { ($0, [0, 0]) }
         }
 
-        var mask: (rect: CGRect, data: [UInt8], disabled: Bool)?
+        var mask: WrittenMask?
         if let layerMask = layer.mask {
             // The mask drawn where the layer sits; the rest of the canvas
             // shows, as an Easel mask does past the layer's edges.
@@ -379,31 +380,9 @@ package enum PSDWriter {
         blocks += kept(layer.photoshop?.blocks(for: layer) ?? [], besides: blocks)
         var extra = PSDBinaryWriter(isLarge: large)
         if let mask {
-            let parameters = layer.photoshop?.maskParameters.map { [UInt8]($0) } ?? []
-            var body = PSDBinaryWriter()
-            func rect() {
-                body.int32(Int(mask.rect.minY))
-                body.int32(Int(mask.rect.minX))
-                body.int32(Int(mask.rect.maxY))
-                body.int32(Int(mask.rect.maxX))
-            }
-            rect()
-            body.uint8(255)
-            let flags = (mask.disabled ? 2 : 0) | (parameters.isEmpty ? 0 : 0x10)
-            body.uint8(flags)
-            if parameters.isEmpty {
-                body.zeros(2)
-            } else {
-                // Density and feather, then the same mask again as the
-                // real one, as only a twenty-byte record goes without it.
-                body.bytes(parameters)
-                body.uint8(flags)
-                body.uint8(255)
-                rect()
-                if body.data.count % 2 != 0 { body.zeros(1) }
-            }
-            extra.uint32(body.data.count)
-            extra.bytes(body.data)
+            let body = maskRecord(mask, defaultColor: 255, parameters: layer.photoshop?.maskParameters.map { [UInt8]($0) } ?? [])
+            extra.uint32(body.count)
+            extra.bytes(body)
         } else {
             extra.uint32(0)
         }
@@ -419,18 +398,60 @@ package enum PSDWriter {
                       tiles: effects == nil ? [] : tile.map { [$0] } ?? [], filterEffect: filterEffect, linkedFile: linkedFile)
     }
 
+    private typealias WrittenMask = (rect: CGRect, data: [UInt8], disabled: Bool)
+
+    /// A mask's record: where it lies, what shows past it, and its density
+    /// and feather when the file it came from set them.
+    private static func maskRecord(_ mask: WrittenMask, defaultColor: Int, parameters: [UInt8]) -> [UInt8] {
+        var body = PSDBinaryWriter()
+        func rect() {
+            body.int32(Int(mask.rect.minY))
+            body.int32(Int(mask.rect.minX))
+            body.int32(Int(mask.rect.maxY))
+            body.int32(Int(mask.rect.maxX))
+        }
+        rect()
+        body.uint8(defaultColor)
+        let flags = (mask.disabled ? 2 : 0) | (parameters.isEmpty ? 0 : 0x10)
+        body.uint8(flags)
+        if parameters.isEmpty {
+            body.zeros(2)
+        } else {
+            // Density and feather, then the same mask again as the
+            // real one, as only a twenty-byte record goes without it.
+            body.bytes(parameters)
+            body.uint8(flags)
+            body.uint8(defaultColor)
+            rect()
+            if body.data.count % 2 != 0 { body.zeros(1) }
+        }
+        return body.data
+    }
+
+    /// A group's mask over the canvas, hiding everything past it.
+    private static func groupMask(_ mask: GroupMask, canvasSize: CGSize, large: Bool) -> WrittenMask? {
+        let rect = CGRect(x: 0, y: 0, width: Int(canvasSize.width), height: Int(canvasSize.height))
+        guard rect.width > 0, rect.height > 0, let pixels = Bitmap.pixels(of: mask.canvasImage(size: rect.size)) else { return nil }
+        let alpha = planes(pixels, rect: rect)[3]
+        return (rect, channelData(alpha, width: Int(rect.width), height: Int(rect.height), large: large), !mask.isEnabled)
+    }
+
     /// `blendKey` is the group's; Photoshop's `pass` lets its layers mix
     /// one by one.
     private static func folderRecord(
         name: String, opacity: Double, isVisible: Bool, type: Int, blendKey: String, blocks: [(key: String, data: [UInt8])] = [],
-        large: Bool
+        mask: WrittenMask? = nil, maskParameters: [UInt8] = [], large: Bool
     ) -> Record {
         var header = PSDBinaryWriter(isLarge: large)
         header.zeros(16)
-        header.uint16(4)
+        header.uint16(mask == nil ? 4 : 5)
         for id in [-1, 0, 1, 2] {
             header.int16(id)
             header.length(2)
+        }
+        if let mask {
+            header.int16(-2)
+            header.length(mask.data.count)
         }
         header.ascii("8BIM")
         header.ascii(blendKey)
@@ -439,7 +460,13 @@ package enum PSDWriter {
         header.uint8(isVisible ? 0 : 2)
         header.uint8(0)
         var extra = PSDBinaryWriter(isLarge: large)
-        extra.uint32(0)
+        if let mask {
+            let body = maskRecord(mask, defaultColor: 0, parameters: maskParameters)
+            extra.uint32(body.count)
+            extra.bytes(body)
+        } else {
+            extra.uint32(0)
+        }
         extra.uint32(0)
         extra.pascalName(name)
         extra.unicodeName(name)
@@ -454,8 +481,8 @@ package enum PSDWriter {
         for block in blocks { extra.taggedBlock(block.key, block.data) }
         header.uint32(extra.data.count)
         header.bytes(extra.data)
-        // Four empty raw channels.
-        return Record(header: header.data, channels: [UInt8](repeating: 0, count: 8))
+        // Four empty raw channels, then the mask.
+        return Record(header: header.data, channels: [UInt8](repeating: 0, count: 8) + (mask?.data ?? []))
     }
 
     /// Blocks kept from the file the layer came from, but not those of a

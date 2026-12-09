@@ -373,6 +373,61 @@ struct PXDWriterTests {
         #expect(try PXDReader.composition(from: written).groups.first?.mask != nil)
     }
 
+    /// A group's mask changed in Easel is saved over the one it had; turned
+    /// off, it stays; taken away, it goes.
+    @Test func groupMasksAreWrittenBack() throws {
+        let original = try PXDBuilder(canvas: (4, 4), layers: [
+            .init(identifier: "GROUP", index: 0, type: 4, name: "Group", position: CGPoint(x: 2, y: 2),
+                  size: CGSize(width: 4, height: 4), blend: "pass"),
+            .init(identifier: "RED", parent: "GROUP", index: 0, type: 1, name: "Red", position: CGPoint(x: 2, y: 2),
+                  size: CGSize(width: 4, height: 4), pixels: red),
+            .init(identifier: "GROUPMASK", parent: "GROUP", index: PXDFormat.maskIndex, type: 1, name: "Mask",
+                  position: CGPoint(x: 1, y: 2), size: CGSize(width: 2, height: 4), isMask: true, maskBackground: 0,
+                  pixels: .grey([UInt8](repeating: 255, count: 8), width: 2, height: 4)),
+        ], zipped: true).build()
+        var composition = try PXDReader.composition(from: original)
+        #expect(TestImages.isRed(CompositionRenderer.render(composition), x: 0, y: 1))
+        // Shows the right half instead.
+        composition.groups[0].mask = GroupMask(
+            image: LayerImage(TestImages.solid(.white, width: 2, height: 4)), transform: LayerTransform(position: CGPoint(x: 3, y: 2))
+        )
+        let changed = try PXDWriter.fileWrapper(for: composition, original: original)
+        #expect(try rows(changed).filter { $0.parent == "GROUP" }.map(\.identifier) == ["RED", "GROUPMASK"])
+        var reread = try PXDReader.composition(from: changed)
+        let shown = CompositionRenderer.render(reread)
+        #expect(TestImages.isClear(shown, x: 0, y: 1) && TestImages.isRed(shown, x: 3, y: 1))
+        // Read again and left alone, nothing is written.
+        #expect(try PXDWriter.fileWrapper(for: reread, original: changed).regularFileContents == changed.regularFileContents)
+
+        reread.groups[0].mask?.isEnabled = false
+        let disabled = try PXDWriter.fileWrapper(for: reread, original: changed)
+        reread = try PXDReader.composition(from: disabled)
+        #expect(reread.groups.first?.mask?.isEnabled == false)
+        reread.groups[0].mask = nil
+        let removed = try PXDWriter.fileWrapper(for: reread, original: disabled)
+        #expect(try rows(removed).map(\.identifier) == ["GROUP", "RED"])
+        #expect(try PXDReader.composition(from: removed).groups.first?.mask == nil)
+    }
+
+    /// A group made and masked in Easel takes its mask with it.
+    @Test func newGroupsKeepTheirMasks() throws {
+        let original = try document()
+        var composition = try PXDReader.composition(from: original)
+        var group = LayerGroup(name: "Folder")
+        group.mask = GroupMask(
+            image: LayerImage(TestImages.solid(.white, width: 2, height: 4)), transform: LayerTransform(position: CGPoint(x: 1, y: 2))
+        )
+        composition.groups.append(group)
+        let index = try #require(composition.layers.firstIndex { $0.name == "Red" })
+        composition.layers[index].groupID = group.id
+        composition.normalizeGroups()
+        let reread = try PXDReader.composition(from: try PXDWriter.fileWrapper(for: composition, original: original))
+        let mask = try #require(reread.groups.first?.mask)
+        let pixels = try #require(Bitmap.pixels(of: mask.canvasImage(size: reread.size)))
+        #expect(pixels.color(x: 0, y: 1).alpha > 250)
+        #expect(pixels.color(x: 3, y: 1).alpha < 5)
+    }
+
     /// A warp group's stand-in left as it was read keeps the group, which
     /// takes only its settings; moved, it takes the group's place as a
     /// layer of its own; deleted, the group goes with it.

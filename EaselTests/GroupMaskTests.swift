@@ -55,6 +55,24 @@ struct GroupMaskTests {
         #expect(TestImages.isRed(grown, x: 12, y: 4))
     }
 
+    @Test func masksAreWrittenToPhotoshopFiles() throws {
+        var composition = masked()
+        let read = try PSDReader.composition(from: try PSDWriter.data(for: composition))
+        #expect(read.groups.first?.mask?.isEnabled == true)
+        let image = CompositionRenderer.render(read)
+        #expect(TestImages.isRed(image, x: 1, y: 1))
+        #expect(TestImages.isClear(image, x: 6, y: 1))
+
+        composition.groups[0].mask?.isEnabled = false
+        let off = try PSDReader.composition(from: try PSDWriter.data(for: composition, large: true))
+        #expect(off.groups.first?.mask?.isEnabled == false)
+        #expect(TestImages.isRed(CompositionRenderer.render(off), x: 6, y: 1))
+        // Turned back on, it still hides what it hid.
+        var on = off
+        on.groups[0].mask?.isEnabled = true
+        #expect(TestImages.isClear(CompositionRenderer.render(on), x: 6, y: 1))
+    }
+
     @Test func masksAreSavedWithTheDocument() throws {
         var composition = masked()
         composition.groups[0].mask?.isEnabled = false
