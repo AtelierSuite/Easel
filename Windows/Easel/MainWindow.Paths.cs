@@ -1,0 +1,261 @@
+using System.Numerics;
+using System.Text.Json.Nodes;
+using Easel.Editor;
+using Microsoft.Graphics.Canvas;
+using Microsoft.UI.Xaml.Controls;
+using Windows.UI;
+
+namespace Easel;
+
+public sealed partial class MainWindow
+{
+    JsonArray paths = new();
+    JsonObject? placement;
+    JsonObject? pickedNode;
+    string? pickedControl;
+    int handleVersion;
+    bool distort;
+    bool pendingDistortion;
+    TextBlock? nodeHint;
+
+    void PathOptions()
+    {
+        nodeHint = null;
+        void Command(string label, Action action)
+        {
+            var button = new Button { Content = Loc.T(label) };
+            button.Click += (_, _) => action();
+            ToolOptions.Children.Add(button);
+        }
+        if (tool == "pen")
+        {
+            Command("Options.FinishPath", () => FinishPath(false));
+            Command("Options.ClosePath", () => FinishPath(true));
+            Command("Common.Cancel", RefreshHandles);
+        }
+        if (tool == "nodes")
+        {
+            nodeHint = new TextBlock { Text = Loc.T("Options.PickVectorLayer"), VerticalAlignment = Microsoft.UI.Xaml.VerticalAlignment.Center };
+            ToolOptions.Children.Add(nodeHint);
+            Command("Options.DeletePoint", () =>
+            {
+                if (pickedNode?.Parent is not JsonArray nodes || nodes.Count <= 2) return;
+                nodes.Remove(pickedNode);
+                CommitNodes();
+            });
+        }
+        if (tool == "transform")
+        {
+            var mode = new ComboBox { ItemsSource = new[] { Loc.T("Transform.Free"), Loc.T("Transform.Distort") }, SelectedIndex = distort ? 1 : 0 };
+            mode.SelectionChanged += (_, _) =>
+            {
+                if (mode.SelectedIndex < 0) return;
+                distort = mode.SelectedIndex == 1;
+                RefreshHandles();
+                ShowToolOptions();
+            };
+            ToolOptions.Children.Add(mode);
+            if (distort)
+            {
+                Command("Transform.Apply", ApplyDistortion);
+                Command("Common.Cancel", RefreshHandles);
+                return;
+            }
+            Command("Options.RotateLayer", () => _ = Edit("place", new JsonObject { ["action"] = "rotate" }));
+            Command("Transform.Reset", () => _ = Edit("place", new JsonObject { ["action"] = "reset" }));
+        }
+    }
+
+    async void RefreshHandles()
+    {
+        var version = ++handleVersion;
+        pendingDistortion = false;
+        if (nodeHint != null) nodeHint.Visibility = SelectedRow?.Type == "vector" ? Microsoft.UI.Xaml.Visibility.Collapsed : Microsoft.UI.Xaml.Visibility.Visible;
+        paths = new();
+        placement = pickedNode = null;
+        canvas.SetOverlay(null);
+        if (doc == null) return;
+        if (tool == "pen")
+        {
+            paths.Add(new JsonObject { ["nodes"] = new JsonArray() });
+            canvas.SetOverlay(DrawHandles);
+            return;
+        }
+        if (tool is not ("transform" or "nodes") || SelectedRow is not { IsGroup: false, GroupLocked: false } row ||
+            row.Type == "adjustment" || (tool == "nodes" && row.Type != "vector")) return;
+        try
+        {
+            var request = new JsonObject { ["doc"] = doc, ["layer"] = row.Id, ["action"] = "handles", ["mode"] = distort ? "distort" : "free" };
+            var result = await engine.Call(tool == "nodes" ? "paths" : "transform", request);
+            if (version != handleVersion) return;
+            var data = JsonNode.Parse(result.Response.GetRawText())!;
+            if (tool == "nodes") paths = data["paths"]!.AsArray();
+            else
+            {
+                placement = data["placement"]!.AsObject();
+                var points = data["points"]!.AsArray();
+                var corners = new JsonArray();
+                for (int i = 0; i < 8; i += 2) corners.Add(Node((double)points[i]!, (double)points[i + 1]!));
+                paths.Add(new JsonObject { ["nodes"] = corners, ["closed"] = true });
+            }
+            canvas.SetOverlay(DrawHandles);
+        }
+        catch (Exception error) { if (version == handleVersion) await Alert(error.Message); }
+    }
+
+    static JsonObject Node(double x, double y) => new() { ["x"] = x, ["y"] = y };
+    static double X(JsonNode n) => (double)n["x"]!;
+    static double Y(JsonNode n) => (double)n["y"]!;
+    static readonly string[] Controls = ["in", "out"];
+
+    void DrawHandles(CanvasDrawingSession session, Func<double, double, Vector2> view)
+    {
+        var blue = Color.FromArgb(255, 0, 110, 225);
+        Vector2 At(JsonNode n) => view(X(n), Y(n));
+        Vector2 Arm(JsonNode n, string key) => n[key] is JsonArray a ? view((double)a[0]!, (double)a[1]!) : At(n);
+        foreach (var path in paths.OfType<JsonObject>())
+        {
+            var nodes = path["nodes"]!.AsArray();
+            if (nodes.Count == 0) continue;
+            using var builder = new Microsoft.Graphics.Canvas.Geometry.CanvasPathBuilder(session);
+            builder.BeginFigure(At(nodes[0]!));
+            for (int i = 1; i < nodes.Count + (path["closed"]?.GetValue<bool>() == true ? 1 : 0); i++)
+            {
+                var prev = nodes[i - 1]!;
+                var next = nodes[i % nodes.Count]!;
+                builder.AddCubicBezier(Arm(prev, "out"), Arm(next, "in"), At(next));
+            }
+            builder.EndFigure(Microsoft.Graphics.Canvas.Geometry.CanvasFigureLoop.Open);
+            using var outline = Microsoft.Graphics.Canvas.Geometry.CanvasGeometry.CreatePath(builder);
+            session.DrawGeometry(outline, Colors.White, 3);
+            session.DrawGeometry(outline, blue, 1);
+            foreach (var n in nodes.OfType<JsonObject>())
+            {
+                foreach (var key in Controls)
+                {
+                    if (n[key] == null) continue;
+                    session.DrawLine(At(n), Arm(n, key), blue, 1);
+                    session.FillCircle(Arm(n, key), 3, blue);
+                }
+                session.FillCircle(At(n), 5, n == pickedNode ? blue : Colors.White);
+                session.DrawCircle(At(n), 5, blue, 1);
+            }
+        }
+    }
+
+    void BeginPath(CanvasPoint point)
+    {
+        pickedNode = null;
+        pickedControl = null;
+        double best = Math.Pow(12 / canvas.Zoom, 2);
+        void Consider(JsonObject node, string? key, double x, double y)
+        {
+            var distance = Math.Pow(x - point.X, 2) + Math.Pow(y - point.Y, 2);
+            if (distance > best) return;
+            best = distance;
+            pickedNode = node;
+            pickedControl = key;
+        }
+        foreach (var path in paths.OfType<JsonObject>())
+        foreach (var node in path["nodes"]!.AsArray().OfType<JsonObject>())
+        {
+            foreach (var key in Controls)
+                if (node[key] is JsonArray a) Consider(node, key, (double)a[0]!, (double)a[1]!);
+            Consider(node, null, X(node), Y(node));
+        }
+        if (tool == "pen" && paths.Count > 0)
+        {
+            var nodes = paths[0]!["nodes"]!.AsArray();
+            if (nodes.Count >= 3 && pickedNode == nodes[0]) { FinishPath(true); return; }
+            pickedNode = Node(point.X, point.Y);
+            nodes.Add(pickedNode);
+        }
+        canvas.SetOverlay(DrawHandles);
+    }
+
+    void DragPath(CanvasPoint point)
+    {
+        if (pickedNode is not { } node) return;
+        double x = point.X, y = point.Y;
+        if (tool == "pen")
+        {
+            node["out"] = new JsonArray(x, y);
+            node["in"] = new JsonArray(2 * X(node) - x, 2 * Y(node) - y);
+            node["smooth"] = true;
+        }
+        else if (pickedControl != null)
+        {
+            node[pickedControl] = new JsonArray(x, y);
+            node["smooth"] = false;
+        }
+        else
+        {
+            foreach (var key in Controls)
+                if (node[key] is JsonArray a) node[key] = new JsonArray((double)a[0]! + x - X(node), (double)a[1]! + y - Y(node));
+            node["x"] = x;
+            node["y"] = y;
+            if (tool == "transform" && !distort) FreePlacement();
+        }
+        canvas.SetOverlay(DrawHandles);
+    }
+
+    JsonObject FreePlacement()
+    {
+        var corners = paths[0]!["nodes"]!.AsArray();
+        int i = corners.IndexOf(pickedNode);
+        var anchor = corners[(i + 2) % 4]!;
+        var dx = X(pickedNode!) - X(anchor);
+        var dy = Y(pickedNode!) - Y(anchor);
+        double angle = (double)placement!["rotation"]!, c = Math.Cos(angle), s = Math.Sin(angle);
+        double w = (dx * c + dy * s) * (i is 0 or 3 ? -1 : 1);
+        double h = (dy * c - dx * s) * (i < 2 ? -1 : 1);
+        double x = X(anchor) + dx / 2, y = Y(anchor) + dy / 2;
+        for (int j = 0; j < 4; j++)
+        {
+            if (j == i || j == (i + 2) % 4) continue;
+            double a = j is 0 or 3 ? -w / 2 : w / 2, b = j < 2 ? -h / 2 : h / 2;
+            corners[j] = Node(x + a * c - b * s, y + a * s + b * c);
+        }
+        return new JsonObject { ["action"] = "set", ["x"] = x, ["y"] = y, ["rotation"] = angle,
+            ["scaleX"] = w / (double)placement["width"]!, ["scaleY"] = h / (double)placement["height"]! };
+    }
+
+    void EndPath(CanvasPoint start, CanvasPoint end, bool moved)
+    {
+        if (!moved && tool == "nodes" && pickedNode == null) _ = Move(start, end, false);
+        if (!moved || paths.Count == 0) return;
+        if (pickedNode == null)
+        {
+            if (tool == "transform" && !distort) _ = Move(start, end, true);
+            return;
+        }
+        DragPath(end);
+        if (tool == "nodes") CommitNodes();
+        if (tool != "transform") return;
+        if (distort) pendingDistortion = true;
+        else _ = Edit("place", FreePlacement());
+    }
+
+    void ApplyDistortion()
+    {
+        if (!pendingDistortion || paths.Count == 0) return;
+        pendingDistortion = false;
+        var points = new JsonArray();
+        foreach (var n in paths[0]!["nodes"]!.AsArray().OfType<JsonObject>()) { points.Add(X(n)); points.Add(Y(n)); }
+        _ = Edit("transform", new JsonObject { ["action"] = "apply", ["mode"] = "distort", ["points"] = points });
+    }
+
+    void FinishPath(bool closed)
+    {
+        if (paths.Count == 0 || paths[0]!["nodes"]!.AsArray().Count < (closed ? 3 : 2)) return;
+        var path = paths[0]!.AsObject();
+        path["closed"] = closed;
+        path["fill"] = closed ? ColorArray(color) : null;
+        path["stroke"] = closed ? null : ColorArray(color);
+        path["strokeWidth"] = 4;
+        pickedNode = null;
+        _ = Edit("vector", new JsonObject { ["action"] = "add", ["paths"] = paths.DeepClone() }, all: true);
+    }
+
+    void CommitNodes() => _ = Edit("vector", new JsonObject { ["action"] = "set", ["paths"] = paths.DeepClone() }, all: true);
+}

@@ -78,9 +78,11 @@ public sealed partial class MainWindow
 
     void PickTool(string name)
     {
-        tool = name;
         foreach (var (key, button) in toolButtons) button.IsChecked = key == name;
+        if (tool == name && name is "pen" or "transform" or "nodes") return;
+        tool = name;
         ShowToolOptions();
+        RefreshHandles();
     }
 
     void ResizeBrush(int direction)
@@ -94,8 +96,9 @@ public sealed partial class MainWindow
     void ShowToolOptions()
     {
         ToolOptions.Children.Clear();
-        var paints = tool is "brush" or "fill" or "gradient" or "text" or "shape" or "eyedropper";
+        var paints = tool is "brush" or "fill" or "gradient" or "text" or "shape" or "eyedropper" or "pen";
         if (paints) ToolOptions.Children.Add(ColorButton());
+        PathOptions();
         if (StrokeKinds.ContainsKey(tool))
         {
             ToolOptions.Children.Add(OptionSlider(Loc.T("Options.Size"), 1, 500, brushSize, value => brushSize = value, value => $"{Math.Round(value)} px"));
@@ -150,6 +153,7 @@ public sealed partial class MainWindow
 
     void OnDragBegan(CanvasPoint point)
     {
+        if (tool is "pen" or "nodes" or "transform") BeginPath(point);
         dragStart = point;
         dragPoints.Clear();
         dragPoints.Add(point);
@@ -171,19 +175,26 @@ public sealed partial class MainWindow
     {
         if (dragStart is not { } start) return;
         dragPoints.Add(point);
-        if (StrokeKinds.ContainsKey(tool)) canvas.AddStrokePoint(point);
+        if (tool is "pen" or "nodes" or "transform")
+        {
+            if (Moved(start, point)) DragPath(point);
+        }
+        else if (StrokeKinds.ContainsKey(tool)) canvas.AddStrokePoint(point);
         else if (tool is "select" or "crop" or "shape") canvas.SetMarquee(Box(start, point));
         else if (tool is "gradient" or "move") canvas.SetMarquee(null);
     }
 
     static Rect Box(CanvasPoint a, CanvasPoint b) => new(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y));
 
+    bool Moved(CanvasPoint start, CanvasPoint end) =>
+        Math.Abs(end.X - start.X) * canvas.Zoom > 3 || Math.Abs(end.Y - start.Y) * canvas.Zoom > 3;
+
     void OnDragEnded(CanvasPoint end)
     {
         if (dragStart is not { } start) return;
         dragStart = null;
         canvas.SetMarquee(null);
-        var moved = Math.Abs(end.X - start.X) * canvas.Zoom > 3 || Math.Abs(end.Y - start.Y) * canvas.Zoom > 3;
+        var moved = Moved(start, end);
         switch (tool)
         {
             case var kind when StrokeKinds.TryGetValue(kind, out var strokeKind):
@@ -218,6 +229,9 @@ public sealed partial class MainWindow
                 {
                     ["line"] = new JsonArray(start.X, start.Y, end.X, end.Y), ["gradient"] = "linear", ["color"] = ColorArray(color), ["opacity"] = 1,
                 });
+                break;
+            case "transform" or "nodes" or "pen":
+                EndPath(start, end, moved);
                 break;
             case "move":
                 _ = Move(start, end, moved);

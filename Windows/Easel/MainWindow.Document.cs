@@ -480,6 +480,7 @@ public sealed partial class MainWindow
         }
         ShowTitle();
         ShowUndo();
+        RefreshHandles();
         inspector.Refresh();
     }
 
@@ -487,6 +488,7 @@ public sealed partial class MainWindow
     {
         if (Selected == id) return;
         Selected = id;
+        RefreshHandles();
         inspector.Refresh();
     }
 

@@ -304,6 +304,19 @@ public sealed partial class MainWindow : Window
         if (FocusManager.GetFocusedElement(Root.XamlRoot) is TextBox or NumberBox or ComboBox) return;
         var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         if (ctrl) return;
+        if (e.Key == VirtualKey.Escape && tool is "pen" or "nodes" or "transform")
+        {
+            RefreshHandles();
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == VirtualKey.Enter && (tool == "pen" || pendingDistortion))
+        {
+            if (tool == "pen") FinishPath(false);
+            else ApplyDistortion();
+            e.Handled = true;
+            return;
+        }
         if (e.Key == VirtualKey.Space)
         {
             canvas.SpaceHeld = true;

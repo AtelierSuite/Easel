@@ -40,6 +40,13 @@ public sealed class CanvasView : Grid
     double strokeSize, strokeOpacity;
     bool strokeErases;
     Rect? marquee;
+    Action<CanvasDrawingSession, Func<double, double, Vector2>>? overlay;
+
+    public void SetOverlay(Action<CanvasDrawingSession, Func<double, double, Vector2>>? draw)
+    {
+        overlay = draw;
+        control.Invalidate();
+    }
     CanvasGeometry? selection;
     string? selectionPath;
     float antsPhase;
@@ -261,6 +268,7 @@ public sealed class CanvasView : Grid
             using var box = CanvasGeometry.CreateRectangle(sender, new Rect(a.ToPoint(), b.ToPoint()));
             DrawAnts(session, box);
         }
+        overlay?.Invoke(session, ToView);
     }
 
     void DrawAnts(CanvasDrawingSession session, CanvasGeometry outline)
