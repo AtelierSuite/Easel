@@ -1,3 +1,4 @@
+import { styleSettings, styleChange, styleValue } from "./inspector.js";
 import { t } from "./i18n.js";
 import { saveFile } from "./files.js";
 
@@ -56,9 +57,10 @@ async function styles(win, name) {
     sheet.querySelector("[data-cancel]").textContent = t("Common.Done");
     const body = sheet.querySelector(".app__styles");
     const apply = async (params) => {
-      body.inert = true;
+      const refresh = params.remove || params.kind;
+      if (refresh) body.inert = true;
       await win.panel.layers({ action: "style", ...params });
-      if (sheet.isConnected) {
+      if (refresh && sheet.isConnected) {
         sheet.remove();
         if (!win.root.querySelector(".ds-sheet-backdrop")) styles(win, name);
       }
@@ -75,20 +77,22 @@ async function styles(win, name) {
     for (const [index, item] of (effects ? response.effects : response.filters).entries()) {
       const key = effects ? { effectIndex: index } : { filterIndex: index };
       const row = document.createElement("div");
-      const label = document.createElement("label");
-      label.textContent = item.label;
-      const amount = effects ? { min: 0, max: 1, value: item.opacity } : item.amount;
-      if (amount) {
-        const slider = document.createElement("input");
-        Object.assign(slider, { type: "range", ...amount, step: (amount.max - amount.min) / 100 || 1 });
-        slider.onchange = () => apply({ ...key, value: slider.valueAsNumber });
-        label.append(slider);
-      }
+      const prefix = "style-" + index + "-";
+      row.className = "app__layer-settings";
+      const title = document.createElement("h3");
+      title.className = "ds-heading-compact app__setting-heading";
+      title.textContent = item.label;
+      row.innerHTML = styleSettings(item, prefix);
+      row.prepend(title);
+      row.oninput = ({ target }) => {
+        if (target.type === "range") target.nextElementSibling.textContent = styleValue(item, target, prefix);
+      };
+      row.onchange = ({ target }) => apply({ ...key, ...styleChange(item, target, prefix) });
       const remove = document.createElement("button");
       remove.className = "ds-button ds-button--ghost";
       remove.textContent = t("Layers.Delete");
-      remove.onclick = () => apply(key);
-      row.append(label, remove);
+      remove.onclick = () => apply({ ...key, remove: true });
+      row.append(remove);
       body.append(row);
     }
     select.focus();

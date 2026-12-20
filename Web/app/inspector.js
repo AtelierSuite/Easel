@@ -84,6 +84,57 @@ function parameterText(parameter, value) {
   }
 }
 
+export function styleSettings(item, prefix) {
+  let html = toggle(prefix + "enabled", t("LayerFilters.Show"), item.enabled);
+  const amount = item.opacity == null ? item.amount : { min: 0, max: 1, value: item.opacity };
+  if (amount) {
+    const label = item.opacity == null ? t("LayerFilters.Amount") : t("Layers.Opacity");
+    html += slider(prefix + "amount", label, amount.min, amount.max, amount.value, percent(amount.value), 0.01);
+  }
+  item.parameters?.forEach((parameter, index) => {
+    const key = prefix + "parameter-" + index;
+    if (parameter.style === "toggle") html += toggle(key, parameter.label, parameter.value >= 0.5);
+    else if (parameter.style === "choice") html += popup(key, parameter.label, parameter.choices.map((text, i) => [i, text]), Math.round(parameter.value));
+    else {
+      const step = ["percent", "decimal"].includes(parameter.style) ? 0.01 : 1;
+      html += slider(key, parameter.label, parameter.min, parameter.max, parameter.value, parameterText(parameter, parameter.value), step);
+    }
+  });
+  for (const field of item.fields) {
+    const key = prefix + "field-" + field.key;
+    const label = (field.hue == null ? "" : field.hue + "° · ") + t(field.label);
+    if (field.color) html += colorWell(key, label, field.color);
+    else if (field.choices) html += popup(key, label, field.choices, field.value);
+    else if (typeof field.value === "boolean") html += toggle(key, label, field.value);
+    else html += slider(key, label, field.min, field.max, field.value, String(+field.value.toFixed(2)), field.max > 100 ? 1 : 0.01);
+  }
+  return html;
+}
+
+export function styleChange(item, input, prefix) {
+  const key = input.dataset.setting.slice(prefix.length);
+  if (key === "enabled") return { enabled: input.checked };
+  if (key === "amount") return { value: input.valueAsNumber };
+  if (key.startsWith("parameter-")) {
+    return { parameter: Number(key.slice(10)), value: input.type === "checkbox" ? Number(input.checked) : Number(input.value) };
+  }
+  const field = key.slice(6);
+  let value = input.value;
+  if (input.type === "color") {
+    value = hexToColor(value);
+    value[3] = item.fields.find((entry) => entry.key === field).color[3];
+  } else if (input.type === "checkbox") value = input.checked;
+  else if (input.type === "range") value = input.valueAsNumber;
+  return { field, value };
+}
+
+export function styleValue(item, input, prefix) {
+  const key = input.dataset.setting.slice(prefix.length);
+  if (key === "amount") return percent(input.valueAsNumber);
+  if (key.startsWith("parameter-")) return parameterText(item.parameters[Number(key.slice(10))], input.valueAsNumber);
+  return input.value;
+}
+
 export class LayersInspector {
   constructor(win, aside) {
     this.window = win;
@@ -255,6 +306,9 @@ export class LayersInspector {
     this.settings.hidden = !row;
     if (!row) return;
     this.settings.innerHTML = row.kind === "group" ? this.groupSettings(row) : this.layerSettings(row);
+    if (row.adjustment && row.groupLocked) {
+      for (const control of this.settings.querySelectorAll('[data-setting^="adjustment-"]')) control.disabled = true;
+    }
   }
 
   layerSettings(row) {
@@ -281,21 +335,7 @@ export class LayersInspector {
   }
 
   adjustmentSettings(adjustment) {
-    let html = heading(`${t("Layers.Section.Adjustment")} · ${adjustment.label}`);
-    if (adjustment.amount) {
-      const { value, min, max } = adjustment.amount;
-      html += slider("amount", t("LayerFilters.Amount"), min * 100, max * 100, Math.round(value * 100), String(Math.round(value * 100)));
-    }
-    adjustment.parameters.forEach((parameter, index) => {
-      const key = `parameter-${index}`;
-      if (parameter.style === "toggle") html += toggle(key, parameter.label, parameter.value >= 0.5);
-      else if (parameter.style === "choice") html += popup(key, parameter.label, parameter.choices.map((text, i) => [i, text]), Math.round(parameter.value));
-      else {
-        const scale = parameter.style === "percent" ? 100 : parameter.style === "decimal" ? 100 : 1;
-        html += slider(key, parameter.label, parameter.min * scale, parameter.max * scale, Math.round(parameter.value * scale), parameterText(parameter, parameter.value));
-      }
-    });
-    return html;
+    return heading(`${t("Layers.Section.Adjustment")} · ${adjustment.label}`) + styleSettings(adjustment, "adjustment-");
   }
 
   /** A text layer's words and look, as the Text panel has them; styles on parts of the words stay as they are. */
@@ -406,12 +446,10 @@ export class LayersInspector {
     const value = Number(input.value);
     if (TEXT_VALUES[key]) {
       shows.textContent = TEXT_VALUES[key](value);
-    } else if (key.startsWith("parameter-")) {
-      const parameter = this.row().adjustment.parameters[Number(key.slice(10))];
-      const scale = parameter.style === "percent" || parameter.style === "decimal" ? 100 : 1;
-      shows.textContent = parameterText(parameter, value / scale);
+    } else if (key.startsWith("adjustment-")) {
+      shows.textContent = styleValue(this.row().adjustment, input, "adjustment-");
     } else {
-      shows.textContent = key === "amount" ? String(value) : `${value}%`;
+      shows.textContent = `${value}%`;
     }
   }
 
@@ -433,18 +471,14 @@ export class LayersInspector {
         this.window.editingMask = value;
         this.render();
         return undefined;
-      case "amount": return this.window.update({ amount: Number(value) / 100 });
       default: {
         if (key.startsWith("text-")) {
           const change = this.textChange(key, value, row.text);
           return change ? this.window.update({ text: change }) : undefined;
         }
-        if (!key.startsWith("parameter-")) return undefined;
-        const index = Number(key.slice(10));
-        const parameter = row.adjustment.parameters[index];
-        let number = input.type === "checkbox" ? (value ? 1 : 0) : Number(value);
-        if (parameter.style === "percent" || parameter.style === "decimal") number /= 100;
-        return this.window.update({ parameter: index, value: number });
+        if (!key.startsWith("adjustment-")) return undefined;
+        const change = styleChange(row.adjustment, input, "adjustment-");
+        return this.window.update(key === "adjustment-amount" ? { amount: change.value } : change);
       }
     }
   }

@@ -487,6 +487,32 @@ await test("Pixelmator Pro package and single file", () => {
   }
 });
 
+await test("editing adjustment settings, filter colours and shadow size", () => {
+  const { doc, rows } = call({ op: "new", width: 32, height: 32 }).response;
+  const layer = rows[0].id;
+  const style = (data) => call({ op: "layers", action: "style", doc, layer, ...data });
+  const read = (item, key) => item.fields.find((f) => f.key === key);
+  style({ kind: "dropShadow", effect: true });
+  style({ effectIndex: 0, field: "size", value: 17 });
+  style({ kind: "gradientMap" });
+  style({ filterIndex: 0, field: "shadowColor", value: [1, 0, 0, 1] });
+  style({ filterIndex: 0, enabled: false });
+  const bytes = call({ op: "export", format: "package", doc }).payload;
+  const saved = call({ op: "open", name: "Styles.easel", package: true }, bytes).response;
+  const { effects, filters } = call({ op: "styles", doc: saved.doc, layer: saved.rows[0].id }).response;
+  assert.equal(read(effects[0], "size").value, 17);
+  assert.deepEqual(read(filters[0], "shadowColor").color, [1, 0, 0, 1]);
+  assert.equal(filters[0].enabled, false);
+  assert.equal(style({ effectIndex: 0, remove: true }).response.rows[0].effects, 0);
+  assert.equal(style({ filterIndex: 0, remove: true }).response.rows[0].filters, 0);
+  for (const [kind, field] of [["levels", "gamma"], ["curves", "curve-2"], ["hsl", "shift-11"],
+    ["colorBalance", "balance-1"], ["replaceColor", "shift-2"], ["lensCorrection", "fringing"]]) {
+    const { added } = call({ op: "layers", action: "addAdjustment", doc, layer, kind }).response;
+    const result = call({ op: "update", doc, id: added, field, value: 0.75 }).response;
+    assert.equal(read(result.rows.find((row) => row.id === added).adjustment, field).value, 0.75, kind);
+  }
+});
+
 await test("layer styles, snapshots, history, comps and artboards", () => {
   const { doc, rows } = call({ op: "new", width: 50, height: 40 }).response;
   const layer = rows[0].id;

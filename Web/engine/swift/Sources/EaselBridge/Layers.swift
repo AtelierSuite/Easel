@@ -48,15 +48,19 @@ enum LayerActions {
             } else if let filter = LayerFilter.Kind(rawValue: kind) {
                 layer.filters.append(LayerFilter(kind: filter))
             } else if let index = request["filterIndex"] as? Int, layer.filters.indices.contains(index) {
-                if let value {
+                if request["remove"] as? Bool == true {
+                    layer.filters.remove(at: index)
+                } else if let value, request["field"] == nil, request["parameter"] == nil {
+                    layer.filters[index] = layer.filters[index].withoutPhotoshopSettings
                     let range = layer.filters[index].kind.amountRange
                     layer.filters[index].amount = min(range.upperBound, max(range.lowerBound, value))
                 } else {
-                    layer.filters.remove(at: index)
+                    StyleControls.apply(request, to: &layer.filters[index])
                 }
             } else if let index = request["effectIndex"] as? Int, layer.effects.indices.contains(index) {
-                if let value { layer.effects[index].opacity = min(1, max(0, value)) }
-                else { layer.effects.remove(at: index) }
+                if request["remove"] as? Bool == true { layer.effects.remove(at: index) }
+                else if let value, request["field"] == nil { layer.effects[index].opacity = min(1, max(0, value)) }
+                else { StyleControls.apply(request, to: &layer.effects[index]) }
             }
             composition[layer.id] = layer
         case "add":
@@ -252,6 +256,8 @@ enum LayerActions {
     static func describe(_ filter: LayerFilter) -> [String: Any] {
         let kind = filter.kind
         var result: [String: Any] = ["kind": kind.rawValue, "label": kind.label, "enabled": filter.isEnabled]
+        result["fields"] = StyleControls.fields(filter)
+        if let preset = filter.lookPreset { result["label"] = preset.label }
         if kind.hasAmount {
             result["amount"] = ["value": filter.amount, "min": kind.amountRange.lowerBound, "max": kind.amountRange.upperBound]
         }

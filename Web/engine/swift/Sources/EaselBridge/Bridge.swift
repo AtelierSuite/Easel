@@ -84,7 +84,7 @@ final class Bridge {
                   let layer = composition[id] else { throw Failure(message: "No such layer") }
             return [
                 "filters": layer.filters.map(LayerActions.describe),
-                "effects": layer.effects.map { ["label": $0.kind.label, "opacity": $0.opacity] },
+                "effects": layer.effects.map(StyleControls.describe),
                 "filterKinds": LayerFilter.Kind.groups.flatMap { $0 }.filter { $0 != .look }.map { ["id": $0.rawValue, "label": $0.label] },
                 "effectKinds": LayerEffect.Kind.allCases.map { ["id": $0.rawValue, "label": $0.label] },
                 "looks": FilterPreset.allCases.map { ["id": $0.rawValue, "label": $0.label] },

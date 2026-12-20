@@ -87,9 +87,23 @@ try {
         await layerItems(easel)[2].action();
       });
       await page.locator(".app__styles select").selectOption("dropShadow");
-      await page.locator(".app__styles input").waitFor();
+      const size = page.locator("#inspector-style-0-field-size");
+      await size.fill("17");
+      await page.waitForFunction(async () => {
+        const { response } = await easel.engine.call("styles", { doc: easel.doc, layer: easel.selected });
+        return response.effects[0]?.fields.some((field) => field.key === "size" && field.value === 17);
+      });
       await page.keyboard.press("Escape");
       await page.locator(".ds-sheet").waitFor({ state: "detached" });
+      await page.evaluate(() => easel.panel.layers({ action: "addAdjustment", kind: "levels" }));
+      const gamma = page.locator("#inspector-adjustment-field-gamma");
+      await gamma.evaluate((control) => {
+        control.value = "1.5";
+        control.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await page.waitForFunction(() => easel.selectedRow().adjustment?.fields.some((field) => field.key === "gamma" && field.value === 1.5));
+      await page.evaluate(() => easel.update({ locked: true }));
+      assert.ok(await gamma.isDisabled());
       await page.waitForFunction(() => Boolean(easel.recovering));
       await page.evaluate(async () => {
         await easel.recovering;

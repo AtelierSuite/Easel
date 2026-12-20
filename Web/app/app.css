@@ -750,12 +750,3 @@ body {
   max-height: 55vh;
   overflow: auto;
 }
-
-.app__styles > div,
-.app__styles label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}

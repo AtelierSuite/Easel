@@ -83,11 +83,12 @@ enum Edits {
             if let name = request["name"] as? String, !name.isEmpty { layer.name = name }
             if let locked = request["locked"] as? Bool { layer.isLocked = locked }
             if let fill = request["fillOpacity"] as? Double { layer.fillOpacity = min(max(fill, 0), 1) }
-            if var adjustment = layer.adjustment {
+            if var adjustment = layer.adjustment, !composition.isLocked(layer) {
+                StyleControls.apply(request, to: &adjustment)
                 if let amount = request["amount"] as? Double {
+                    adjustment = adjustment.withoutPhotoshopSettings
                     adjustment.amount = min(max(amount, adjustment.kind.amountRange.lowerBound), adjustment.kind.amountRange.upperBound)
                 }
-                if let value = request["value"] as? Double, let at = request["parameter"] as? Int { adjustment.setValue(value, at: at) }
                 if let enabled = request["adjustmentEnabled"] as? Bool { adjustment.isEnabled = enabled }
                 layer.adjustment = adjustment
             }
