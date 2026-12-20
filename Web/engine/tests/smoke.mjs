@@ -7,6 +7,8 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { basename } from "node:path";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { zip } from "../../app/files.js";
 import { Engine } from "../engine.js";
 
 const web = fileURLToPath(new URL("../../", import.meta.url));
@@ -454,6 +456,57 @@ await test("transform bends a layer by its corners", () => {
   const { payload } = call({ op: "render", doc });
   near(pixel(payload, 40, 10, 10), [255, 0, 0, 255]);
   near(pixel(payload, 40, 30, 30), [0, 0, 0, 0]);
+});
+
+await test("a native-size region has the same pixels as the export", () => {
+  const { payload } = call({ op: "region", doc: pictureDoc, x: 3, y: 13, width: 5, height: 6 });
+  const whole = call({ op: "render", doc: pictureDoc }).payload;
+  for (let y = 0; y < 6; y++) near(pixel(payload, 5, 1, y), pixel(whole, 40, 4, y + 13), 0);
+});
+
+await test("PSB and SVG exports", () => {
+  const psb = call({ op: "export", doc: pictureDoc, format: "psb" }).payload;
+  assert.equal(psb[5], 2);
+  assert.equal(call({ op: "open", name: "a.psb" }, psb).response.width, 40);
+  const svg = call({ op: "export", doc: pictureDoc, format: "svg" }).payload;
+  assert.match(new TextDecoder().decode(svg), /<svg[ >]/);
+});
+
+await test("Pixelmator Pro package and single file", () => {
+  const database = execFileSync("python3", [web + "engine/tests/pxd.py"]);
+  const bytes = zip([
+    { path: "metadata.info", bytes: database },
+    { path: "data/test-OriginalContentSource", bytes: png },
+    { path: ".DS_Store", bytes: png },
+  ]);
+  for (const packaged of [true, false]) {
+    const { response } = call({ op: "open", name: "test.pxd", package: packaged }, bytes);
+    assert.equal(response.width, 40);
+    assert.equal(response.rows[0].name, "Test");
+    near(pixel(call({ op: "render", doc: response.doc }).payload, 40, 10, 4), [0, 0, 255, 255]);
+  }
+});
+
+await test("layer styles, snapshots, history, comps and artboards", () => {
+  const { doc, rows } = call({ op: "new", width: 50, height: 40 }).response;
+  const layer = rows[0].id;
+  const change = (action, data = {}) => call({ op: "layers", doc, layer, action, ...data }).response;
+  const styles = call({ op: "styles", doc, layer }).response;
+  assert.equal(change("style", { look: true, kind: styles.looks[0].id }).rows[0].filters, 1);
+  assert.equal(change("style", { effect: true, kind: "dropShadow" }).rows[0].effects, 1);
+  const packageBytes = call({ op: "export", format: "package", doc }).payload;
+  const reopened = call({ op: "open", name: "Saved.easel", package: true }, packageBytes);
+  assert.equal(reopened.response.rows[0].effects, 1);
+  const comp = change("capture").comps[0];
+  call({ op: "update", doc, id: layer, visible: false });
+  assert.equal(change("applyComp", { id: comp.id }).rows[0].visible, true);
+  call({ op: "select", doc, shape: "rectangle", rect: [2, 3, 10, 11] });
+  const board = change("board").boards[0];
+  const bytes = call({ op: "board", doc, id: board.id }).payload;
+  assert.equal(call({ op: "open", name: "board.png" }, bytes).response.width, 10);
+  assert.equal(change("guide", { axis: "vertical", position: 4 }).guides[0].position, 4);
+  assert.equal(change("swatch", { color: [1, 0, 0, 1] }).swatches.at(-1), "#FF0000");
+  assert.equal(call({ op: "history", doc, index: 0 }).response.edited, false);
 });
 
 for (const path of process.argv.slice(2)) {

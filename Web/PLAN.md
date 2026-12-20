@@ -4,7 +4,7 @@
 
 Ship Easel as an installable Progressive Web App that runs **entirely on the device**: it opens, shows, edits and saves Photoshop, Pixelmator Pro and Easel images and pictures, with no network connection after the first visit. The engine is Paintbrush, the same Swift the Apple apps use, so documents draw the same everywhere.
 
-Constraints, as for Tables, Libretto and Dazzle: **no Node packages**, and **Paintbrush is compiled as it is**: Apple frameworks are replaced by portable stand-ins of the same names rather than by changes to Paintbrush.
+Constraints, as for Tables, Libretto and Dazzle: **no runtime Node packages**, and **Paintbrush is compiled as it is**: Apple frameworks are replaced by portable stand-ins of the same names rather than by changes to Paintbrush.
 
 ## Stages
 
@@ -13,17 +13,17 @@ Constraints, as for Tables, Libretto and Dazzle: **no Node packages**, and **Pai
    - [x] Move (tap picks the layer seen there), Select (rectangle, ellipse, lasso, magic; replace, add, subtract, intersect; all, none, invert, clear), Crop, Gradient (five kinds, three presets), Shape (vector layers), Text, and the retouching tools: Censor, Tone, Heal, Clone, Liquify. Selections clip brushes, fills, gradients and retouching. Drafts and marching ants are an SVG over the canvas; a moved layer shifts on the GPU until the engine's picture comes.
    - [x] Transform (2D move, size and turn with a box of handles, shown live on the GPU; distort, warp, cylinder), Pen and Nodes (moving points and handles, corners and curves, adding and deleting points; fill, gradient and pattern fills, stroke and its style; live shape settings; text on a path; offset, outline, combine and the shape builder).
    - [x] The tools' options: Move flips, turns, scales, fits, resets and aligns (a group's layers to each other, or distributed); Shape's corner radius, sides, points and inner radius; Crop's aspect ratios, straighten and perspective, and turning or flipping the canvas; Select's magnetic lasso, colour picked anywhere, and its menu (colour range, copy or cut to a layer, fill, define pattern, fill from surroundings, feather, expand, contract, smooth, border, refine edge, stroke, crop to selection); Fill with built-in or the picture's own patterns; the gradient editor (stops, presets) for Gradient and for paths' gradient fills; the Text section in the inspector (font, design, bold, italic, alignment, size, tracking, line spacing, kerning, colour, text box, outline, background).
-   - [ ] Object and subject selection (Vision has no stand-in); snapping while moving; styling part of a text layer's words; paths filled with the picture's own patterns.
+   - [ ] Object and subject selection (Vision has no stand-in); styling part of a text layer's words; paths filled with the picture's own patterns.
    - [ ] Retouching, Liquify, gradients and shapes show only a mark or outline until the engine's picture comes.
    - [x] Layers inspector as in the Apple apps: add (empty, adjustment, from a file, pasted), duplicate, merge down, delete, copy, group, flatten; a row's menu (right-click or long press) to rename, lock, move, clip, rasterize and move between groups; mouse drag to reorder; fill opacity, lock and clipping; group settings; adjustment amounts and settings; masks (add, from the selection, paint on with brush, eraser and gradient, use, invert, hide or reveal the selection, apply, delete).
    - [x] The view turns with two fingers (past 10°, settling square within 8°) and with Safari's trackpad rotate; a toolbar button shows the angle and turns it back.
-   - [ ] Levels, Curves, Colour Balance, Gradient Map, HSL and Replace Colour adjustments have no editors of their own yet; layer filters and effects, layer comps and smart object editing aren't in the inspector.
+   - [ ] Levels, Curves, Colour Balance, Gradient Map, HSL and Replace Colour adjustments have no editors of their own yet; smart object editing is still missing.
    - [x] The built-in brushes (tips, sizes, dynamics), pen pressure (and a switch for it), pen tilt and stroke speed, symmetry (mirrored as the stroke is drawn).
    - [ ] Saved brushes and imported tips; tips show round until the stroke is painted.
    - [x] The canvas is drawn on the GPU (`app/canvas.js`). The engine cuts the picture into parts (`CanvasParts.swift`): the layer being painted alone, runs of normal layers flattened, each layer in another mode alone, everything up to the last adjustment flattened. WebGL2 mixes them with the engine's own blend formulas, so the canvas matches exports to within a level; a stroke shows inside its layer as it's drawn, and only that layer is redrawn after.
    - [ ] The layer being painted can't stand alone under an adjustment layer or inside a group that doesn't pass through: strokes then show over the picture (and the eraser not at all) until painted. Adjustments on the GPU (as the Apple apps' `colorCube` shader) and groups as their own passes would lift this.
    - [ ] Strokes show without the layer's filters, effects or clipped layers applied until painted.
-3. **Parity.** Filters and effects panels, text editing, vectors, autosave and Open Recent, saving packages back into their folders.
+3. **Parity.** The Layer menu offers filters, effects, looks, comps, artboards and swatches. Edit includes clipboard actions and History. View includes rulers, guides and snapping. Open Recent lists local recovery copies. Save writes back to supported file handles and Easel package directories, with an Easel ZIP fallback.
 
 ## What porting the engine took
 
@@ -52,11 +52,11 @@ Constraints, as for Tables, Libretto and Dazzle: **no Node packages**, and **Pai
 
 ### Engine quality
 
-- [ ] Run Paintbrush's tests (`EaselTests`) under WASI.
+- [x] Run the shared ZIP archive suite under WASI. Other Apple test suites still need porting.
 - [ ] **Speed.** WebAssembly SIMD (`-msimd128`) for compositing and filters; the release module renders the sample (1200×800, eight layers with effects) in about half a second.
 - [ ] **Size.** The release module is 55 MB (about 20 MB gzipped), mostly ICU data Foundation links. As for Tables: `wasm-opt -Oz`, `FoundationEssentials`, or trimmed ICU data.
 
 ### Release
 
 - [ ] Social sharing picture; maskable icons.
-- [ ] Browser tests in Chromium, WebKit and Firefox.
+- [x] Browser tests in Chromium, WebKit and Firefox.

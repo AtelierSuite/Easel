@@ -1,3 +1,5 @@
 dist/
 engine/swift/Sources/zlib/
 engine/swift/Sources/SQLite3/
+
+node_modules/

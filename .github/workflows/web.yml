@@ -14,9 +14,9 @@ name: Web
 on:
   push:
     branches: [main]
-    paths: ["Web/**", "Paintbrush/**", "Shared/Support/Localizable.xcstrings", ".github/workflows/web.yml"]
+    paths: ["EaselTests/ZipArchiveTests.swift", "Web/**", "Paintbrush/**", "Shared/Support/Localizable.xcstrings", ".github/workflows/web.yml"]
   pull_request:
-    paths: ["Web/**", "Paintbrush/**", "Shared/Support/Localizable.xcstrings", ".github/workflows/web.yml"]
+    paths: ["EaselTests/ZipArchiveTests.swift", "Web/**", "Paintbrush/**", "Shared/Support/Localizable.xcstrings", ".github/workflows/web.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -41,6 +41,13 @@ jobs:
 
       - name: Build and test
         run: Web/deploy/ci-build.sh
+
+      - name: Test the editor in Chromium, WebKit and Firefox
+        working-directory: Web
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium webkit firefox
+          npm run test:browsers
 
       - name: Check the design rules
         run: node Web/design/lint.mjs

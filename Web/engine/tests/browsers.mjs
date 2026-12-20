@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { chromium, firefox, webkit } from "playwright";
+
+const port = 18000 + process.pid % 10000;
+const server = spawn(process.execPath, ["design/serve.mjs", port], { cwd: new URL("../../", import.meta.url) });
+try {
+  await once(server.stdout, "data");
+  for (const type of [chromium, webkit, firefox]) {
+    console.log(type.name());
+    const browser = await type.launch({ timeout: 120000 });
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 800 }, reducedMotion: "reduce" });
+      const errors = [];
+      page.on("pageerror", (error) => { console.error(error); errors.push(error.message); });
+      page.setDefaultTimeout(90000);
+      await page.goto(`http://127.0.0.1:${port}/?offline&lang=en`);
+      await page.waitForFunction(() => window.easel);
+      await page.evaluate(async () => {
+        const storage = await import("/app/storage.js");
+        await storage.saveRecord({ id: "test", name: "A.png", openedAt: Date.now() });
+        if (!await storage.writeCopy("test", Uint8Array.of(4))) throw Error("writeCopy");
+        if ((await storage.readCopy("test"))[0] !== 4) throw Error("readCopy");
+        await easel.refreshRecents();
+      });
+      await page.locator("[data-remove]").press("Enter");
+      await page.locator("[data-remove]").waitFor({ state: "detached" });
+      assert.equal(await page.locator(".ds-sheet").count(), 0);
+      await page.evaluate(() => easel.showUpdate(() => new Promise(() => {})));
+      await page.keyboard.press("Tab");
+      assert.equal(await page.locator('[aria-modal="true"] :focus').count(), 1);
+      await page.keyboard.press("Escape");
+      await page.locator(".ds-sheet").waitFor({ state: "detached" });
+      await page.evaluate(() => easel.load(() => easel.engine.call("new", { width: 160, height: 96 }), "Demo.easel.zip"));
+      assert.equal(await page.evaluate(() => easel.name), "Demo");
+      await page.locator(".app__layers-toggle").click();
+      await page.getByRole("tree").waitFor();
+      await page.evaluate(() => easel.panel.layers({ action: "group" }));
+      const group = page.locator('[role="treeitem"][aria-expanded]');
+      await group.press("Home");
+      await page.keyboard.press("ArrowLeft");
+      await page.locator('[role="treeitem"][aria-expanded="false"]').waitFor();
+      await page.keyboard.press("ArrowRight");
+      await page.locator('[role="treeitem"][aria-level="2"]').waitFor();
+      await page.keyboard.press("End");
+      assert.equal(await page.locator('[role="treeitem"]:focus').getAttribute("aria-level"), "2");
+      await page.evaluate(async () => {
+        if (!await easel.edit("text", { string: "Easel", x: 80, y: 48, color: [0, 0, 0, 1] })) throw Error("text");
+        const { payload } = await easel.engine.call("render", { doc: easel.doc });
+        if (!payload.some((v, i) => i % 4 === 0 && v < 128)) throw Error("No glyphs");
+        const { savePackage, zip } = await import("/app/files.js");
+        const bytes = (await easel.engine.call("export", { doc: easel.doc, format: "easel" })).payload;
+        const entries = [];
+        const folder = (prefix) => ({
+          async *keys() {},
+          getDirectoryHandle: (name) => folder(prefix + name + "/"),
+          getFileHandle: (name) => ({ createWritable: () => ({
+            write: (data) => entries.push({ path: (prefix + name).slice("Test.easel/".length), bytes: data }),
+            close() {},
+          }) }),
+        });
+        await savePackage(folder(""), "Test", bytes);
+        const opened = await easel.openInEngine({ name: "Test.easel", package: true }, zip(entries));
+        if (!opened.response.rows.some((r) => r.text?.string === "Easel")) throw Error("Package text lost");
+        const gesture = (type, scale) => easel.viewport.dispatchEvent(Object.assign(new Event(type), { scale, rotation: 0, clientX: 120, clientY: 120 }));
+        const zoom = easel.zoom;
+        gesture("gesturestart", 1);
+        gesture("gesturechange", 2);
+        gesture("gestureend", 2);
+        if (easel.zoom <= zoom) throw Error("Pinch");
+      });
+      await page.evaluate(async () => {
+        const id = easel.selected;
+        await easel.update({ name: "Ink", locked: true });
+        const row = easel.selectedRow();
+        if (!row.locked || row.name !== "Ink") throw Error("Layer settings");
+        await easel.update({ locked: false }, id);
+        easel.exportJPEG();
+        const slider = document.querySelector("#jpeg-quality");
+        if (slider.type !== "range") throw Error("JPEG quality");
+      });
+      await page.keyboard.press("Escape");
+      await page.locator(".ds-sheet").waitFor({ state: "detached" });
+      await page.evaluate(async () => {
+        const { layerItems } = await import("/app/panels.js");
+        await layerItems(easel)[2].action();
+      });
+      await page.locator(".app__styles select").selectOption("dropShadow");
+      await page.locator(".app__styles input").waitFor();
+      await page.keyboard.press("Escape");
+      await page.locator(".ds-sheet").waitFor({ state: "detached" });
+      await page.waitForFunction(async () => {
+        const storage = await import("/app/storage.js");
+        return (await storage.recentDocuments()).some((r) => r.recovery);
+      });
+      await page.evaluate(async () => {
+        const doc = easel.doc;
+        await easel.engine.call("export", { doc, format: "easel" });
+        const { response } = await easel.engine.call("saved", { doc });
+        easel.info = response;
+        await easel.load(() => easel.engine.call("new", { width: 8000, height: 16 }), "Wide.easel");
+        easel.setZoom(1);
+      });
+      await page.locator(".app__detail canvas").first().waitFor();
+      assert.equal(await page.evaluate(() => {
+        const tile = easel.detail.firstChild;
+        return tile.width === tile.offsetWidth && tile.width < 8000;
+      }), true);
+      await page.evaluate(() => {
+        const tools = easel.tools;
+        const point = (x) => ({ x, y: 120 });
+        tools.pointers.set(1, point(100));
+        tools.pointers.set(2, point(180));
+        tools.beginGesture();
+        tools.pointers.set(2, point(260));
+        tools.updateGesture();
+        const before = easel.viewport.scrollLeft;
+        tools.pointers.set(1, point(70));
+        tools.pointers.set(2, point(230));
+        tools.updateGesture();
+        tools.pointers.clear();
+        tools.endGesture();
+        if (easel.zoom !== 2 || easel.viewport.scrollLeft <= before) throw Error("Two finger pan and zoom");
+      });
+      await page.waitForFunction(async () => (await caches.open("easel-meta")).match("current"));
+      await page.waitForFunction(() => navigator.serviceWorker.controller);
+      if (type === chromium) {
+        await page.context().setOffline(true);
+        await page.reload();
+        await page.waitForFunction(() => window.easel);
+        await page.locator("[data-remove]").first().waitFor();
+      }
+      assert.deepEqual(errors, []);
+      console.log("passed", type.name());
+    } finally {
+      await browser.close();
+    }
+  }
+} finally {
+  server.kill();
+}
