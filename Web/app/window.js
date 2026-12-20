@@ -93,8 +93,8 @@ export class EaselWindow {
       </div>
       <div class="ds-window__content app__content">
         <div class="app__start"></div>
-        <div class="app__viewport" hidden><div class="app__stage"><canvas class="app__canvas"></canvas><svg class="app__overlay" aria-hidden="true"><g class="app__draft"></g><g class="app__ants"></g></svg></div></div>
-        <div class="app__busy" hidden><div class="ds-spinner"></div><span class="ds-caption"></span></div>
+        <div class="app__viewport" hidden><div class="app__stage"><canvas class="app__canvas" role="img" aria-label="${escapeHTML(t("Web.Canvas"))}"></canvas><svg class="app__overlay" aria-hidden="true"><g class="app__draft"></g><g class="app__ants"></g></svg></div></div>
+        <div class="app__busy" role="status" aria-live="polite" hidden><div class="ds-spinner"></div><span class="ds-caption"></span></div>
       </div>
       <aside class="ds-inspector app__inspector" aria-label="${escapeHTML(t("Web.Layers.Title"))}" hidden></aside>
       <div class="ds-status-bar app__status" hidden>
@@ -297,7 +297,7 @@ export class EaselWindow {
         if (event.target.closest("[data-remove]")) return;
         this.openRecord(record);
       });
-      row.addEventListener("keydown", (event) => event.key === "Enter" && this.openRecord(record));
+      row.addEventListener("keydown", (event) => event.target === row && event.key === "Enter" && this.openRecord(record));
     }
     for (const button of this.start.querySelectorAll("[data-remove]")) {
       button.addEventListener("click", async () => {
@@ -987,6 +987,7 @@ export class EaselWindow {
   // ------------------------------------------------------------ Window
 
   keyDown(event) {
+    if (event.defaultPrevented || this.root.querySelector(".ds-sheet-backdrop")) return;
     const command = isMac ? event.metaKey : event.ctrlKey;
     const typing = event.target.closest?.("input, select, textarea, .ds-sheet");
     if (!command && this.doc !== null && !typing && this.tools.key(event)) return;
@@ -1063,10 +1064,40 @@ export class EaselWindow {
     const backdrop = document.createElement("div");
     backdrop.className = "ds-sheet-backdrop";
     backdrop.innerHTML = html;
+    const previous = document.activeElement;
+    const dialog = backdrop.querySelector(".ds-sheet");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.tabIndex = -1;
     this.root.append(backdrop);
+    const sync = () => {
+      const top = this.root.querySelectorAll(".ds-sheet-backdrop");
+      const active = top[top.length - 1];
+      for (const child of this.root.children) child.inert = Boolean(active && child !== active);
+      if (!backdrop.isConnected) {
+        observer.disconnect();
+        if (!active || active.contains(previous)) previous?.focus();
+      }
+    };
+    const observer = new MutationObserver(sync);
+    observer.observe(this.root, { childList: true });
+    sync();
+    dialog.focus();
     backdrop.querySelector("[data-cancel]")?.addEventListener("click", () => dismissSheet(backdrop));
     backdrop.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") dismissSheet(backdrop);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        const cancel = backdrop.querySelector("[data-cancel]");
+        if (cancel) cancel.click();
+        else dismissSheet(backdrop);
+      }
+      if (event.key !== "Tab") return;
+      const items = [...dialog.querySelectorAll("button, input, select, textarea, a[href], [tabindex]")]
+        .filter((item) => item.tabIndex >= 0 && !item.disabled && item.getClientRects().length);
+      const index = items.indexOf(document.activeElement);
+      if (index < 0 || (event.shiftKey ? index === 0 : index === items.length - 1)) {
+        event.preventDefault();
+        (items.at(event.shiftKey ? -1 : 0) ?? dialog).focus();
+      }
     });
     return backdrop;
   }

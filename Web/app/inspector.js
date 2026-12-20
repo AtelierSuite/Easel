@@ -91,7 +91,7 @@ export class LayersInspector {
     aside.innerHTML = `
       <div class="ds-inspector__body app__layers-body">
         <h2 class="ds-heading-compact app__layers-title">${escapeHTML(t("Web.Layers.Title"))}</h2>
-        <div class="ds-source-list app__layers" role="listbox" aria-label="${escapeHTML(t("Web.Layers.Title"))}"></div>
+        <div class="ds-source-list app__layers" role="tree" aria-label="${escapeHTML(t("Web.Layers.Title"))}"></div>
         <div class="app__layer-settings"></div>
       </div>
       <div class="app__layer-actions" role="toolbar" aria-label="${escapeHTML(t("Web.Layers.Title"))}">
@@ -150,6 +150,8 @@ export class LayersInspector {
   render() {
     const focused = this.list.contains(document.activeElement);
     this.list.replaceChildren(...this.info.rows.map((row) => this.rowElement(row)));
+    for (const button of this.list.querySelectorAll("button")) button.tabIndex = -1;
+    if (!this.list.querySelector('[tabindex="0"]') && this.list.firstElementChild) this.list.firstElementChild.tabIndex = 0;
     if (focused) this.list.querySelector('[aria-selected="true"]')?.focus();
     this.renderSettings();
     this.renderActions();
@@ -160,7 +162,9 @@ export class LayersInspector {
     const item = document.createElement("div");
     const selected = row.id === this.window.selected;
     item.className = "ds-source-list__item app__layer";
-    item.setAttribute("role", "option");
+    item.setAttribute("role", "treeitem");
+    item.setAttribute("aria-level", row.depth + 1);
+    if (row.kind === "group") item.setAttribute("aria-expanded", row.expanded);
     item.dataset.id = row.id;
     item.tabIndex = selected ? 0 : -1;
     item.setAttribute("aria-selected", String(selected));
@@ -639,7 +643,28 @@ export class LayersInspector {
 
   key(event) {
     const rows = this.info?.rows ?? [];
-    const index = rows.findIndex((row) => row.id === this.window.selected);
+    const index = rows.findIndex((row) => row.id === event.target.closest(".app__layer")?.dataset.id);
+    const current = rows[index];
+    if (!current) return;
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+      event.preventDefault();
+      openMenu(this.rowItems(current), event.target.closest(".app__layer"));
+      return;
+    }
+    if (["Home", "End", "ArrowLeft", "ArrowRight"].includes(event.key)) {
+      event.preventDefault();
+      event.stopPropagation();
+      const right = event.key === "ArrowRight";
+      if (event.key === "Home" || event.key === "End") {
+        this.window.select(rows.at(event.key === "Home" ? 0 : -1).id, { focus: true });
+      } else if (current.kind === "group" && current.expanded !== right) {
+        this.window.update({ expanded: right }, current.id, { render: false });
+      } else {
+        const target = right ? rows[index + 1] : rows.slice(0, index).reverse().find((row) => row.depth < current.depth);
+        if (target && (!right || target.depth > current.depth)) this.window.select(target.id, { focus: true });
+      }
+      return;
+    }
     if ((event.key === " " || event.key === "Enter") && event.target.closest("button")) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
