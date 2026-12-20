@@ -70,6 +70,7 @@ struct TransformToolTests {
 
     @Test func pickingTheToolPutsHandlesOnTheLayersCorners() {
         let (state, _) = host()
+        state.setTransformMode(.distort)
         state.tool = .transform
         let draft = state.transformDraft
         #expect(draft?.points.count == 4)
@@ -82,6 +83,7 @@ struct TransformToolTests {
 
     @Test func draggingACornerAndApplyingBendsTheLayer() async throws {
         let (state, published) = host()
+        state.setTransformMode(.distort)
         state.tool = .transform
         state.viewportSize = CGSize(width: 400, height: 200)
         // The top left corner dragged halfway in.
