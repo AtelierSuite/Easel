@@ -21,6 +21,7 @@ public sealed class Inspector : Grid
     readonly SelectorBar tabs = new();
     readonly Border content = new();
     readonly LayersPanel layers;
+    readonly StylesPanel styles;
     readonly AdjustmentsPanel adjustments;
     readonly Dictionary<Page, string> shown = new() { [Page.Format] = "layers", [Page.Document] = "history" };
     bool building;
@@ -31,6 +32,7 @@ public sealed class Inspector : Grid
     {
         this.owner = owner;
         layers = new LayersPanel(owner);
+        styles = new StylesPanel(owner);
         adjustments = new AdjustmentsPanel(owner);
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -84,6 +86,7 @@ public sealed class Inspector : Grid
         {
             "layers" => (UIElement)layers,
             "adjustments" => adjustments,
+            "filters" or "effects" => styles,
             _ => new TextBlock
             {
                 Text = Loc.T("Windows.Inspector.NotYet"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(16),
@@ -101,8 +104,9 @@ public sealed class Inspector : Grid
         if (Current == Page.Format && wantsText != hasText)
         {
             BuildTabs();
-            if (content.Child != layers && content.Child != adjustments) ShowPanel();
+            if (content.Child != layers && content.Child != adjustments && content.Child != styles) { ShowPanel(); return; }
         }
+        if (content.Child == styles) styles.Refresh(shown[Current] == "effects");
         if (content.Child == layers) layers.Refresh();
         if (content.Child == adjustments) adjustments.Refresh();
     }

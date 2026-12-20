@@ -530,6 +530,12 @@ public sealed partial class MainWindow
         }
     }
 
+    internal async Task<JsonObject> ReadStyles(string layer)
+    {
+        var result = await engine.Call("styles", new JsonObject { ["doc"] = doc, ["layer"] = layer });
+        return JsonNode.Parse(result.Response.GetRawText())!.AsObject();
+    }
+
     public void LayerAction(string action, JsonObject? extra = null)
     {
         var parameters = extra ?? new JsonObject();
