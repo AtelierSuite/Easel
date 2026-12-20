@@ -27,11 +27,11 @@ struct EaselDocument: FileDocument {
     /// then they are saved as an Easel copy before they are edited, as is
     /// a picture too large to be read whole.
     static let readableContentTypes: [UTType] = [
-        .easelImage, .png, .jpeg, .heic, .photoshopImage, .photoshopLargeImage,
+        .easelImage, .zip, .png, .jpeg, .heic, .photoshopImage, .photoshopLargeImage,
         .pixelmatorProImage, .pixelmatorProPackage,
     ]
     static let writableContentTypes: [UTType] = [
-        .easelImage, .png, .jpeg, .heic, .photoshopImage, .photoshopLargeImage,
+        .easelImage, .zip, .png, .jpeg, .heic, .photoshopImage, .photoshopLargeImage,
         .pixelmatorProImage, .pixelmatorProPackage,
     ]
 
@@ -52,6 +52,10 @@ struct EaselDocument: FileDocument {
     static func composition(from file: FileWrapper, contentType: UTType) throws -> Composition {
         // Earlier builds saved Easel packages over Pixelmator files, keeping
         // their names; those open as the Easel images they now are.
+        if contentType.conforms(to: .zip), !isPixelmator(contentType) {
+            guard let data = file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+            return try CompositionArchive.composition(fromZip: data)
+        }
         if isPixelmator(contentType), !(file.isDirectory && file.fileWrappers?[PXDFormat.databaseName] == nil) {
             return try PXDReader.composition(from: file)
         } else if file.isDirectory {
@@ -78,6 +82,9 @@ struct EaselDocument: FileDocument {
         if composition.needsCopyBeforeEditing, let existing,
            Self.isLayeredDocument(contentType) || Self.isPicture(existing, of: contentType) {
             return existing
+        }
+        if contentType.conforms(to: .zip), !Self.isPixelmator(contentType) {
+            return FileWrapper(regularFileWithContents: try CompositionArchive.zipped(composition))
         }
         if contentType.conforms(to: .photoshopLargeImage) {
             return FileWrapper(regularFileWithContents: try PSDWriter.data(for: composition, large: true))
@@ -118,7 +125,7 @@ struct EaselDocument: FileDocument {
     /// Photoshop and Pixelmator Pro documents, which Easel writes back into
     /// rather than replaces.
     static func isLayeredDocument(_ contentType: UTType) -> Bool {
-        isPixelmator(contentType) || contentType.conforms(to: .photoshopImage)
+        contentType.conforms(to: .zip) || isPixelmator(contentType) || contentType.conforms(to: .photoshopImage)
             || contentType.conforms(to: .photoshopLargeImage)
     }
 

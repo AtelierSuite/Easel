@@ -111,9 +111,9 @@ package enum CompositionArchive {
 
     // MARK: - Package
 
-    package static func fileWrapper(for composition: Composition) throws -> FileWrapper {
+    package static func fileWrapper(for composition: Composition, prefix: String = "") throws -> FileWrapper {
         var files: [String: FileWrapper] = [:]
-        let manifest = try manifest(for: composition, original: nil) { name, data in
+        let manifest = try manifest(for: composition, original: nil, prefix: prefix) { name, data in
             files[name] = FileWrapper(regularFileWithContents: data)
         }
         let layers = FileWrapper(directoryWithFileWrappers: files)
@@ -133,10 +133,12 @@ package enum CompositionArchive {
     }
 
     package static func composition(from wrapper: FileWrapper) throws -> Composition {
-        guard let data = wrapper.fileWrappers?[manifestName]?.regularFileContents else { throw Failure.missingManifest }
+        guard wrapper.isDirectory, let manifest = wrapper.fileWrappers?[manifestName],
+              manifest.isRegularFile, let data = manifest.regularFileContents,
+              wrapper.fileWrappers?[layersFolderName]?.isDirectory != false else { throw Failure.missingManifest }
         let files = wrapper.fileWrappers?[layersFolderName]?.fileWrappers ?? [:]
         return try composition(from: try JSONDecoder().decode(Manifest.self, from: data), original: nil) { name in
-            files[name]?.regularFileContents
+            files[name]?.isRegularFile == true ? files[name]?.regularFileContents : nil
         }
     }
 
@@ -171,7 +173,7 @@ package enum CompositionArchive {
     }()
 
     private static func manifest(
-        for composition: Composition, original: LayerImage?, write: (String, Data) throws -> Void
+        for composition: Composition, original: LayerImage?, prefix: String = "", write: (String, Data) throws -> Void
     ) throws -> Manifest {
         var written: [ObjectIdentifier: String] = [:]
         var records: [LayerRecord] = []
@@ -183,31 +185,31 @@ package enum CompositionArchive {
                 // Duplicated layers share their pixels until one is painted on.
                 file = existing
             } else {
-                file = "\(layer.id.uuidString).png"
+                file = prefix + "\(layer.id.uuidString).png"
                 try write(file, try layer.image.pngData())
                 written[ObjectIdentifier(layer.image)] = file
             }
             var smartFile: String?
             if let smart = layer.smartObject {
-                let name = "\(layer.id.uuidString)-contents.plist"
+                let name = prefix + "\(layer.id.uuidString)-contents.plist"
                 try write(name, try data(for: smart.contents, original: nil))
                 smartFile = name
             }
             var maskFile: String?
             if let mask = layer.mask {
-                let name = "\(layer.id.uuidString)-mask.png"
+                let name = prefix + "\(layer.id.uuidString)-mask.png"
                 try write(name, try mask.image.pngData())
                 maskFile = name
             }
             var filterMaskFile: String?
             if let mask = layer.filterMask {
-                let name = "\(layer.id.uuidString)-filtermask.png"
+                let name = prefix + "\(layer.id.uuidString)-filtermask.png"
                 try write(name, try mask.image.pngData())
                 filterMaskFile = name
             }
             var photoshopFile: String?
             if let extras = layer.photoshop {
-                let name = "\(layer.id.uuidString)-photoshop.plist"
+                let name = prefix + "\(layer.id.uuidString)-photoshop.plist"
                 let kept = KeptPhotoshop(extras: extras, image: layer.image.id, mask: layer.mask?.image.id)
                 try write(name, try PropertyListEncoder.binary.encode(kept))
                 photoshopFile = name
@@ -232,20 +234,20 @@ package enum CompositionArchive {
         var groupMasks: [GroupMaskRecord] = []
         for group in composition.groups {
             guard let mask = group.mask else { continue }
-            let file = "group-\(group.id.uuidString)-mask.png"
+            let file = prefix + "group-\(group.id.uuidString)-mask.png"
             try write(file, try mask.image.pngData())
             groupMasks.append(GroupMaskRecord(groupID: group.id, file: file, transform: mask.transform, isEnabled: mask.isEnabled))
         }
         var patterns: [PatternRecord] = []
         for pattern in composition.patterns {
-            let file = "pattern-\(pattern.id.uuidString).png"
+            let file = prefix + "pattern-\(pattern.id.uuidString).png"
             try write(file, try pattern.image.pngData())
             patterns.append(PatternRecord(id: pattern.id, name: pattern.name, file: file))
         }
         var photoshopFile: String?
         if let extras = composition.photoshop {
-            photoshopFile = "photoshop.plist"
-            try write("photoshop.plist", try PropertyListEncoder.binary.encode(extras))
+            photoshopFile = prefix + "photoshop.plist"
+            try write(prefix + "photoshop.plist", try PropertyListEncoder.binary.encode(extras))
         }
         return Manifest(
             version: currentVersion, width: composition.size.width, height: composition.size.height, layers: records,
@@ -351,5 +353,60 @@ private extension PropertyListEncoder {
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         return encoder
+    }
+}
+
+extension CompositionArchive {
+    /// A tree of files from a zip's entries.
+    package static func folder(fromZip data: Data) throws -> FileWrapper {
+        let entries = try ZipArchive.entries(in: data)
+        final class Node {
+            var files: [String: Data] = [:]
+            var folders: [String: Node] = [:]
+            func wrapper() -> FileWrapper {
+                var children: [String: FileWrapper] = [:]
+                for (name, data) in files { children[name] = FileWrapper(regularFileWithContents: data) }
+                for (name, node) in folders { children[name] = node.wrapper() }
+                return FileWrapper(directoryWithFileWrappers: children)
+            }
+        }
+        let root = Node()
+        for (path, contents) in entries {
+            var parts = path.split(separator: "/").map(String.init)
+            guard let file = parts.popLast(), !file.isEmpty, !path.hasSuffix("/") else { continue }
+            if parts.first == "__MACOSX" || file == ".DS_Store" { continue }
+            guard parts.count < 64, (parts + [file]).allSatisfy({ $0 != "." && $0 != ".." && !$0.contains("\0") }) else {
+                throw Failure.missingManifest
+            }
+            var node = root
+            for part in parts {
+                if node.folders[part] == nil { node.folders[part] = Node() }
+                node = node.folders[part]!
+            }
+            node.files[file] = contents
+        }
+        return root.wrapper()
+    }
+
+    package static func composition(fromZip data: Data) throws -> Composition {
+        let wrapper = try folder(fromZip: data)
+        let root = wrapper.fileWrappers?.count == 1 && wrapper.fileWrappers?[CompositionArchive.manifestName] == nil
+            ? wrapper.fileWrappers!.values.first! : wrapper
+        return try CompositionArchive.composition(from: root)
+    }
+
+    package static func zipped(_ composition: Composition, updating: Bool = false) throws -> Data {
+        // Commit the new manifest only after its files exist beside the previous generation.
+        let wrapper = try fileWrapper(for: composition, prefix: updating ? "web-\(UUID().uuidString)-" : "")
+        var entries: [ZipArchive.Entry] = []
+        func add(_ node: FileWrapper, path: String) {
+            if node.isDirectory, let children = node.fileWrappers {
+                for (name, child) in children.sorted(by: { $0.key < $1.key }) { add(child, path: path.isEmpty ? name : "\(path)/\(name)") }
+            } else if let contents = node.regularFileContents {
+                entries.append(ZipArchive.Entry(name: path, contents: contents, deflate: !path.hasSuffix(".png")))
+            }
+        }
+        add(wrapper, path: "")
+        return ZipArchive.archive(entries)
     }
 }

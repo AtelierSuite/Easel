@@ -1,3 +1,4 @@
+import UniformTypeIdentifiers
 import CoreGraphics
 import Foundation
 import Testing
@@ -21,6 +22,16 @@ struct ArchiveTests {
         return Composition(size: size, layers: [
             Layer(name: "Background", image: LayerImage(TestImages.halves()), canvasSize: size), text, hidden,
         ])
+    }
+
+    @Test func webArchiveRoundTrip() throws {
+        let original = sample()
+        let file = try EaselDocument(composition: original).written(as: .zip, existing: nil)
+        let opened = try EaselDocument.composition(from: file, contentType: .zip)
+        #expect(opened.layers.map(\.name) == original.layers.map(\.name))
+        #expect(opened.layers[1].text == original.layers[1].text)
+        #expect(opened.layers[1].isLocked)
+        #expect(!opened.layers[2].isVisible)
     }
 
     @Test func packageKeepsEveryLayerAndItsSettings() throws {

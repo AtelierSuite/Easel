@@ -8,7 +8,7 @@ enum Documents {
     static func open(_ data: Data, name: String, isPackage: Bool) throws -> Composition {
         let lower = name.lowercased()
         if isPackage {
-            let wrapper = try folder(fromZip: data)
+            let wrapper = try CompositionArchive.folder(fromZip: data)
             if wrapper.fileWrappers?[PXDFormat.databaseName] != nil { return try PXDReader.composition(from: wrapper) }
             return try CompositionArchive.composition(from: wrapper)
         }
@@ -19,41 +19,10 @@ enum Documents {
                 return try PXDReader.composition(from: FileWrapper(regularFileWithContents: data))
             }
             // A zipped Easel package.
-            let wrapper = try folder(fromZip: data)
-            let root = wrapper.fileWrappers?.count == 1 && wrapper.fileWrappers?[CompositionArchive.manifestName] == nil
-                ? wrapper.fileWrappers!.values.first! : wrapper
-            return try CompositionArchive.composition(from: root)
+            return try CompositionArchive.composition(fromZip: data)
         }
         let image = try ImageCodec.decode(data)
         return Composition(image: image, name: String(localized: "Layer.DefaultName.Background"))
-    }
-
-    /// A tree of files from a zip's entries.
-    static func folder(fromZip data: Data) throws -> FileWrapper {
-        let entries = try ZipArchive.entries(in: data)
-        final class Node {
-            var files: [String: Data] = [:]
-            var folders: [String: Node] = [:]
-            func wrapper() -> FileWrapper {
-                var children: [String: FileWrapper] = [:]
-                for (name, data) in files { children[name] = FileWrapper(regularFileWithContents: data) }
-                for (name, node) in folders { children[name] = node.wrapper() }
-                return FileWrapper(directoryWithFileWrappers: children)
-            }
-        }
-        let root = Node()
-        for (path, contents) in entries {
-            var parts = path.split(separator: "/").map(String.init)
-            guard let file = parts.popLast(), !file.isEmpty, !path.hasSuffix("/") else { continue }
-            if parts.first == "__MACOSX" || file == ".DS_Store" { continue }
-            var node = root
-            for part in parts {
-                if node.folders[part] == nil { node.folders[part] = Node() }
-                node = node.folders[part]!
-            }
-            node.files[file] = contents
-        }
-        return root.wrapper()
     }
 
     static func export(_ composition: Composition, as format: String, quality: Double) throws -> Data {
@@ -62,19 +31,10 @@ enum Documents {
         case "psb": return try PSDWriter.data(for: composition, large: true)
         case "jpeg": return try ImageCodec.encode(CompositionRenderer.render(composition), as: .jpeg, quality: quality)
         case "svg": return SVGWriter.data(for: composition)
+        case "package": return try CompositionArchive.zipped(composition, updating: true)
         case "easel":
             // A package can't be downloaded as a folder, so it goes as a zip of one.
-            let wrapper = try CompositionArchive.fileWrapper(for: composition)
-            var entries: [ZipArchive.Entry] = []
-            func add(_ node: FileWrapper, path: String) {
-                if let children = node.fileWrappers {
-                    for (name, child) in children.sorted(by: { $0.key < $1.key }) { add(child, path: path.isEmpty ? name : "\(path)/\(name)") }
-                } else if let contents = node.regularFileContents {
-                    entries.append(ZipArchive.Entry(name: path, contents: contents, deflate: !path.hasSuffix(".png")))
-                }
-            }
-            add(wrapper, path: "")
-            return ZipArchive.archive(entries)
+            return try CompositionArchive.zipped(composition)
         default: return try ImageCodec.encode(CompositionRenderer.render(composition), as: .png)
         }
     }

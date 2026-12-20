@@ -140,6 +140,8 @@ public sealed partial class MainWindow
     public async Task Open(string path)
     {
         var name = Path.GetFileNameWithoutExtension(path.TrimEnd('\\', '/'));
+        if (path.EndsWith(".easel.zip", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".pxd.zip", StringComparison.OrdinalIgnoreCase))
+            name = Path.GetFileNameWithoutExtension(name);
         var isPackage = Directory.Exists(path);
         byte[] bytes;
         try
@@ -202,7 +204,7 @@ public sealed partial class MainWindow
     async Task OpenChosen()
     {
         var picker = Initialize(new FileOpenPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary });
-        foreach (var type in DocumentTypes.Concat(PictureTypes)) picker.FileTypeFilter.Add(type);
+        foreach (var type in DocumentTypes.Append(".zip").Concat(PictureTypes)) picker.FileTypeFilter.Add(type);
         var file = await picker.PickSingleFileAsync();
         if (file != null) await ConfirmDiscard(() => Open(file.Path));
     }
