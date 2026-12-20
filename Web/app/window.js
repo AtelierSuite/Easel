@@ -192,6 +192,15 @@ export class EaselWindow {
         label: t("Menu.Edit"),
         get items() {
           return [
+            { label: t("Edit.Cut"), shortcut: shortcut("X"), disabled: !self.info?.selection, action: () => self.panel.copy(true) },
+            { label: t("Edit.Copy"), shortcut: shortcut("C"), disabled: !has(), action: () => self.panel.copy() },
+            { label: t("Edit.Paste"), shortcut: shortcut("V"), disabled: !has(), action: () => self.panel.paste() },
+            { label: t("Menu.ImportImage"), disabled: !has(), action: () => self.panel.importFile() },
+            { separator: true },
+            { label: t("Panel.History.Title"), disabled: !has(), submenu: Array.from({ length: self.info?.historyCount ?? 0 }, (_, index) => ({
+              label: index ? "#" + index : t("History.Opened"), checked: index === self.info.historyIndex,
+              action: () => self.edit("history", { index }, { all: true }),
+            })) },
             { label: t("Toolbar.Undo"), shortcut: shortcut("Z"), disabled: !self.info?.canUndo, action: () => self.perform("undo") },
             { label: t("Toolbar.Redo"), shortcut: isMac ? "⇧⌘Z" : "Ctrl+Y", disabled: !self.info?.canRedo, action: () => self.perform("redo") },
           ];
@@ -225,7 +234,11 @@ export class EaselWindow {
       {
         label: t("Menu.Help"),
         get items() {
-          return [{ label: t("Menu.About %@", "Easel"), action: () => self.about() }];
+          return [{ label: t("Shortcuts.Title"), action: () => {
+            const items = self.menus().slice(0, -1).flatMap((menu) => menu.items)
+              .filter((item) => item.shortcut).map((item) => item.label + "   " + item.shortcut);
+            self.confirm({ message: t("Shortcuts.Title"), items });
+          } }, { label: t("Menu.About %@", "Easel"), action: () => self.about() }];
         },
       },
     ];
@@ -1106,6 +1119,12 @@ export class EaselWindow {
     }
     if (!command || event.altKey) return;
     const key = event.key.toLowerCase();
+    if (this.doc !== null && !typing && ["s", "x", "c"].includes(key)) {
+      event.preventDefault();
+      if (key === "s") this.save();
+      else if (key === "c" || this.info.selection) this.panel.copy(key === "x");
+      return;
+    }
     if (this.doc !== null && !typing && (key === "a" || key === "d" || (key === "i" && event.shiftKey))) {
       event.preventDefault();
       this.selectArea({ shape: key === "a" && !event.shiftKey ? "all" : key === "i" ? "invert" : "none" });

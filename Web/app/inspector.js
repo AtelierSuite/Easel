@@ -605,15 +605,13 @@ export class LayersInspector {
     await this.window.edit("layers", { action: "addImage", name }, { all: true, payload: bytes });
   }
 
-  async copy() {
+  async copy(cut = false) {
     const win = this.window;
-    const size = Math.max(this.info.width, this.info.height);
+    const doc = win.doc, layer = win.selected, info = win.info;
     try {
-      const { response, payload } = await win.engine.call("thumbnail", { doc: win.doc, layer: win.selected, size: Math.min(size, 8192) });
-      const canvas = new OffscreenCanvas(response.width, response.height);
-      canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(payload.buffer, payload.byteOffset, payload.byteLength), response.width, response.height), 0, 0);
-      const blob = await canvas.convertToBlob({ type: "image/png" });
-      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      const png = win.engine.call("copy", { doc, layer }).then(({ payload }) => new Blob([payload], { type: "image/png" }));
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+      if (cut && doc === win.doc && layer === win.selected && info === win.info && info.selection) await win.edit("clear", {});
     } catch (error) {
       win.alert(error.message);
     }

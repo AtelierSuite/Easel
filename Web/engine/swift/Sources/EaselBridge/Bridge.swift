@@ -116,6 +116,24 @@ final class Bridge {
                 "key": split.key, "rendered": rendered,
             ]
 
+        case "copy":
+            let composition = try document(request)
+            guard let id = (request["layer"] as? String).flatMap(UUID.init(uuidString:)),
+                  var layer = composition[id] else { throw Failure(message: "No such layer") }
+            layer.isVisible = true
+            layer.blendMode = .normal
+            layer.isClipped = false
+            let selection = selections[try self.id(request)]
+            let bounds = selection?.bounds(in: composition.size).integral ?? CGRect(origin: .zero, size: composition.size)
+            guard !bounds.isEmpty else { throw Failure(message: "Empty selection") }
+            let image = Bitmap.render(size: bounds.size) { context in
+                context.translateBy(x: -bounds.minX, y: -bounds.minY)
+                selection?.clip(context, canvasSize: composition.size)
+                CompositionRenderer.draw([layer], in: context)
+            }
+            output = try ImageCodec.encode(image, as: .png)
+            return [:]
+
         case "thumbnail":
             let composition = try document(request)
             let size = request["size"] as? Int ?? 96
@@ -255,6 +273,18 @@ final class Bridge {
             selections[documentID] = Arranging.select(request, in: composition, current: selections[documentID])
             return describe(documentID)
 
+        case "history":
+            let documentID = try id(request)
+            var current = try document(request)
+            var history = histories[documentID] ?? History()
+            if let target = request["index"] as? Int {
+                while target < history.undos.count, let prior = history.undo(current) { current = prior }
+                while target > history.undos.count, let next = history.redo(current) { current = next }
+            }
+            documents[documentID] = current
+            histories[documentID] = history
+            return describe(documentID)
+
         case "undo", "redo":
             let documentID = try id(request)
             guard let current = documents[documentID] else { throw Failure(message: "No such document") }
@@ -327,6 +357,8 @@ final class Bridge {
         guard let composition = documents[documentID] else { return [:] }
         var result = describe(composition)
         let history = histories[documentID] ?? History()
+        result["historyIndex"] = history.undos.count
+        result["historyCount"] = history.undos.count + history.redos.count + 1
         result["canUndo"] = history.canUndo
         result["canRedo"] = history.canRedo
         result["edited"] = isEdited(documentID)
