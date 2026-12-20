@@ -141,6 +141,41 @@
         }
       }
     },
+    "Web.Save.Conflict" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The package changed in another app. Export a copy to keep your edits."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほかのアプリでファイルが変更されました。編集内容を残すには、コピーを書き出してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 앱에서 패키지를 변경했습니다. 편집 내용을 유지하려면 복사본을 내보내세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他应用已更改此文件包。请导出副本以保留你的编辑。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他 App 已更改此套件。請輸出副本來保留你的編輯內容。"
+          }
+        }
+      }
+    },
     "Web.Export.Exists" : {
       "extractionState" : "manual",
       "localizations" : {

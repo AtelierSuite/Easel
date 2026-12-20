@@ -368,11 +368,11 @@ export class EaselWindow {
 
   async openPackage() {
     const chosen = await choosePackage();
-    if (chosen) await this.openPackageBytes(chosen.name, chosen.bytes, null, chosen.directory);
+    if (chosen) await this.openPackageBytes(chosen.name, chosen.bytes, null, chosen.directory, chosen.manifest);
   }
 
-  async openPackageBytes(name, bytes, record = null, directory = null) {
-    await this.load(() => this.openInEngine({ name, package: true }, bytes.slice()), name, { bytes: record ? null : bytes, isPackage: true, record, directory });
+  async openPackageBytes(name, bytes, record = null, directory = null, manifest = null) {
+    await this.load(() => this.openInEngine({ name, package: true }, bytes.slice()), name, { bytes: record ? null : bytes, isPackage: true, record, directory, manifest });
   }
 
   /** Opens a file, remembering it in Open Recent by its handle, or else by a copy of it. */
@@ -466,6 +466,7 @@ export class EaselWindow {
       this.original = remembering?.directory ?? remembering?.handle ?? null;
       this.recoveryID = crypto.randomUUID();
       this.originalTimestamp = remembering?.lastModified;
+      this.originalManifest = remembering?.manifest;
       this.name = name.replace(/\.(?:easel|pxd)\.zip$|\.[^.]+$/i, "");
       this.info = response;
       this.selected = response.rows.find((row) => row.kind === "layer")?.id ?? null;
@@ -607,14 +608,16 @@ export class EaselWindow {
   }
 
   async save() {
-    const handle = this.original;
+    const doc = this.doc, handle = this.original;
     const directory = handle?.kind === "directory" && /\.easel$/i.test(handle.name);
     const format = directory || /\.easel\.zip$/i.test(handle?.name) ? "easel" : handle?.name.match(/\.(psd|psb)$/i)?.[1].toLowerCase();
     if (!format || this.info.losses.length || this.info.rows.some((row) => row.type === "smart" && format !== "easel")) return this.export("easel");
     try {
       if (await handle.requestPermission({ mode: "readwrite" }) !== "granted") return;
-      if (!directory && (await handle.getFile()).lastModified !== this.originalTimestamp) return this.export("easel");
-      await this.export(format, { handle, directory });
+      const timestamp = directory ? null : (await handle.getFile()).lastModified;
+      if (doc !== this.doc || handle !== this.original) return;
+      if (directory ? !this.originalManifest : timestamp !== this.originalTimestamp) return this.export("easel");
+      await this.export(format, { handle, directory, manifest: this.originalManifest });
     } catch (error) {
       this.alert(error.message);
     }
@@ -636,7 +639,8 @@ export class EaselWindow {
       const { payload } = await this.engine.call("export", { doc, format: options.directory ? "package" : format, quality: options.quality });
       this.setBusy(null);
       if (options.directory) {
-        await writePackage(options.handle, payload, true);
+        const manifest = await writePackage(options.handle, payload, options.manifest);
+        if (this.doc === doc) this.originalManifest = manifest;
         await this.remember(options.handle.name, { bytes: payload, isPackage: true });
       } else if (options.handle) {
         const writable = await options.handle.createWritable();
@@ -656,7 +660,8 @@ export class EaselWindow {
         }
       }
     } catch (error) {
-      if (error.name !== "AbortError") this.alert(error.name === "InvalidModificationError" ? t("Web.Export.Exists") : t("Web.Error.Export %@", error.message));
+      if (options.directory && error.name === "InvalidStateError") this.alert(t("Web.Save.Conflict"));
+      else if (error.name !== "AbortError") this.alert(error.name === "InvalidModificationError" ? t("Web.Export.Exists") : t("Web.Error.Export %@", error.message));
     } finally {
       this.saving = false;
       this.setBusy(null);
@@ -1171,7 +1176,7 @@ export class EaselWindow {
         const dropped = await droppedDocument(event.dataTransfer);
         if (!dropped) return;
         if (dropped.file) await this.openFile(dropped.file, { handle: dropped.handle });
-        else await this.openPackageBytes(dropped.name, dropped.bytes, null, dropped.directory);
+        else await this.openPackageBytes(dropped.name, dropped.bytes, null, dropped.directory, dropped.manifest);
       } catch (error) {
         this.alert(error.message);
       }

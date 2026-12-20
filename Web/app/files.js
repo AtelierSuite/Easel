@@ -79,7 +79,7 @@ export async function choosePackage() {
       const directory = await window.showDirectoryPicker({ id: "easel-package" });
       const entries = [];
       await readDirectory(directory, "", entries);
-      return { name: directory.name, bytes: zip(entries), directory };
+      return { name: directory.name, bytes: zip(entries), directory, manifest: packageManifest(entries) };
     } catch (error) {
       if (error.name === "AbortError") return null;
     }
@@ -111,7 +111,7 @@ export async function droppedDocument(dataTransfer) {
   if (entry?.isDirectory) {
     const entries = [];
     await readChildren(entry, "", entries);
-    return { name: entry.name, bytes: zip(entries), isPackage: true, directory: await handlePromise };
+    return { name: entry.name, bytes: zip(entries), isPackage: true, directory: await handlePromise, manifest: packageManifest(entries) };
   }
   const handle = await handlePromise;
   return file ? { file, handle: handle?.kind === "file" ? handle : undefined } : null;
@@ -400,8 +400,18 @@ export async function savePackage(parent, name, bytes) {
   await writePackage(folder, bytes);
 }
 
-export async function writePackage(folder, bytes, replacing = false) {
-  const previous = replacing ? await (await (await folder.getFileHandle("Manifest.json")).getFile()).text() : null;
+function packageManifest(entries) {
+  const manifest = entries.find((entry) => entry.path === "Manifest.json");
+  return manifest && new TextDecoder().decode(manifest.bytes);
+}
+
+export async function writePackage(folder, bytes, previous = null) {
+  async function checkManifest() {
+    if (previous === null) return;
+    const handle = await folder.getFileHandle("Manifest.json");
+    if (await (await handle.getFile()).text() !== previous) throw new DOMException("Manifest.json", "InvalidStateError");
+  }
+  await checkManifest();
   let manifest;
   async function write(directory, filename, data) {
     const file = await directory.getFileHandle(filename, { create: true });
@@ -421,6 +431,7 @@ export async function writePackage(folder, bytes, replacing = false) {
     await write(directory, file, data);
   }
   if (!manifest) throw new Error("Manifest.json");
+  await checkManifest();
   await write(folder, "Manifest.json", manifest);
   if (!previous) return;
   // Only retire files written by this editor and referenced by the old manifest.
@@ -438,4 +449,5 @@ export async function writePackage(folder, bytes, replacing = false) {
   } catch {
     // Cleanup must not invalidate an already committed save.
   }
+  return new TextDecoder().decode(manifest);
 }

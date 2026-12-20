@@ -34,6 +34,30 @@ try {
       await page.locator(".ds-sheet").waitFor({ state: "detached" });
       await page.evaluate(() => easel.load(() => easel.engine.call("new", { width: 160, height: 96 }), "Demo.easel.zip"));
       assert.equal(await page.evaluate(() => easel.name), "Demo");
+      if (type === chromium) await page.evaluate(async () => {
+        const { savePackage, choosePackage, writePackage } = await import("/app/files.js");
+        const root = await navigator.storage.getDirectory();
+        const doc = easel.doc;
+        const bytes = (await easel.engine.call("export", { doc, format: "easel", snapshot: true })).payload;
+        await savePackage(root, "Trial", bytes);
+        const folder = await root.getDirectoryHandle("Trial.easel");
+        const picker = window.showDirectoryPicker;
+        window.showDirectoryPicker = async () => folder;
+        const opened = await choosePackage();
+        window.showDirectoryPicker = picker;
+        if (!opened.manifest) throw Error("Package manifest missing");
+        const updated = (await easel.engine.call("export", { doc, format: "package", snapshot: true })).payload;
+        const saved = await writePackage(folder, updated, opened.manifest);
+        const file = await folder.getFileHandle("Manifest.json");
+        if (saved === opened.manifest || saved !== await (await file.getFile()).text()) throw Error("Package save failed");
+        try {
+          await writePackage(folder, bytes, opened.manifest);
+          throw Error("Overwrote a changed package");
+        } catch (error) {
+          if (error.name !== "InvalidStateError") throw error;
+        }
+        if (saved !== await (await file.getFile()).text()) throw Error("Conflict changed the manifest");
+      });
       await page.locator(".app__layers-toggle").click();
       await page.getByRole("tree").waitFor();
       await page.evaluate(() => easel.panel.layers({ action: "group" }));
