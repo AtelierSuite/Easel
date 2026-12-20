@@ -90,9 +90,12 @@ try {
       await page.locator(".app__styles input").waitFor();
       await page.keyboard.press("Escape");
       await page.locator(".ds-sheet").waitFor({ state: "detached" });
-      await page.waitForFunction(async () => {
+      await page.waitForFunction(() => Boolean(easel.recovering));
+      await page.evaluate(async () => {
+        await easel.recovering;
         const storage = await import("/app/storage.js");
-        return (await storage.recentDocuments()).some((r) => r.recovery);
+        const record = (await storage.recentDocuments()).find((r) => r.recovery);
+        if (!record || !(await storage.readCopy(record.id))?.length) throw Error("Missing autosave");
       });
       await page.evaluate(async () => {
         const doc = easel.doc;
@@ -123,7 +126,10 @@ try {
         tools.endGesture();
         if (easel.zoom !== 2 || easel.viewport.scrollLeft <= before) throw Error("Two finger pan and zoom");
       });
-      await page.waitForFunction(async () => (await caches.open("easel-meta")).match("current"));
+      await page.evaluate(async () => {
+        await navigator.serviceWorker.ready;
+        if (!await (await caches.open("easel-meta")).match("current")) throw Error("Missing offline version");
+      });
       await page.waitForFunction(() => navigator.serviceWorker.controller);
       if (type === chromium) {
         await page.context().setOffline(true);
