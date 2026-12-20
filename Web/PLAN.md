@@ -17,7 +17,8 @@ Constraints, as for Tables, Libretto and Dazzle: **no runtime Node packages**, a
    - [ ] Retouching, Liquify, gradients and shapes show only a mark or outline until the engine's picture comes.
    - [x] Layers inspector as in the Apple apps: add (empty, adjustment, from a file, pasted), duplicate, merge down, delete, copy, group, flatten; a row's menu (right-click or long press) to rename, lock, move, clip, rasterize and move between groups; mouse drag to reorder; fill opacity, lock and clipping; group settings; adjustment amounts and settings; masks (add, from the selection, paint on with brush, eraser and gradient, use, invert, hide or reveal the selection, apply, delete).
    - [x] The view turns with two fingers (past 10°, settling square within 8°) and with Safari's trackpad rotate; a toolbar button shows the angle and turns it back.
-   - [ ] Levels, Curves, Colour Balance, Gradient Map, HSL and Replace Colour adjustments have no editors of their own yet; smart object editing is still missing.
+   - [x] Edit Levels, Curves, Colour Balance, Gradient Map, HSL and Replace Colour adjustments from the inspector.
+   - [ ] Edit smart objects.
    - [x] The built-in brushes (tips, sizes, dynamics), pen pressure (and a switch for it), pen tilt and stroke speed, symmetry (mirrored as the stroke is drawn).
    - [ ] Saved brushes and imported tips; tips show round until the stroke is painted.
    - [x] The canvas is drawn on the GPU (`app/canvas.js`). The engine cuts the picture into parts (`CanvasParts.swift`): the layer being painted alone, runs of normal layers flattened, each layer in another mode alone, everything up to the last adjustment flattened. WebGL2 mixes them with the engine's own blend formulas, so the canvas matches exports to within a level; a stroke shows inside its layer as it's drawn, and only that layer is redrawn after.
