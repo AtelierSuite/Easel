@@ -11,9 +11,60 @@ enum LayerActions {
         let id = (request["layer"] as? String).flatMap(UUID.init(uuidString:))
         let group = (request["group"] as? String).flatMap(UUID.init(uuidString:))
         switch request["action"] as? String {
+        case "manage":
+            let key = request["id"] as? String
+            let name = request["name"] as? String
+            if let index = composition.layerComps.firstIndex(where: { $0.id.uuidString == key }) {
+                if let name { composition.layerComps[index].name = name }
+                else { composition.layerComps.remove(at: index) }
+            } else if let index = composition.artboards.firstIndex(where: { $0.id.uuidString == key }) {
+                if let name { composition.artboards[index].name = name }
+                else { composition.artboards.remove(at: index) }
+            }
+        case "addFilterMask":
+            let layer = try unlocked(id, in: composition)
+            guard layer.filterMask == nil else { return nil }
+            let size = composition.size
+            composition[layer.id]?.filterMask = selection.map { LayerMask.revealing($0, of: layer, canvasSize: size) }
+                ?? .revealingAll(size: layer.image.size)
+        case "relink":
+            let source = try unlocked(id, in: composition)
+            guard let name = source.missingLink?.fileName, let payload else { return nil }
+            let bytes = [UInt8](payload)
+            for layer in composition.layers where layer.missingLink?.fileName == name {
+                guard !composition.isLocked(layer), let updated = PSDSmartObjects.relinked(layer, file: bytes) else {
+                    throw Bridge.Failure(message: String(localized: "Error.LinkedFileUnreadable"))
+                }
+                composition[layer.id] = updated
+            }
+        case "textRun":
+            var layer = try unlocked(id, in: composition)
+            guard var text = layer.text, let start = request["start"] as? Int, let count = request["length"] as? Int,
+                  start >= 0, count > 0, start <= text.string.utf16.count - count else { return nil }
+            let range = NSRange(location: start, length: count)
+            if request["clear"] as? Bool == true { text.clearStyle(range) }
+            else {
+                text.restyle(range) { style in
+                    if let bold = request["bold"] as? Bool { style.isBold = bold }
+                    if let italic = request["italic"] as? Bool { style.isItalic = italic }
+                    if let underline = request["underline"] as? Bool { style.isUnderlined = underline }
+                    if let color = request["color"] { style.color = Painting.color(color) }
+                    if let size = request["size"] as? Double { style.sizeScale = min(8, max(0.1, size)) }
+                }
+            }
+            layer.text = text
+            layer.image = LayerImage(TextRenderer.render(text))
+            composition[layer.id] = layer
         case "capture":
             let comp = composition.layerComp(named: composition.nextLayerCompName())
             composition.layerComps.append(comp)
+        case "updateComp":
+            if let index = composition.layerComps.firstIndex(where: { $0.id.uuidString == request["id"] as? String }) {
+                let old = composition.layerComps[index]
+                var replacement = composition.layerComp(named: old.name)
+                replacement.id = old.id
+                composition.layerComps[index] = replacement
+            }
         case "applyComp":
             if let comp = composition.layerComps.first(where: { $0.id.uuidString == request["id"] as? String }) {
                 composition = composition.applying(comp)

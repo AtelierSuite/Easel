@@ -42,6 +42,11 @@ enum Arranging {
         case "scale":
             let value = max(0.01, request["value"] as? Double ?? 1)
             change { t, _ in t.uniformScale = value }
+        case "translate":
+            change { t, _ in
+                t.position.x += request["dx"] as? Double ?? 0
+                t.position.y += request["dy"] as? Double ?? 0
+            }
         case "rotation":
             let value = (request["value"] as? Double ?? 0) * .pi / 180
             change { t, _ in t.rotation = normalized(value) }

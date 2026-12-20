@@ -26,6 +26,7 @@ enum Painting {
         settings.softness = min(max(request["softness"] as? Double ?? 0, 0), 1)
         settings.color = color(request["color"])
         if let tip = (request["tip"] as? String).flatMap(BrushTip.init(rawValue:)) { settings.tip = tip }
+        settings.customTip = (request["customTip"] as? String).flatMap(UUID.init(uuidString:))
         if let pressure = request["usesPressure"] as? Bool { settings.usesPressure = pressure }
         if let dynamics = request["dynamics"] as? [String: Any] {
             settings.dynamics.taper = dynamics["taper"] as? Double ?? 0
@@ -293,7 +294,11 @@ struct History {
     var canUndo: Bool { !undos.isEmpty }
     var canRedo: Bool { !redos.isEmpty }
 
-    mutating func record(_ composition: Composition) {
+    private(set) var labels = ["History.Opened"]
+
+    mutating func record(_ composition: Composition, label: String) {
+        labels = Array(labels.prefix(undos.count + 1)) + [label]
+        if labels.count > Self.limit + 1 { labels.removeFirst() }
         undos.append(composition)
         if undos.count > Self.limit { undos.removeFirst() }
         redos.removeAll()

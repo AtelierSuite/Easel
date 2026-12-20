@@ -17,6 +17,7 @@ final class Bridge {
     /// it was last exported, which the page may yet save.
     private var saved: [Int: Composition] = [:]
     private var exported: [Int: Composition] = [:]
+    private var checkpoints: [Int: [String: Composition]] = [:]
     private var nextID = 1
 
     struct Failure: LocalizedError {
@@ -68,6 +69,7 @@ final class Bridge {
 
         case "close":
             documents[try id(request)] = nil
+            checkpoints[try id(request)] = nil
             histories[try id(request)] = nil
             selections[try id(request)] = nil
             saved[try id(request)] = nil
@@ -122,6 +124,22 @@ final class Bridge {
             let board = Artboard(name: "", rect: CGRect(x: x, y: y, width: width, height: height))
             output = Pixels.straight(composition.render(board))
             return ["width": width, "height": height]
+
+        case "previewEdit":
+            let key = try id(request)
+            var picture = try document(request)
+            let selection = selections[key]
+            switch request["operation"] as? String {
+            case "shape": _ = Arranging.shape(request, in: &picture)
+            case "place": try Arranging.place(request, in: &picture)
+            case "gradient": try Painting.gradient(request, in: &picture, selection: selection)
+            case "stroke": try Painting.stroke(request, in: &picture, selection: selection)
+            case "transform": try Transforming.apply(request, in: &picture)
+            default: throw Failure(message: "Unsupported preview")
+            }
+            let image = CompositionRenderer.thumbnail(picture, maxPixelSize: 1400)
+            output = Pixels.straight(image)
+            return ["width": image.width, "height": image.height]
 
         case "render":
             let composition = try document(request)
@@ -312,6 +330,27 @@ final class Bridge {
             selections[documentID] = Arranging.select(request, in: composition, current: selections[documentID])
             return describe(documentID)
 
+        #if os(Windows)
+        case "tips":
+            if let payload {
+                return ["id": try CustomBrushTips.add(ImageCodec.decode(payload)).uuidString]
+            }
+            return ["tips": CustomBrushTips.saved().map(\.uuidString)]
+        #endif
+
+        case "checkpoint":
+            let key = try id(request)
+            guard let name = request["name"] as? String, !name.isEmpty else { throw Failure(message: "Missing name") }
+            switch request["action"] as? String {
+            case "restore":
+                guard let state = checkpoints[key]?[name] else { throw Failure(message: "Missing checkpoint") }
+                selections[key] = nil
+                return try edit(request) { $0 = state }
+            case "remove": checkpoints[key]?[name] = nil
+            default: checkpoints[key, default: [:]][name] = try document(request)
+            }
+            return describe(key)
+
         case "history":
             let documentID = try id(request)
             var current = try document(request)
@@ -377,9 +416,29 @@ final class Bridge {
         let documentID = try id(request)
         guard var composition = documents[documentID] else { throw Failure(message: "No such document") }
         let before = composition
-        try change(&composition)
+        if request["filterMask"] as? Bool == true {
+            guard let id = (request["layer"] as? String).flatMap(UUID.init(uuidString:)), let layer = composition[id],
+                  layer.filterMask != nil else { throw Failure(message: String(localized: "Error.MaskTool")) }
+            composition[id]?.mask = layer.filterMask
+            try change(&composition)
+            let modified = composition[id]?.mask
+            composition[id]?.filterMask = modified
+            composition[id]?.mask = layer.mask
+        } else {
+            try change(&composition)
+        }
         documents[documentID] = composition
-        if undoable { histories[documentID, default: History()].record(before) }
+        if undoable && composition != before {
+            let label: String = switch request["op"] as? String {
+            case "stroke", "gradient", "fill", "clear", "withSelection": "History.EditPixels"
+            case "place", "move", "transform": "History.Move"
+            case "resize", "turnCanvas", "crop": "History.Canvas"
+            case "shape", "vector": "History.Shape"
+            case "text": "History.Text"
+            default: "History.EditLayers"
+            }
+            histories[documentID, default: History()].record(before, label: label)
+        }
         return describe(documentID)
     }
 
@@ -396,6 +455,8 @@ final class Bridge {
         guard let composition = documents[documentID] else { return [:] }
         var result = describe(composition)
         let history = histories[documentID] ?? History()
+        result["checkpoints"] = checkpoints[documentID]?.keys.sorted() ?? []
+        result["historyLabels"] = history.labels
         result["historyIndex"] = history.undos.count
         result["historyCount"] = history.undos.count + history.redos.count + 1
         result["canUndo"] = history.canUndo
@@ -420,6 +481,8 @@ final class Bridge {
                     "visible": layer.isVisible, "opacity": layer.opacity, "blendMode": layer.blendMode.rawValue,
                     "locked": layer.isLocked, "clipped": layer.isClipped, "masked": layer.mask != nil,
                     "type": Self.type(of: layer), "effects": layer.effects.count, "filters": layer.filters.count,
+                    "filterMask": layer.filterMask != nil, "filterMaskEnabled": layer.filterMask?.isEnabled ?? false,
+                    "missingLink": layer.missingLink?.fileName ?? NSNull(),
                     "fillOpacity": layer.fillOpacity, "maskEnabled": layer.mask?.isEnabled ?? false,
                     "canClip": composition.canClip(layer.id), "canMergeDown": composition.canMergeDown(layer.id),
                     "groupID": layer.groupID?.uuidString ?? NSNull(), "groupLocked": composition.isLocked(layer),

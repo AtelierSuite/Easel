@@ -607,6 +607,42 @@ await test("filters can be reordered and baked into a layer", () => {
   assert.equal(call({ op: "undo", doc }).response.rows[0].filters, 2);
 });
 
+await test("checkpoints, history branches, layer comps and artboards", () => {
+  const { doc, rows } = call({ op: "new", width: 32, height: 24 }).response;
+  const layer = rows[0].id;
+  const change = (action, data = {}) => call({ op: "layers", doc, layer, action, ...data }).response;
+  call({ op: "checkpoint", doc, name: "Start" });
+  const comp = change("capture").comps[0].id;
+  const board = change("board").boards[0].id;
+  assert.equal(change("manage", { id: board, name: "A" }).boards[0].name, "A");
+  assert.ok(call({ op: "board", doc, id: board }).payload.length);
+  assert.equal(change("manage", { id: comp }).comps.length, 0);
+  const restored = call({ op: "checkpoint", doc, action: "restore", name: "Start" }).response;
+  assert.equal(restored.edited, false);
+  assert.equal(restored.boards.length, 0);
+  call({ op: "history", doc, index: 1 });
+  const branch = change("board");
+  assert.equal(branch.historyLabels.length, 3);
+  assert.equal(branch.canRedo, false);
+});
+
+await test("filter masks stay separate and previews leave no edits", () => {
+  const { doc, rows } = call({ op: "new", width: 32, height: 24 }).response;
+  const layer = rows[0].id;
+  const change = (action, data = {}) => call({ op: "layers", doc, layer, action, ...data }).response;
+  change("addMask");
+  change("addFilterMask");
+  change("enableMask", { filterMask: true, enabled: false });
+  const preview = call({ op: "previewEdit", doc, layer, operation: "shape", shape: "star", line: [1, 1, 20, 20] });
+  assert.ok(preview.payload.length);
+  const info = call({ op: "describe", doc }).response;
+  assert.equal(info.historyIndex, 3);
+  assert.equal(info.layerCount, 1);
+  assert.equal(info.rows[0].filterMaskEnabled, false);
+  assert.equal(info.rows[0].maskEnabled, true);
+  assert.equal(change("deleteMask", { filterMask: true }).rows[0].masked, true);
+});
+
 for (const path of process.argv.slice(2)) {
   await test(`opens ${basename(path)}`, async () => {
     const bytes = new Uint8Array(await readFile(path));
