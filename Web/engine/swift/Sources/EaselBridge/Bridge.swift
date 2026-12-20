@@ -159,7 +159,12 @@ final class Bridge {
             let size = request["size"] as? Int ?? 96
             guard let layerID = (request["layer"] as? String).flatMap(UUID.init(uuidString:)),
                   let layer = composition.layers.first(where: { $0.id == layerID }) else { throw Failure(message: "No such layer") }
-            let image = Thumbnails.image(of: layer, in: composition, size: size)
+            let image: CGImage
+            if request["mask"] as? Bool == true, let mask = layer.mask {
+                image = mask.preview(maxPixelSize: size)
+            } else {
+                image = Thumbnails.image(of: layer, in: composition, size: size)
+            }
             output = Pixels.straight(image)
             return ["width": image.width, "height": image.height]
 
@@ -412,14 +417,15 @@ final class Bridge {
         }
         return [
             "width": Double(composition.size.width), "height": Double(composition.size.height),
-            "resolution": composition.resolution ?? 72, "rows": rows,
+            "resolution": composition.resolution ?? 72, "rows": rows, "layerCount": composition.layers.count,
             "blendModes": LayerBlendMode.allCases.map { ["id": $0.rawValue, "label": $0.label] },
             "comps": composition.layerComps.map { ["id": $0.id.uuidString, "name": $0.name] },
             "boards": composition.artboards.map { ["id": $0.id.uuidString, "name": $0.name] },
             "guides": composition.guides.map { ["axis": $0.axis.rawValue, "position": $0.position] },
             "swatches": composition.swatches.map(\.hexString),
             "adjustmentKinds": LayerActions.adjustmentKinds,
-            "groups": composition.groups.map { ["id": $0.id.uuidString, "name": $0.name] },
+            "groups": composition.groups.map { ["id": $0.id.uuidString, "name": $0.name,
+                "layerCount": composition.layers(in: $0.id).count] as [String: Any] },
             "patterns": composition.patterns.map { ["id": $0.id.uuidString, "name": $0.name] },
             "losses": WriteBackLoss.allCases.filter(composition.writeBackLosses.contains).map(\.label),
         ]

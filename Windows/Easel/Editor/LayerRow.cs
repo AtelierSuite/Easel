@@ -6,7 +6,7 @@ namespace Easel.Editor;
 public sealed record LayerRow(
     string Kind, string Id, string Name, int Depth, bool Visible, double Opacity, string BlendMode, bool Locked,
     bool Clipped, bool Masked, bool MaskEnabled, string Type, double FillOpacity, bool CanClip, bool CanMergeDown,
-    bool Expanded, bool GroupLocked, int Effects, int Filters)
+    bool Expanded, bool GroupLocked, int Effects, int Filters, string GroupId)
 {
     public bool IsGroup => Kind == "group";
 
@@ -19,7 +19,7 @@ public sealed record LayerRow(
             Text("kind", "layer"), Text("id", ""), Text("name", ""), (int)Number("depth", 0), Flag("visible"), Number("opacity", 1),
             Text("blendMode", "normal"), Flag("locked"), Flag("clipped"), Flag("masked"), Flag("maskEnabled"), Text("type", "pixel"),
             Number("fillOpacity", 1), Flag("canClip"), Flag("canMergeDown"), Flag("expanded"), Flag("groupLocked"),
-            (int)Number("effects", 0), (int)Number("filters", 0));
+            (int)Number("effects", 0), (int)Number("filters", 0), Text("groupID", ""));
     }
 
     public static List<LayerRow> All(JsonElement info) =>

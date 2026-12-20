@@ -142,12 +142,13 @@ enum LayerActions {
                 ?? .revealingAll(size: layer.image.size)
             return nil
         case "deleteMask":
-            guard let id else { return nil }
-            composition[id]?.mask = nil
+            let layer = try unlocked(id, in: composition)
+            guard !layer.isAdjustment else { return nil }
+            composition[layer.id]?.mask = nil
             return nil
         case "enableMask":
-            guard let id else { return nil }
-            composition[id]?.mask?.isEnabled = request["enabled"] as? Bool ?? true
+            let layer = try unlocked(id, in: composition)
+            composition[layer.id]?.mask?.isEnabled = request["enabled"] as? Bool ?? true
             return nil
         case "invertMask":
             let layer = try unlocked(id, in: composition)
@@ -155,7 +156,7 @@ enum LayerActions {
             return nil
         case "applyMask":
             let layer = try unlocked(id, in: composition)
-            guard layer.mask != nil else { return nil }
+            guard !layer.isAdjustment, layer.mask != nil else { return nil }
             var masked = layer
             masked.filters = []
             masked.filterMask = nil

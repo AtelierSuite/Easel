@@ -27,9 +27,33 @@ public sealed partial class MainWindow
     byte[]? shownPixels;
     int shownWidth, shownHeight;
 
-    public JsonElement? Info { get; private set; }
+    JsonElement? infoSnapshot;
+    internal List<LayerRow> Rows { get; private set; } = new();
+    public JsonElement? Info
+    {
+        get => infoSnapshot;
+        private set
+        {
+            infoSnapshot = value;
+            Rows = value is { } snapshot ? LayerRow.All(snapshot) : new();
+        }
+    }
     public string? Selected { get; private set; }
-    public LayerRow? SelectedRow => Info is { } info ? LayerRow.All(info).FirstOrDefault(r => r.Id == Selected) : null;
+    public LayerRow? SelectedRow => Rows.FirstOrDefault(r => r.Id == Selected);
+    string? maskTarget;
+    public bool EditingMask => SelectedRow is { Masked: true } row && (row.Type == "adjustment" || row.Id == maskTarget);
+    public int LayerCount => Info?.GetProperty("layerCount").GetInt32() ?? 0;
+    public bool CanDelete(LayerRow? row) => row != null && (row.IsGroup
+        ? Info!.Value.GetProperty("groups").EnumerateArray().Any(g => g.GetProperty("id").GetString() == row.Id && g.GetProperty("layerCount").GetInt32() < LayerCount)
+        : LayerCount > 1);
+
+    public void TargetMask(string id, bool mask)
+    {
+        maskTarget = mask ? id : null;
+        if (Selected != id) Select(id, mask);
+        else inspector.Refresh();
+    }
+
     public bool HasSelection => Info is { } info && info.TryGetProperty("selection", out var s) && s.ValueKind == JsonValueKind.String;
 
     static readonly string[] PictureTypes = [".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".heic", ".heif", ".avif", ".ico"];
@@ -69,7 +93,7 @@ public sealed partial class MainWindow
             case "flatten": LayerAction("flatten"); break;
             case "newLayer": LayerAction("add"); break;
             case "duplicate": LayerAction("duplicate"); break;
-            case "deleteLayer": LayerAction(SelectedRow?.IsGroup == true ? "deleteGroup" : "delete", GroupArgument()); break;
+            case "deleteLayer": DeleteSelected(); break;
             case "mergeDown": LayerAction("mergeDown"); break;
             case "group": LayerAction("group"); break;
             case "rasterize": LayerAction("rasterize"); break;
@@ -93,6 +117,11 @@ public sealed partial class MainWindow
             case "source": _ = Windows.System.Launcher.LaunchUriAsync(new Uri("https://github.com/katagaki/Easel")); break;
             case "about": _ = About(); break;
         }
+    }
+
+    public void DeleteSelected()
+    {
+        if (CanDelete(SelectedRow)) LayerAction(SelectedRow!.IsGroup ? "deleteGroup" : "delete", GroupArgument());
     }
 
     JsonObject GroupArgument() => SelectedRow is { IsGroup: true } row ? new JsonObject { ["group"] = row.Id } : new JsonObject();
@@ -474,8 +503,9 @@ public sealed partial class MainWindow
     {
         if (Info is { } info)
         {
-            var rows = LayerRow.All(info);
-            if (!rows.Any(r => r.Id == Selected)) Selected = rows.LastOrDefault(r => !r.IsGroup)?.Id;
+            var rows = Rows;
+            if (!rows.Any(r => r.Id == Selected)) Selected = (rows.LastOrDefault(r => !r.IsGroup) ?? rows.FirstOrDefault())?.Id;
+            if (maskTarget != Selected || SelectedRow?.Masked != true) maskTarget = null;
             canvas.SetSelection(info.TryGetProperty("selection", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() : null);
         }
         ShowTitle();
@@ -484,18 +514,20 @@ public sealed partial class MainWindow
         inspector.Refresh();
     }
 
-    public void Select(string id)
+    public void Select(string id, bool mask = false)
     {
         if (Selected == id) return;
         Selected = id;
+        maskTarget = mask ? id : null;
+        ShowUndo();
         RefreshHandles();
         inspector.Refresh();
     }
 
     void SelectNeighbour(int direction)
     {
-        if (Info is not { } info) return;
-        var rows = LayerRow.All(info);
+        if (Rows.Count == 0) return;
+        var rows = Rows;
         var index = rows.FindIndex(r => r.Id == Selected);
         var next = Math.Clamp(index + direction, 0, rows.Count - 1);
         if (next >= 0 && next < rows.Count) Select(rows[next].Id);
@@ -508,6 +540,12 @@ public sealed partial class MainWindow
     {
         if (doc == null) return false;
         parameters["doc"] = doc;
+        if (EditingMask)
+        {
+            if (op is "stroke" or "fill" or "gradient") parameters["mask"] = true;
+            if (op == "clear" && HasSelection)
+                return await Edit("layers", new JsonObject { ["action"] = "maskSelection", ["reveal"] = false }, all: true);
+        }
         if (!parameters.ContainsKey("layer") && Selected != null) parameters["layer"] = Selected;
         try
         {
@@ -516,7 +554,11 @@ public sealed partial class MainWindow
             if (response.TryGetProperty("rows", out _)) Info = response;
             if (response.TryGetProperty("added", out var added) && added.ValueKind == JsonValueKind.String) Selected = added.GetString();
             if (all) thumbnailCache.Clear();
-            else if (Selected != null) thumbnailCache.Remove(Selected);
+            else if (Selected != null)
+            {
+                thumbnailCache.Remove(Selected);
+                thumbnailCache.Remove("mask:" + Selected);
+            }
             dirty = true;
             ShowInfo();
             await Render();
@@ -538,6 +580,11 @@ public sealed partial class MainWindow
 
     public void LayerAction(string action, JsonObject? extra = null)
     {
+        if (action is "applyMask" or "deleteMask" or "enableMask" or "addMask" or "invertMask" or "maskSelection")
+        {
+            if (SelectedRow is not { IsGroup: false, GroupLocked: false } row || row.Masked == (action == "addMask")) return;
+            if (row.Type == "adjustment" && action is "applyMask" or "deleteMask") return;
+        }
         var parameters = extra ?? new JsonObject();
         parameters["action"] = action;
         _ = Edit("layers", parameters, all: true);
@@ -552,7 +599,9 @@ public sealed partial class MainWindow
         {
             var result = await engine.Call("update", changes);
             if (result.Response.TryGetProperty("rows", out _)) Info = result.Response;
-            dirty = true;
+            if (changes.ContainsKey("text") || changes.ContainsKey("amount") || changes.ContainsKey("field") || changes.ContainsKey("parameter"))
+                thumbnailCache.Remove(target);
+            if (!changes.ContainsKey("expanded")) dirty = true;
             ShowInfo();
             if (render) await Render();
         }
@@ -578,13 +627,15 @@ public sealed partial class MainWindow
         }
     }
 
-    public async Task<ImageSource?> Thumbnail(string id)
+    public async Task<ImageSource?> Thumbnail(string id, bool mask = false)
     {
-        if (thumbnailCache.TryGetValue(id, out var cached)) return cached;
+        var key = mask ? "mask:" + id : id;
+        var current = doc;
+        if (thumbnailCache.TryGetValue(key, out var cached)) return cached;
         if (doc == null) return null;
         try
         {
-            var result = await engine.Call("thumbnail", new JsonObject { ["doc"] = doc, ["layer"] = id, ["size"] = 72 });
+            var result = await engine.Call("thumbnail", new JsonObject { ["doc"] = doc, ["layer"] = id, ["size"] = 72, ["mask"] = mask });
             if (result.Payload == null) return null;
             var width = result.Response.GetProperty("width").GetInt32();
             var height = result.Response.GetProperty("height").GetInt32();
@@ -601,7 +652,7 @@ public sealed partial class MainWindow
             }
             using (var stream = bitmap.PixelBuffer.AsStream()) stream.Write(pixels, 0, Math.Min(pixels.Length, (int)stream.Length));
             bitmap.Invalidate();
-            thumbnailCache[id] = bitmap;
+            if (current == doc) thumbnailCache[key] = bitmap;
             return bitmap;
         }
         catch

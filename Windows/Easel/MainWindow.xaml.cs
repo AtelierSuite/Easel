@@ -46,6 +46,7 @@ public sealed partial class MainWindow : Window
         BuildTools();
         canvas.ZoomChanged += ShowZoom;
         canvas.ContextRequestedAt += ShowCanvasMenu;
+        Root.PreviewKeyDown += OnLayerShortcut;
         Root.KeyDown += OnKeyDown;
         Root.KeyUp += (_, e) =>
         {
@@ -91,6 +92,11 @@ public sealed partial class MainWindow : Window
 
     MenuFlyoutItem Command(string key, string command, string? shortcut = null, VirtualKeyModifiers modifiers = VirtualKeyModifiers.None, VirtualKey accelerator = VirtualKey.None) =>
         Item(Loc.T(key), () => Run(command), shortcut, modifiers, accelerator);
+
+    readonly Dictionary<string, MenuFlyoutItem> layerCommands = new();
+
+    MenuFlyoutItem LayerCommand(string key, string command) =>
+        layerCommands[command] = Command(key, command);
 
     readonly List<MenuFlyoutItem> documentItems = new(), selectionItems = new();
     MenuFlyoutItem undoItem = null!, redoItem = null!;
@@ -145,10 +151,10 @@ public sealed partial class MainWindow : Window
         adjustmentMenu = adjustment;
         var layer = Bar("Menu.Layer",
             Command("Layers.NewLayer", "newLayer", "Ctrl+Shift+N", Ctrl | Shift, VirtualKey.N), adjustment,
-            Command("Layers.Duplicate", "duplicate", "Ctrl+J", Ctrl, VirtualKey.J), Command("Layers.Delete", "deleteLayer"), Line(),
+            Command("Layers.Duplicate", "duplicate", "Ctrl+J", Ctrl, VirtualKey.J), LayerCommand("Layers.Delete", "deleteLayer"), Line(),
             Command("Layers.MergeDown", "mergeDown", "Ctrl+E", Ctrl, VirtualKey.E), Command("Groups.Group", "group", "Ctrl+G", Ctrl, VirtualKey.G),
-            Command("Layers.Rasterize", "rasterize"), Line(),
-            Command("Mask.Add", "addMask"), Command("Mask.Apply", "applyMask"), Command("Mask.Invert", "invertMask"), Command("Mask.Delete", "deleteMask"), Line(),
+            LayerCommand("Layers.Rasterize", "rasterize"), Line(),
+            LayerCommand("Mask.Add", "addMask"), LayerCommand("Mask.Apply", "applyMask"), LayerCommand("Mask.Invert", "invertMask"), LayerCommand("Mask.Delete", "deleteMask"), Line(),
             Command("Layers.MoveUp", "moveUp", "Ctrl+]"), Command("Layers.MoveDown", "moveDown", "Ctrl+["),
             Command("Layers.SelectAbove", "selectAbove", "Alt+]"), Command("Layers.SelectBelow", "selectBelow", "Alt+["), Line(),
             Command("Layers.Hide", "toggleVisible", "Ctrl+,"), Command("Layers.Lock", "toggleLock", "Ctrl+/"));
@@ -299,11 +305,29 @@ public sealed partial class MainWindow : Window
         menu.ShowAt(canvas, at);
     }
 
+    void OnLayerShortcut(object sender, KeyRoutedEventArgs e)
+    {
+        if (FocusManager.GetFocusedElement(Root.XamlRoot) is TextBox or NumberBox or ComboBox) return;
+        bool Down(VirtualKey key) => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        if (Down(VirtualKey.Shift)) return;
+        var command = (Down(VirtualKey.Control), Down(VirtualKey.Menu), (int)e.Key) switch
+        {
+            (true, false, 221) => "moveUp", (true, false, 219) => "moveDown",
+            (false, true, 221) => "selectAbove", (false, true, 219) => "selectBelow",
+            (true, false, 188) => "toggleVisible", (true, false, 191) => "toggleLock",
+            _ => null,
+        };
+        if (command == null) return;
+        e.Handled = true;
+        Run(command);
+    }
+
     void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (FocusManager.GetFocusedElement(Root.XamlRoot) is TextBox or NumberBox or ComboBox) return;
         var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-        if (ctrl) return;
+        if (ctrl || Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down)) return;
         if (e.Key == VirtualKey.Escape && tool is "pen" or "nodes" or "transform")
         {
             RefreshHandles();
@@ -360,6 +384,13 @@ public sealed partial class MainWindow : Window
         var canRedo = Info is { } info2 && info2.TryGetProperty("canRedo", out var r) && r.GetBoolean();
         UndoButton.IsEnabled = undoItem.IsEnabled = canUndo;
         RedoButton.IsEnabled = redoItem.IsEnabled = canRedo;
+        var row = SelectedRow;
+        layerCommands["deleteLayer"].IsEnabled = CanDelete(row);
+        layerCommands["rasterize"].IsEnabled = row is { Type: "text" or "vector" or "smart", GroupLocked: false };
+        layerCommands["addMask"].IsEnabled = row is { IsGroup: false, GroupLocked: false, Masked: false };
+        layerCommands["invertMask"].IsEnabled = row is { IsGroup: false, GroupLocked: false, Masked: true };
+        layerCommands["applyMask"].IsEnabled = layerCommands["deleteMask"].IsEnabled =
+            layerCommands["invertMask"].IsEnabled && row?.Type != "adjustment";
         foreach (var item in selectionItems) item.IsEnabled = HasSelection;
         ExportButton.IsEnabled = ShareButton.IsEnabled = doc != null;
     }

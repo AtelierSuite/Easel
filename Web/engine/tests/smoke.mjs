@@ -535,6 +535,51 @@ await test("layer styles, snapshots, history, comps and artboards", () => {
   assert.equal(call({ op: "history", doc, index: 0 }).response.edited, false);
 });
 
+await test("layer counts include collapsed groups and group deletion keeps the last layer", () => {
+  const { doc, rows } = call({ op: "new", width: 24, height: 24 }).response;
+  const layer = rows[0].id;
+  const change = (action, data = {}) => call({ op: "layers", doc, layer, action, ...data }).response;
+  const group = change("group").added;
+  assert.equal(change("deleteGroup", { group }).layerCount, 1);
+  const other = change("add").added;
+  const moved = change("moveToGroup", { layer: other, group: null });
+  assert.equal(moved.rows[0].id, other);
+  assert.equal(change("moveRow", { from: 0, to: 2 }).rows[1].groupID, group);
+  change("moveToGroup", { layer: other, group: null });
+  const collapsed = call({ op: "update", doc, id: group, expanded: false }).response;
+  assert.equal(collapsed.rows.filter(r => r.kind === "layer").length, 1);
+  assert.equal(collapsed.layerCount, 2);
+  assert.equal(collapsed.groups[0].layerCount, 1);
+  assert.equal(change("deleteGroup", { group }).rows[0].id, other);
+});
+
+await test("mask painting, lock enforcement and adjustment mask protection", () => {
+  const { doc, rows } = call({ op: "new", width: 24, height: 24 }).response;
+  const layer = rows[0].id;
+  const change = (action, data = {}) => call({ op: "layers", doc, layer, action, ...data }).response;
+  change("addMask");
+  call({ op: "stroke", doc, layer, mask: true, points: [12, 12, 1], size: 12 });
+  call({ op: "select", doc, shape: "rectangle", rect: [0, 0, 6, 6] });
+  change("maskSelection", { reveal: false });
+  near(pixel(call({ op: "render", doc }).payload, 24, 3, 3), [0, 0, 0, 0]);
+  change("maskSelection", { reveal: true });
+  near(pixel(call({ op: "render", doc }).payload, 24, 3, 3), [255, 255, 255, 255]);
+  const preview = call({ op: "thumbnail", doc, layer, mask: true, size: 24 });
+  near(pixel(preview.payload, 24, 12, 12), [0, 0, 0, 255]);
+  change("enableMask", { enabled: false });
+  near(pixel(call({ op: "render", doc }).payload, 24, 12, 12), [255, 255, 255, 255]);
+  call({ op: "update", doc, id: layer, locked: true });
+  for (const action of ["applyMask", "deleteMask", "enableMask", "invertMask"]) {
+    assert.equal(engine.call({ op: "layers", doc, layer, action }).response.ok, false);
+  }
+  const adjustment = change("addAdjustment", { kind: "levels" }).added;
+  for (const action of ["applyMask", "deleteMask"]) {
+    const row = change(action, { layer: adjustment }).rows.find(r => r.id === adjustment);
+    assert.equal(row.masked, true);
+    assert.equal(row.type, "adjustment");
+  }
+});
+
 for (const path of process.argv.slice(2)) {
   await test(`opens ${basename(path)}`, async () => {
     const bytes = new Uint8Array(await readFile(path));
