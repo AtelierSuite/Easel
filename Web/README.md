@@ -40,8 +40,8 @@ The engine builds with the open-source Swift toolchain and its Swift SDK for Web
 npm run serve             # http://localhost:8000 (the specimen is at /design/)
 npm test                  # engine smoke tests; pass .psd/.pxd/.png/.jpg paths to open them too
 npm run lint:design       # design rules
-npm run test:wasi         # shared Swift ZIP tests on WebAssembly
 npm ci && npx playwright install chromium webkit firefox
+npm run test:wasi         # shared Paintbrush suites on WebAssembly in Chromium
 npm run test:browsers     # editor, storage, package export and offline installation
 ```
 

@@ -52,7 +52,7 @@ Constraints, as for Tables, Libretto and Dazzle: **no runtime Node packages**, a
 
 ### Engine quality
 
-- [x] Run the shared ZIP archive suite under WASI. Other Apple test suites still need porting.
+- [x] Run shared Paintbrush tests under WASI in Chromium, including ZIP, drawing, text, layers, adjustments and compositing.
 - [ ] **Speed.** WebAssembly SIMD (`-msimd128`) for compositing and filters; the release module renders the sample (1200×800, eight layers with effects) in about half a second.
 - [ ] **Size.** The release module is 55 MB (about 20 MB gzipped), mostly ICU data Foundation links. As for Tables: `wasm-opt -Oz`, `FoundationEssentials`, or trimmed ICU data.
 
