@@ -214,9 +214,14 @@ public final class CIFilter: @unchecked Sendable {
         guard let input = inputImage else { return nil }
         if let mode = CIFilter.blendModes[name] {
             guard let background = backgroundImage else { return input }
-            let unbounded = mode == .sourceIn || mode == .sourceOut || mode == .sourceAtop
-            let extent = unbounded ? background.extent : input.extent.union(background.extent)
-            return Kernels.combine(input, background, extent: mode == .sourceIn ? input.extent.intersection(background.extent) : extent) { s, d in
+            let extent: CGRect
+            switch mode {
+            case .sourceIn: extent = input.extent.intersection(background.extent)
+            case .sourceOut: extent = input.extent
+            case .sourceAtop: extent = background.extent
+            default: extent = input.extent.union(background.extent)
+            }
+            return Kernels.combine(input, background, extent: extent) { s, d in
                 blend(mode, s, d)
             }
         }
