@@ -103,6 +103,13 @@ enum LayerActions {
             let layer = try unlocked(id, in: composition)
             guard !layer.isAdjustment, !layer.isSmartObject else { return nil }
             return composition.convertToSmartObject([layer.id])
+        case "moveFilter":
+            var layer = try unlocked(id, in: composition)
+            guard let from = request["from"] as? Int, let to = request["to"] as? Int,
+                  layer.filters.indices.contains(from), layer.filters.indices.contains(to) else { return nil }
+            let filter = layer.filters.remove(at: from)
+            layer.filters.insert(filter, at: to)
+            composition[layer.id] = layer
         case "rasterize":
             let layer = try unlocked(id, in: composition)
             composition.rasterize(layer.id)

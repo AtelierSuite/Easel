@@ -596,6 +596,17 @@ await test("smart object contents stay separate until applied, survive saving an
   assert.equal(open(doc).layerCount, 1);
 });
 
+await test("filters can be reordered and baked into a layer", () => {
+  const { doc, rows } = call({ op: "new", width: 24, height: 24 }).response;
+  const layer = rows[0].id;
+  const change = (action, data = {}) => call({ op: "layers", doc, layer, action, ...data }).response;
+  for (const kind of ["gradientMap", "levels"]) change("style", { kind });
+  change("moveFilter", { from: 1, to: 0 });
+  assert.deepEqual(call({ op: "styles", doc, layer }).response.filters.map(f => f.kind), ["levels", "gradientMap"]);
+  assert.equal(change("rasterize").rows[0].filters, 0);
+  assert.equal(call({ op: "undo", doc }).response.rows[0].filters, 2);
+});
+
 for (const path of process.argv.slice(2)) {
   await test(`opens ${basename(path)}`, async () => {
     const bytes = new Uint8Array(await readFile(path));

@@ -344,12 +344,23 @@ public sealed class LayersPanel : Grid
     {
         settings.Children.Clear();
         if (row == null) return;
-        if (row.Type == "smart")
+        if (row.Type is "smart" or "text")
         {
-            var edit = new Button { Content = Loc.T("SmartObject.Edit"),
+            var edit = new Button { Content = Loc.T(row.Type == "smart" ? "SmartObject.Edit" : "Options.EditText"),
                 HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = !row.GroupLocked };
-            edit.Click += async (_, _) => await owner.OpenContents();
+            edit.Click += async (_, _) =>
+            {
+                if (row.Type == "smart") await owner.OpenContents();
+                else owner.ShowPanel("text");
+            };
             settings.Children.Add(edit);
+        }
+        if (row.Type == "adjustment")
+        {
+            settings.Children.Add(Heading("Layers.Section.Adjustment"));
+            var adjustment = new StylesPanel(owner).Adjustment(row);
+            adjustment.IsHitTestVisible = !row.GroupLocked;
+            settings.Children.Add(new ContentControl { Content = adjustment, IsEnabled = !row.GroupLocked, HorizontalContentAlignment = HorizontalAlignment.Stretch });
         }
         settings.Children.Add(Heading("Layers.Section.Appearance"));
         settings.Children.Add(Slider("Layers.Opacity", row.Opacity, value => owner.Update(new JsonObject { ["opacity"] = value }, row.Id)));

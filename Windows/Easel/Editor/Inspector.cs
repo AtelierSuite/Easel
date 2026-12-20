@@ -21,7 +21,7 @@ public sealed class Inspector : Grid
     readonly SelectorBar tabs = new();
     readonly Border content = new();
     readonly LayersPanel layers;
-    readonly StylesPanel styles;
+    readonly StylesPanel styles, text;
     readonly AdjustmentsPanel adjustments;
     readonly Dictionary<Page, string> shown = new() { [Page.Format] = "layers", [Page.Document] = "history" };
     bool building;
@@ -33,6 +33,7 @@ public sealed class Inspector : Grid
         this.owner = owner;
         layers = new LayersPanel(owner);
         styles = new StylesPanel(owner);
+        text = new StylesPanel(owner);
         adjustments = new AdjustmentsPanel(owner);
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -72,7 +73,15 @@ public sealed class Inspector : Grid
         foreach (var (id, key) in panels)
         {
             if (id == "text" && !hasText) continue;
-            var item = new SelectorBarItem { Text = Loc.T(key), Tag = id };
+            var item = new SelectorBarItem { Tag = id };
+            var icon = hasText && Current == Page.Format ? id switch
+            {
+                "adjustments" => "\uE9E9", "filters" => "\uE71C", "effects" => "\uE8B1", _ => null,
+            } : null;
+            if (icon == null) item.Text = Loc.T(key);
+            else item.Icon = new FontIcon { Glyph = icon, FontSize = 16 };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, Loc.T(key));
+            ToolTipService.SetToolTip(item, Loc.T(key));
             tabs.Items.Add(item);
         }
         if (!tabs.Items.Any(i => (string)i.Tag == shown[Current])) shown[Current] = (string)tabs.Items[0].Tag;
@@ -87,6 +96,7 @@ public sealed class Inspector : Grid
             "layers" => (UIElement)layers,
             "adjustments" => adjustments,
             "filters" or "effects" => styles,
+            "text" => text,
             _ => new TextBlock
             {
                 Text = Loc.T("Windows.Inspector.NotYet"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(16),
@@ -106,6 +116,7 @@ public sealed class Inspector : Grid
             BuildTabs();
             if (content.Child != layers && content.Child != adjustments && content.Child != styles) { ShowPanel(); return; }
         }
+        if (content.Child == text) text.RefreshText();
         if (content.Child == styles) styles.Refresh(shown[Current] == "effects");
         if (content.Child == layers) layers.Refresh();
         if (content.Child == adjustments) adjustments.Refresh();
