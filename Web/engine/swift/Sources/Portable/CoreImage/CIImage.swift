@@ -186,7 +186,10 @@ public final class CIImage: @unchecked Sendable {
     public convenience init(bitmapData data: Data, bytesPerRow: Int, size: CGSize, format: CIFormat, colorSpace: CGColorSpace?) {
         let width = Int(size.width), height = Int(size.height)
         let bytes = [UInt8](data)
-        let managed = colorSpace != nil
+        let managed = colorSpace.map { space in
+            ![CGColorSpace.linearSRGB, CGColorSpace.extendedLinearSRGB, CGColorSpace.extendedLinearDisplayP3,
+              CGColorSpace.linearGray, CGColorSpace.extendedLinearGray].contains(space.name ?? "")
+        } ?? false
         self.init(extent: CGRect(x: 0, y: 0, width: width, height: height)) { rect in
             let out = PixelBuffer(rect: rect)
             let area = rect.intersection(PixelRect(x: 0, y: 0, width: width, height: height))
@@ -211,7 +214,7 @@ public final class CIImage: @unchecked Sendable {
                         let i = row * bytesPerRow + x * 4
                         p = SIMD4(Float(bytes[i]), Float(bytes[i + 1]), Float(bytes[i + 2]), Float(bytes[i + 3])) / 255
                     }
-                    if managed, format != .RGBAf { p = decode(p) }
+                    if managed { p = decode(p) }
                     out.pixels[(y - rect.y) * rect.width + (x - rect.x)] = p
                 }
             }
