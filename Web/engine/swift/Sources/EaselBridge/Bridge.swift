@@ -78,6 +78,20 @@ final class Bridge {
             _ = try document(request)
             return describe(try id(request))
 
+        case "openSmartObject", "updateSmartObject":
+            let composition = try document(request)
+            guard let layerID = (request["layer"] as? String).flatMap(UUID.init(uuidString:)),
+                  var layer = composition[layerID], let object = layer.smartObject else {
+                throw Failure(message: String(localized: "Error.NoLayer"))
+            }
+            guard !composition.isLocked(layer) else { throw Failure(message: String(localized: "Error.LayerLocked")) }
+            if op == "openSmartObject" { return add(object.contents) }
+            guard let child = request["child"] as? Int, let contents = documents[child] else {
+                throw Failure(message: "No such document")
+            }
+            layer.setSmartObjectContents(contents)
+            return try edit(request) { $0[layerID] = layer }
+
         case "styles":
             let composition = try document(request)
             guard let id = (request["layer"] as? String).flatMap(UUID.init(uuidString:)),

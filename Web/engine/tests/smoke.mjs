@@ -580,6 +580,22 @@ await test("mask painting, lock enforcement and adjustment mask protection", () 
   }
 });
 
+await test("smart object contents stay separate until applied, survive saving and undo as one edit", () => {
+  const { doc, rows } = call({ op: "new", width: 24, height: 24 }).response;
+  const layer = call({ op: "layers", doc, layer: rows[0].id, action: "convertSmartObject" }).response.added;
+  const open = (parent) => call({ op: "openSmartObject", doc: parent, layer }).response;
+  const child = open(doc);
+  call({ op: "layers", doc: child.doc, layer: child.rows[0].id, action: "add" });
+  assert.equal(open(doc).layerCount, 1);
+  call({ op: "updateSmartObject", doc, layer, child: child.doc });
+  assert.equal(open(doc).layerCount, 2);
+  const saved = call({ op: "export", format: "package", doc }).payload;
+  const reopened = call({ op: "open", name: "Smart.easel", package: true }, saved).response;
+  assert.equal(open(reopened.doc).layerCount, 2);
+  call({ op: "undo", doc });
+  assert.equal(open(doc).layerCount, 1);
+});
+
 for (const path of process.argv.slice(2)) {
   await test(`opens ${basename(path)}`, async () => {
     const bytes = new Uint8Array(await readFile(path));

@@ -152,6 +152,11 @@ public sealed class LayersPanel : Grid
             yield return Item("Groups.Merge", () => owner.LayerAction("mergeGroup", new JsonObject { ["group"] = row.Id }));
         }
         yield return new MenuFlyoutSeparator();
+        if (row.Type == "smart")
+            yield return Item("SmartObject.Edit", () => _ = owner.OpenContents(), !row.GroupLocked);
+        else if (row.Type != "adjustment")
+            yield return Item("SmartObject.Convert", () => owner.LayerAction("convertSmartObject",
+                row.IsGroup ? new JsonObject { ["group"] = row.Id } : null), !row.GroupLocked && !row.Locked);
         yield return Item("Layers.Flatten", () => owner.LayerAction("flatten"), owner.LayerCount > 1);
     }
 
@@ -339,6 +344,13 @@ public sealed class LayersPanel : Grid
     {
         settings.Children.Clear();
         if (row == null) return;
+        if (row.Type == "smart")
+        {
+            var edit = new Button { Content = Loc.T("SmartObject.Edit"),
+                HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = !row.GroupLocked };
+            edit.Click += async (_, _) => await owner.OpenContents();
+            settings.Children.Add(edit);
+        }
         settings.Children.Add(Heading("Layers.Section.Appearance"));
         settings.Children.Add(Slider("Layers.Opacity", row.Opacity, value => owner.Update(new JsonObject { ["opacity"] = value }, row.Id)));
         if (!row.IsGroup && row.Type != "adjustment")

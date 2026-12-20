@@ -61,13 +61,14 @@ public sealed partial class MainWindow
 
     void Run(string command)
     {
+        if (switchingDocument) return;
         switch (command)
         {
             case "new": _ = NewImage(); break;
             case "open": _ = OpenChosen(); break;
             case "sample": _ = ConfirmDiscard(() => Load(() => engine.Call("sample"), "Easel", null)); break;
             case "save": _ = Save(); break;
-            case "saveAs": _ = SaveAs(); break;
+            case "saveAs": _ = SaveParentAs(); break;
             case "revert": if (documentPath != null) _ = Open(documentPath); break;
             case "import": _ = ImportImage(); break;
             case "exit": Close(); break;
@@ -142,19 +143,8 @@ public sealed partial class MainWindow
         {
             var result = await opening();
             if (doc is { } previous) _ = engine.Call("close", new JsonObject { ["doc"] = previous });
-            doc = result.Response.GetProperty("doc").GetInt32();
-            documentName = name;
-            documentPath = path;
-            dirty = false;
-            thumbnailCache.Clear();
-            Info = result.Response;
-            Selected = LayerRow.All(result.Response).LastOrDefault(r => !r.IsGroup)?.Id;
-            canvas.Clear();
+            await SwitchDocument(result.Response.GetProperty("doc").GetInt32(), name, path, result.Response, null, false);
             BuildAdjustmentMenu();
-            ShowInfo();
-            await Render();
-            canvas.ZoomToFit();
-            ShowZoom();
         }
         catch (Exception error)
         {
@@ -295,8 +285,17 @@ public sealed partial class MainWindow
 
     // MARK: - Saving
 
+    async Task SaveParentAs()
+    {
+        while (parents.Count > 0)
+            if (!await FinishContents(true)) return;
+        await SaveAs();
+    }
+
     async Task<bool> Save()
     {
+        while (parents.Count > 0)
+            if (!await FinishContents(true)) return false;
         if (doc == null) return false;
         var extension = documentPath == null ? "" : Path.GetExtension(documentPath).ToLowerInvariant();
         if (extension is not (".psd" or ".psb" or ".easel")) return await SaveAs();
@@ -430,7 +429,7 @@ public sealed partial class MainWindow
 
     async Task ConfirmDiscard(Func<Task> then)
     {
-        if (dirty && !await AskToSave()) return;
+        if (!await MayLeaveDocument()) return;
         await then();
     }
 
@@ -451,9 +450,19 @@ public sealed partial class MainWindow
         };
     }
 
+    async Task<bool> MayLeaveDocument()
+    {
+        while (parents.Count > 0)
+        {
+            if (dirty && !await AskToSave()) return false;
+            if (parents.Count > 0 && !await FinishContents(false)) return false;
+        }
+        return !dirty || await AskToSave();
+    }
+
     async Task ConfirmClose()
     {
-        if (!await AskToSave()) return;
+        if (!await MayLeaveDocument()) return;
         closeConfirmed = true;
         Close();
     }

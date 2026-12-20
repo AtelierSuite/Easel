@@ -41,6 +41,10 @@ public sealed partial class MainWindow : Window
 
         TitleBarArea.SizeChanged += (_, _) => PlaceTitle();
         TitleStack.SizeChanged += (_, _) => PlaceTitle();
+        FinishObject.Content = Loc.T("Common.Done");
+        DiscardObject.Content = Loc.T("Common.Cancel");
+        FinishObject.Click += async (_, _) => await FinishContents(true);
+        DiscardObject.Click += async (_, _) => await CancelContents();
         BuildMenus();
         BuildToolbar();
         BuildTools();
@@ -54,9 +58,9 @@ public sealed partial class MainWindow : Window
         };
         AppWindow.Closing += (sender, e) =>
         {
-            if (closeConfirmed || !dirty) return;
+            if (closeConfirmed || (!dirty && parents.Count == 0 && !switchingDocument)) return;
             e.Cancel = true;
-            _ = ConfirmClose();
+            if (!switchingDocument) _ = ConfirmClose();
         };
         ShowTitle();
         ShowUndo();
@@ -253,7 +257,7 @@ public sealed partial class MainWindow : Window
         ShowInspectorButtons();
     }
 
-    void ShowPanel(string id)
+    internal void ShowPanel(string id)
     {
         SetInspectorShown(true);
         inspector.ShowPanel(id);

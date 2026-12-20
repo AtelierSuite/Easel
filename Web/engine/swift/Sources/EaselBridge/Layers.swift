@@ -92,6 +92,17 @@ enum LayerActions {
         case "flatten":
             guard composition.layers.count > 1 else { return nil }
             return composition.flatten()
+        case "convertSmartObject":
+            if let group {
+                let members = composition.layers(in: group)
+                guard !members.contains(where: { composition.isLocked($0) }) else {
+                    throw Bridge.Failure(message: String(localized: "Error.LayerLocked"))
+                }
+                return composition.convertToSmartObject(members.map(\.id), replacingGroup: group)
+            }
+            let layer = try unlocked(id, in: composition)
+            guard !layer.isAdjustment, !layer.isSmartObject else { return nil }
+            return composition.convertToSmartObject([layer.id])
         case "rasterize":
             let layer = try unlocked(id, in: composition)
             composition.rasterize(layer.id)
