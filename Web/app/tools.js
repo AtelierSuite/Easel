@@ -2564,6 +2564,12 @@ export class Tools {
 
   point(event) {
     const point = this.window.pictureAt(event.clientX, event.clientY);
+    if (this.window.snap) {
+      for (const guide of this.window.info.guides) {
+        const axis = guide.axis === "vertical" ? "x" : "y";
+        if (Math.abs(point[axis] - guide.position) * this.window.zoom <= 6) point[axis] = guide.position;
+      }
+    }
     const pen = event.pointerType === "pen";
     const lean = pen && event.altitudeAngle !== undefined ? { azimuth: event.azimuthAngle - this.window.rotation, altitude: event.altitudeAngle } : {};
     return { ...point, pressure: pen && event.pressure > 0 ? event.pressure : 1, time: event.timeStamp, ...lean };

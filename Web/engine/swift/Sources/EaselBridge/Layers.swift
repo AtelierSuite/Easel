@@ -11,6 +11,54 @@ enum LayerActions {
         let id = (request["layer"] as? String).flatMap(UUID.init(uuidString:))
         let group = (request["group"] as? String).flatMap(UUID.init(uuidString:))
         switch request["action"] as? String {
+        case "capture":
+            let comp = composition.layerComp(named: composition.nextLayerCompName())
+            composition.layerComps.append(comp)
+        case "applyComp":
+            if let comp = composition.layerComps.first(where: { $0.id.uuidString == request["id"] as? String }) {
+                composition = composition.applying(comp)
+            }
+        case "board":
+            let rect = selection?.bounds(in: composition.size) ?? CGRect(origin: .zero, size: composition.size)
+            if !rect.isEmpty {
+                let board = Artboard(name: composition.nextArtboardName(), rect: rect)
+                composition.artboards.append(board)
+            }
+        case "guide":
+            guard let axis = (request["axis"] as? String).flatMap(LineAxis.init(rawValue:)),
+                  let position = request["position"] as? Double, position >= 0,
+                  position <= (axis == .vertical ? composition.size.width : composition.size.height) else { return nil }
+            composition.guides.append(Guide(axis: axis, position: position))
+        case "clearGuides":
+            composition.guides.removeAll()
+        case "swatch":
+            let color = Painting.color(request["color"])
+            if !composition.swatches.contains(color) { composition.swatches.append(color) }
+        case "style":
+            var layer = try unlocked(id, in: composition)
+            guard !layer.isAdjustment else { return nil }
+            let kind = request["kind"] as? String ?? ""
+            let value = request["value"] as? Double
+            if let effect = LayerEffect.Kind(rawValue: kind), request["effect"] as? Bool == true {
+                layer.effects.append(LayerEffect(kind: effect))
+            } else if let preset = FilterPreset(rawValue: kind), request["look"] as? Bool == true {
+                var filter = LayerFilter(kind: .look)
+                filter.lookPreset = preset
+                layer.filters.append(filter)
+            } else if let filter = LayerFilter.Kind(rawValue: kind) {
+                layer.filters.append(LayerFilter(kind: filter))
+            } else if let index = request["filterIndex"] as? Int, layer.filters.indices.contains(index) {
+                if let value {
+                    let range = layer.filters[index].kind.amountRange
+                    layer.filters[index].amount = min(range.upperBound, max(range.lowerBound, value))
+                } else {
+                    layer.filters.remove(at: index)
+                }
+            } else if let index = request["effectIndex"] as? Int, layer.effects.indices.contains(index) {
+                if let value { layer.effects[index].opacity = min(1, max(0, value)) }
+                else { layer.effects.remove(at: index) }
+            }
+            composition[layer.id] = layer
         case "add":
             let layer = composition.emptyLayer()
             composition.insert(layer, above: id)
@@ -134,6 +182,7 @@ enum LayerActions {
         default:
             throw Bridge.Failure(message: "Unknown layer action")
         }
+        return nil
     }
 
     private static func unlocked(_ id: Layer.ID?, in composition: Composition) throws -> Layer {

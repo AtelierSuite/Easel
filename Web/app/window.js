@@ -8,6 +8,7 @@ import { chooseFile, choosePackage, droppedDocument, bytesForEngine, decodePictu
 import * as storage from "./storage.js";
 import { Tools } from "./tools.js";
 import { GPUCanvas } from "./canvas.js";
+import { layerItems, guideItems, drawGuides } from "./panels.js";
 import { LayersInspector } from "./inspector.js";
 
 const icon = (path, extra = "") => `<svg class="ds-icon" viewBox="0 0 16 16" aria-hidden="true"${extra}>${path}</svg>`;
@@ -93,7 +94,7 @@ export class EaselWindow {
       </div>
       <div class="ds-window__content app__content">
         <div class="app__start"></div>
-        <div class="app__viewport" hidden><div class="app__stage"><canvas class="app__canvas" role="img" aria-label="${escapeHTML(t("Web.Canvas"))}"></canvas><svg class="app__overlay" aria-hidden="true"><g class="app__draft"></g><g class="app__ants"></g></svg></div></div>
+        <div class="app__viewport" hidden><div class="app__stage"><canvas class="app__canvas" role="img" aria-label="${escapeHTML(t("Web.Canvas"))}"></canvas><svg class="app__overlay" aria-hidden="true"><g class="app__guides"></g><g class="app__draft"></g><g class="app__ants"></g></svg></div></div>
         <div class="app__busy" role="status" aria-live="polite" hidden><div class="ds-spinner"></div><span class="ds-caption"></span></div>
       </div>
       <aside class="ds-inspector app__inspector" aria-label="${escapeHTML(t("Web.Layers.Title"))}" hidden></aside>
@@ -135,6 +136,8 @@ export class EaselWindow {
     this.menuBar = attachMenuBar($(".ds-menu-bar"), this.menus(), { label: "Easel" });
     attachToolbarOverflow(this.toolbar);
     this.pendingEdits = 0;
+    this.rulers = false;
+    this.snap = false;
     try {
       this.canvasView = new GPUCanvas(this.canvas);
       this.canvasView.onRestore = () => this.render();
@@ -207,6 +210,10 @@ export class EaselWindow {
         },
       },
       {
+        label: t("Menu.Layer"),
+        get items() { return layerItems(self); },
+      },
+      {
         label: t("Menu.Select"),
         get items() {
           const selected = Boolean(self.info?.selection);
@@ -223,6 +230,7 @@ export class EaselWindow {
         label: t("Menu.View"),
         get items() {
           return [
+            ...(has() ? guideItems(self) : []),
             { label: t("Menu.ZoomIn"), shortcut: shortcut("+"), disabled: !has(), action: () => self.perform("zoomIn") },
             { label: t("Menu.ZoomOut"), shortcut: shortcut("−"), disabled: !has(), action: () => self.perform("zoomOut") },
             { label: t("Canvas.ActualSize"), shortcut: shortcut("1"), disabled: !has(), action: () => self.perform("actual") },
@@ -736,6 +744,7 @@ export class EaselWindow {
     Object.assign(this.overlay.style, place);
     Object.assign(this.detail.style, place);
     this.scheduleDetail();
+    drawGuides(this);
     this.overlay.setAttribute("viewBox", `0 0 ${width} ${height}`);
     this.canvas.classList.toggle("is-pixelated", this.zoom > 2);
     for (const label of this.zoomLabels) label.textContent = t("Web.Zoom %lld", Math.round(this.zoom * 100));
@@ -871,6 +880,7 @@ export class EaselWindow {
   showInfo() {
     const info = this.info;
     this.showSelection();
+    drawGuides(this);
     this.scheduleRecovery();
     const number = new Intl.NumberFormat(language);
     this.root.querySelector(".app__status-size").textContent = t("Web.Status.Size %lld %lld", number.format(Math.round(info.width)), number.format(Math.round(info.height)));

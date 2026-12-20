@@ -78,6 +78,26 @@ final class Bridge {
             _ = try document(request)
             return describe(try id(request))
 
+        case "styles":
+            let composition = try document(request)
+            guard let id = (request["layer"] as? String).flatMap(UUID.init(uuidString:)),
+                  let layer = composition[id] else { throw Failure(message: "No such layer") }
+            return [
+                "filters": layer.filters.map(LayerActions.describe),
+                "effects": layer.effects.map { ["label": $0.kind.label, "opacity": $0.opacity] },
+                "filterKinds": LayerFilter.Kind.groups.flatMap { $0 }.filter { $0 != .look }.map { ["id": $0.rawValue, "label": $0.label] },
+                "effectKinds": LayerEffect.Kind.allCases.map { ["id": $0.rawValue, "label": $0.label] },
+                "looks": FilterPreset.allCases.map { ["id": $0.rawValue, "label": $0.label] },
+            ]
+
+        case "board":
+            let composition = try document(request)
+            guard let board = composition.artboards.first(where: { $0.id.uuidString == request["id"] as? String }),
+                  board.rect.width > 0, board.rect.height > 0,
+                  board.rect.width <= 8192, board.rect.height <= 8192 else { throw Failure(message: "Invalid artboard") }
+            output = try ImageCodec.encode(composition.render(board), as: .png)
+            return [:]
+
         case "region":
             let composition = try document(request)
             guard let x = request["x"] as? Int, let y = request["y"] as? Int,
@@ -394,6 +414,10 @@ final class Bridge {
             "width": Double(composition.size.width), "height": Double(composition.size.height),
             "resolution": composition.resolution ?? 72, "rows": rows,
             "blendModes": LayerBlendMode.allCases.map { ["id": $0.rawValue, "label": $0.label] },
+            "comps": composition.layerComps.map { ["id": $0.id.uuidString, "name": $0.name] },
+            "boards": composition.artboards.map { ["id": $0.id.uuidString, "name": $0.name] },
+            "guides": composition.guides.map { ["axis": $0.axis.rawValue, "position": $0.position] },
+            "swatches": composition.swatches.map(\.hexString),
             "adjustmentKinds": LayerActions.adjustmentKinds,
             "groups": composition.groups.map { ["id": $0.id.uuidString, "name": $0.name] },
             "patterns": composition.patterns.map { ["id": $0.id.uuidString, "name": $0.name] },
