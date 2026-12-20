@@ -92,3 +92,10 @@ let package = Package(
         .executableTarget(name: "StringsTool"),
     ]
 )
+
+#if !os(Windows)
+package.targets.append(.executableTarget(
+    name: "PaintbrushTests", dependencies: ["Paintbrush"],
+    linkerSettings: [.unsafeFlags(["-Xlinker", "-z", "-Xlinker", "stack-size=8388608"])]
+))
+#endif
