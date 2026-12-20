@@ -738,3 +738,8 @@ body {
   font: var(--ds-type-body);
   color: var(--ds-text-secondary);
 }
+
+.app__detail {
+  position: absolute;
+  pointer-events: none;
+}

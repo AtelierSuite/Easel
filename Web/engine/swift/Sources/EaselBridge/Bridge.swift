@@ -78,6 +78,17 @@ final class Bridge {
             _ = try document(request)
             return describe(try id(request))
 
+        case "region":
+            let composition = try document(request)
+            guard let x = request["x"] as? Int, let y = request["y"] as? Int,
+                  let width = request["width"] as? Int, let height = request["height"] as? Int,
+                  x >= 0, y >= 0, width > 0, height > 0,
+                  x <= Int(composition.size.width) - width, y <= Int(composition.size.height) - height
+            else { throw Failure(message: "Invalid canvas region") }
+            let board = Artboard(name: "", rect: CGRect(x: x, y: y, width: width, height: height))
+            output = Pixels.straight(composition.render(board))
+            return ["width": width, "height": height]
+
         case "render":
             let composition = try document(request)
             let maxSize = request["maxSize"] as? Int ?? Int(max(composition.size.width, composition.size.height))

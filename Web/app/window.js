@@ -111,6 +111,14 @@ export class EaselWindow {
     this.stage = $(".app__stage");
     this.canvas = $(".app__canvas");
     this.overlay = $(".app__overlay");
+    this.detail = document.createElement("div");
+    this.detail.className = "app__detail";
+    this.detail.setAttribute("aria-hidden", "true");
+    this.overlay.before(this.detail);
+    this.viewport.addEventListener("scroll", () => this.scheduleDetail());
+    for (const type of ["pointerdown", "pointerup", "pointercancel"]) {
+      this.viewport.addEventListener(type, () => this.scheduleDetail(), true);
+    }
     this.draftLayer = $(".app__draft");
     this.ants = $(".app__ants");
     this.busy = $(".app__busy");
@@ -469,6 +477,7 @@ export class EaselWindow {
     this.engine.call("close", { doc: this.doc }).catch(() => {});
     this.doc = null;
     this.info = null;
+    this.scheduleDetail();
     this.showStart();
   }
 
@@ -656,6 +665,8 @@ export class EaselWindow {
     const place = { left: `${padX + (bw - w) / 2}px`, top: `${padY + (bh - h) / 2}px`, width: `${w}px`, height: `${h}px`, transform: this.rotation ? `rotate(${this.rotation}rad)` : "" };
     Object.assign(this.canvas.style, place);
     Object.assign(this.overlay.style, place);
+    Object.assign(this.detail.style, place);
+    this.scheduleDetail();
     this.overlay.setAttribute("viewBox", `0 0 ${width} ${height}`);
     this.canvas.classList.toggle("is-pixelated", this.zoom > 2);
     for (const label of this.zoomLabels) label.textContent = t("Web.Zoom %lld", Math.round(this.zoom * 100));
@@ -701,6 +712,7 @@ export class EaselWindow {
   /** Brings the canvas up to date with the engine: after a stroke (`onlyActive`), just the layer painted. */
   async render({ onlyActive = false } = {}) {
     if (this.doc === null) return;
+    this.scheduleDetail();
     if (this.gpu) return this.refreshParts(onlyActive);
     const token = ++this.renderToken;
     const maxSize = Math.min(Math.max(this.info.width, this.info.height), DISPLAY_LIMIT);
@@ -710,6 +722,45 @@ export class EaselWindow {
     this.canvas.height = response.height;
     const context = this.canvas.getContext("2d");
     context.putImageData(new ImageData(new Uint8ClampedArray(payload.buffer, payload.byteOffset, payload.byteLength), response.width, response.height), 0, 0);
+  }
+
+  scheduleDetail() {
+    clearTimeout(this.detailTimer);
+    this.detail.replaceChildren();
+    const generation = this.detailGeneration = (this.detailGeneration ?? 0) + 1;
+    if (!this.info || Math.max(this.info.width, this.info.height) <= DISPLAY_LIMIT || this.zoom < 1) return;
+    this.detailTimer = setTimeout(() => {
+      if (!this.tools.pointers.size && !this.pendingEdits && this.doc !== null) {
+        this.renderDetail(generation).catch((error) => console.warn(error));
+      }
+    }, 90);
+  }
+
+  async renderDetail(generation) {
+    const { left, top, right, bottom } = this.viewport.getBoundingClientRect();
+    const corners = [left, right].flatMap((x) => [top, bottom].map((y) => this.pictureAt(x, y)));
+    const xs = corners.map((p) => p.x), ys = corners.map((p) => p.y);
+    const x0 = Math.max(0, Math.floor(Math.min(...xs))), y0 = Math.max(0, Math.floor(Math.min(...ys)));
+    const x1 = Math.min(this.info.width, Math.ceil(Math.max(...xs))), y1 = Math.min(this.info.height, Math.ceil(Math.max(...ys)));
+    for (let y = y0; y < y1; y += 1536) {
+      for (let x = x0; x < x1; x += 1536) {
+        const width = Math.min(1536, x1 - x), height = Math.min(1536, y1 - y);
+        const { payload } = await this.engine.call("region", { doc: this.doc, x, y, width, height });
+        if (generation !== this.detailGeneration) return;
+        const tile = document.createElement("canvas");
+        tile.width = width;
+        tile.height = height;
+        tile.className = this.canvas.className;
+        const px = x * this.zoom, py = y * this.zoom;
+        Object.assign(tile.style, {
+          left: px + "px", top: py + "px", width: width * this.zoom + "px", height: height * this.zoom + "px",
+          backgroundPosition: `-${px}px -${py}px`, outline: "none",
+        });
+        const pixels = new Uint8ClampedArray(payload.buffer, payload.byteOffset, payload.byteLength);
+        tile.getContext("2d").putImageData(new ImageData(pixels, width, height), 0, 0);
+        this.detail.append(tile);
+      }
+    }
   }
 
   async refreshParts(onlyActive) {
