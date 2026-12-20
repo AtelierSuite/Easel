@@ -8,6 +8,7 @@ import { decodeHEIC, isHEIF } from "./heic.js";
 
 const DOCUMENT_TYPES = {
   "image/vnd.adobe.photoshop": [".psd", ".psb"],
+  "application/zip": [".zip"],
   "application/octet-stream": [".pxd", ".easel"],
   "image/png": [".png"],
   "image/jpeg": [".jpg", ".jpeg"],
@@ -78,7 +79,7 @@ export async function choosePackage() {
       const directory = await window.showDirectoryPicker({ id: "easel-package" });
       const entries = [];
       await readDirectory(directory, "", entries);
-      return { name: directory.name, bytes: zip(entries) };
+      return { name: directory.name, bytes: zip(entries), directory };
     } catch (error) {
       if (error.name === "AbortError") return null;
     }
@@ -106,11 +107,11 @@ export async function droppedDocument(dataTransfer) {
   const item = [...(dataTransfer.items ?? [])].find((i) => i.kind === "file");
   const entry = item?.webkitGetAsEntry?.();
   const file = dataTransfer.files?.[0];
-  const handlePromise = entry?.isDirectory ? null : item?.getAsFileSystemHandle?.().catch(() => null);
+  const handlePromise = item?.getAsFileSystemHandle?.().catch(() => null);
   if (entry?.isDirectory) {
     const entries = [];
     await readChildren(entry, "", entries);
-    return { name: entry.name, bytes: zip(entries), isPackage: true };
+    return { name: entry.name, bytes: zip(entries), isPackage: true, directory: await handlePromise };
   }
   const handle = await handlePromise;
   return file ? { file, handle: handle?.kind === "file" ? handle : undefined } : null;
@@ -211,32 +212,8 @@ function needsBrowser(bytes) {
  * Pictures it can't decode either are left out.
  */
 export async function picturesInside(bytes) {
-  if (bytes.length < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) return [];
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let end = -1;
-  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
-    if (view.getUint32(i, true) === 0x06054b50) {
-      end = i;
-      break;
-    }
-  }
-  if (end < 0) return [];
-  let entry = view.getUint32(end + 16, true);
-  const count = view.getUint16(end + 10, true);
   const found = [];
-  for (let n = 0; n < count && entry + 46 <= bytes.length && view.getUint32(entry, true) === 0x02014b50; n++) {
-    const method = view.getUint16(entry + 10, true);
-    const size = view.getUint32(entry + 20, true);
-    const nameLength = view.getUint16(entry + 28, true), extraLength = view.getUint16(entry + 30, true), commentLength = view.getUint16(entry + 32, true);
-    const local = view.getUint32(entry + 42, true);
-    entry += 46 + nameLength + extraLength + commentLength;
-    if (local + 30 > bytes.length || view.getUint32(local, true) !== 0x04034b50) continue;
-    const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
-    const stored = bytes.subarray(start, start + size);
-    let data;
-    if (method === 0) data = stored;
-    else if (method === 8) data = new Uint8Array(await new Response(new Blob([stored]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
-    else continue;
+  for await (const { data } of archiveFiles(bytes)) {
     if (!needsBrowser(data)) continue;
     const key = pictureKey(data);
     if (found.some((picture) => picture.key === key)) continue;
@@ -380,4 +357,85 @@ export function zip(entries) {
     position += part.length;
   }
   return out;
+}
+
+async function* archiveFiles(bytes) {
+  if (bytes.length < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) return [];
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let end = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      end = i;
+      break;
+    }
+  }
+  if (end < 0) return [];
+  let entry = view.getUint32(end + 16, true);
+  const count = view.getUint16(end + 10, true);
+
+  for (let n = 0; n < count && entry + 46 <= bytes.length && view.getUint32(entry, true) === 0x02014b50; n++) {
+    const path = new TextDecoder().decode(bytes.subarray(entry + 46, entry + 46 + view.getUint16(entry + 28, true)));
+    const method = view.getUint16(entry + 10, true);
+    const size = view.getUint32(entry + 20, true);
+    const nameLength = view.getUint16(entry + 28, true), extraLength = view.getUint16(entry + 30, true), commentLength = view.getUint16(entry + 32, true);
+    const local = view.getUint32(entry + 42, true);
+    entry += 46 + nameLength + extraLength + commentLength;
+    if (local + 30 > bytes.length || view.getUint32(local, true) !== 0x04034b50) continue;
+    const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    const stored = bytes.subarray(start, start + size);
+    let data;
+    if (method === 0) data = stored;
+    else if (method === 8) data = new Uint8Array(await new Response(new Blob([stored]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
+    else continue;
+    yield { path, data };
+  }
+}
+
+export async function savePackage(parent, name, bytes) {
+  const folderName = name + ".easel";
+  for await (const entry of parent.keys()) {
+    if (entry.toLowerCase() === folderName.toLowerCase()) throw new DOMException(folderName, "InvalidModificationError");
+  }
+  const folder = await parent.getDirectoryHandle(folderName, { create: true });
+  await writePackage(folder, bytes);
+}
+
+export async function writePackage(folder, bytes, replacing = false) {
+  const previous = replacing ? await (await (await folder.getFileHandle("Manifest.json")).getFile()).text() : null;
+  let manifest;
+  async function write(directory, filename, data) {
+    const file = await directory.getFileHandle(filename, { create: true });
+    const stream = await file.createWritable();
+    await stream.write(data);
+    await stream.close();
+  }
+  for await (const { path, data } of archiveFiles(bytes)) {
+    if (path === "Manifest.json") {
+      manifest = data;
+      continue;
+    }
+    const parts = path.split("/");
+    const file = parts.pop();
+    let directory = folder;
+    for (const part of parts) directory = await directory.getDirectoryHandle(part, { create: true });
+    await write(directory, file, data);
+  }
+  if (!manifest) throw new Error("Manifest.json");
+  await write(folder, "Manifest.json", manifest);
+  if (!previous) return;
+  // Only retire files written by this editor and referenced by the old manifest.
+  try {
+    const layers = await folder.getDirectoryHandle("Layers");
+    const old = JSON.parse(previous);
+    const names = new Set();
+    for (const record of [old, ...old.layers, ...(old.groupMasks ?? []), ...(old.patterns ?? [])]) {
+      for (const key of ["file", "maskFile", "smartFile", "filterMaskFile", "photoshopFile"]) {
+        const name = record[key];
+        if (typeof name === "string" && /^web-[A-F0-9-]{36}-[a-zA-Z0-9-]+\.(png|plist)$/.test(name)) names.add(name);
+      }
+    }
+    for (const name of names) await layers.removeEntry(name).catch(() => {});
+  } catch {
+    // Cleanup must not invalidate an already committed save.
+  }
 }

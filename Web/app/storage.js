@@ -99,7 +99,7 @@ export async function writeCopy(id, bytes) {
     // Fall through to IndexedDB (Safari's private file system has no createWritable before 17.4 in windows).
   }
   try {
-    await transaction("blobs", "readwrite", (store) => store.put(new Blob([bytes]), id));
+    await transaction("blobs", "readwrite", (store) => store.put(bytes, id));
     return true;
   } catch {
     return false;
@@ -119,7 +119,7 @@ export async function readCopy(id) {
   }
   try {
     const blob = await transaction("blobs", "readonly", (store) => store.get(id));
-    return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+    return blob instanceof Uint8Array ? blob : blob ? new Uint8Array(await blob.arrayBuffer()) : null;
   } catch {
     return null;
   }

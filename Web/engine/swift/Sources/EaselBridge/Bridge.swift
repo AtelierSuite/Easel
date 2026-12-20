@@ -267,7 +267,7 @@ final class Bridge {
             let composition = try document(request)
             let format = request["format"] as? String ?? "png"
             output = try Documents.export(composition, as: format, quality: request["quality"] as? Double ?? 0.92)
-            exported[try id(request)] = composition
+            if request["snapshot"] as? Bool != true { exported[try id(request)] = composition }
             return [:]
 
         case "saved":

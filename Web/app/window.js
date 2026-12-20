@@ -4,7 +4,7 @@
 import { attachMenuBar, attachToolbarOverflow, openMenu } from "../design/menus.js";
 import { dismissSheet } from "../design/sheets.js";
 import { t, language } from "./i18n.js";
-import { chooseFile, choosePackage, droppedDocument, bytesForEngine, decodePicture, isPicture, picturesInside, readHandle, saveFile } from "./files.js";
+import { chooseFile, choosePackage, droppedDocument, bytesForEngine, decodePicture, isPicture, picturesInside, readHandle, saveFile, savePackage, writePackage } from "./files.js";
 import * as storage from "./storage.js";
 import { Tools } from "./tools.js";
 import { GPUCanvas } from "./canvas.js";
@@ -181,6 +181,7 @@ export class EaselWindow {
             { label: t("Web.Menu.OpenPackage"), action: () => self.perform("openPackage") },
             { label: t("Web.Menu.OpenSample"), action: () => self.perform("sample") },
             { separator: true },
+            { label: t("Menu.Save"), shortcut: shortcut("S"), disabled: !has(), action: () => self.save() },
             { label: t("Menu.Export"), disabled: !has(), submenu: self.exportItems() },
             { separator: true },
             { label: t("Menu.Close"), shortcut: shortcut("W"), disabled: !has(), action: () => self.perform("close") },
@@ -237,7 +238,8 @@ export class EaselWindow {
       { label: t("Export.PSD"), action: () => this.export("psd") },
       { label: t("Web.Export.PSB"), action: () => this.export("psb") },
       { label: t("Export.SVG"), action: () => this.export("svg") },
-      { label: t("Export.Easel"), action: () => this.export("easel") },
+      ...("showDirectoryPicker" in window ? [{ label: t("Web.Export.Folder"), action: () => this.export("easel", { folder: true }) }] : []),
+      { label: t("Export.Easel") + " (.zip)", action: () => this.export("easel") },
     ];
   }
 
@@ -345,11 +347,11 @@ export class EaselWindow {
 
   async openPackage() {
     const chosen = await choosePackage();
-    if (chosen) await this.openPackageBytes(chosen.name, chosen.bytes);
+    if (chosen) await this.openPackageBytes(chosen.name, chosen.bytes, null, chosen.directory);
   }
 
-  async openPackageBytes(name, bytes, record = null) {
-    await this.load(() => this.openInEngine({ name, package: true }, bytes.slice()), name, { bytes: record ? null : bytes, isPackage: true, record });
+  async openPackageBytes(name, bytes, record = null, directory = null) {
+    await this.load(() => this.openInEngine({ name, package: true }, bytes.slice()), name, { bytes: record ? null : bytes, isPackage: true, record, directory });
   }
 
   /** Opens a file, remembering it in Open Recent by its handle, or else by a copy of it. */
@@ -376,7 +378,7 @@ export class EaselWindow {
         if (!decoded) throw error;
         return this.openInEngine({ name: file.name }, decoded);
       }
-    }, file.name, { handle, bytes: copy, record });
+    }, file.name, { handle, bytes: copy, record, lastModified: file.lastModified });
   }
 
   /** Opens a document in the engine, first handing it the pictures inside that only the browser decodes. */
@@ -417,8 +419,8 @@ export class EaselWindow {
       }
     }
     // Without a handle there's no telling two files apart but by name: the newer copy replaces the older.
-    if (!existing && !handle) existing = recents.find((entry) => !entry.handle && entry.name === name && Boolean(entry.isPackage) === isPackage) ?? null;
-    const entry = { id: existing?.id ?? crypto.randomUUID(), name, openedAt: Date.now(), isPackage: isPackage || Boolean(existing?.isPackage) };
+    if (!existing && !handle) existing = recents.find((entry) => !entry.handle && !entry.recovery && entry.name === name && Boolean(entry.isPackage) === isPackage) ?? null;
+    const entry = { id: existing?.id ?? crypto.randomUUID(), name, openedAt: Date.now(), recovery: Boolean(existing?.recovery), isPackage: isPackage || Boolean(existing?.isPackage) };
     if (handle) {
       entry.handle = handle;
       if (existing?.kept) await storage.removeCopy(entry.id);
@@ -428,7 +430,7 @@ export class EaselWindow {
       entry.kept = Boolean(existing?.kept);
     }
     await storage.saveRecord(entry);
-    for (const old of recents.filter((r) => r.id !== entry.id).slice(RECENT_LIMIT - 1)) await storage.removeRecord(old.id);
+    for (const old of recents.filter((r) => r.id !== entry.id && !r.recovery).slice(RECENT_LIMIT - 1)) await storage.removeRecord(old.id);
     storage.persist();
   }
 
@@ -440,7 +442,10 @@ export class EaselWindow {
       const { response } = await request();
       if (this.doc !== null) this.engine.call("close", { doc: this.doc }).catch(() => {});
       this.doc = response.doc;
-      this.name = name.replace(/\.[^.]+$/, "");
+      this.original = remembering?.directory ?? remembering?.handle ?? null;
+      this.recoveryID = crypto.randomUUID();
+      this.originalTimestamp = remembering?.lastModified;
+      this.name = name.replace(/\.(?:easel|pxd)\.zip$|\.[^.]+$/i, "");
       this.info = response;
       this.selected = response.rows.find((row) => row.kind === "layer")?.id ?? null;
       this.thumbnails.clear();
@@ -477,6 +482,7 @@ export class EaselWindow {
     this.engine.call("close", { doc: this.doc }).catch(() => {});
     this.doc = null;
     this.info = null;
+    this.original = null;
     this.scheduleDetail();
     this.showStart();
   }
@@ -563,25 +569,75 @@ export class EaselWindow {
     input.focus();
   }
 
+  scheduleRecovery() {
+    clearTimeout(this.recoveryTimer);
+    if (!this.edited) return;
+    const id = this.recoveryID, doc = this.doc;
+    const name = this.name + " (" + t("Web.Recovery") + ").easel.zip";
+    this.recoveryTimer = setTimeout(() => {
+      this.recovering = (this.recovering ?? Promise.resolve()).then(async () => {
+        if (this.doc !== doc || !this.edited) return;
+        const { payload } = await this.engine.call("export", { doc, format: "easel", snapshot: true });
+        if (await storage.writeCopy(id, payload)) {
+          await storage.saveRecord({ id, name, openedAt: Date.now(), kept: true, recovery: true });
+        }
+      }).catch((error) => console.warn(error));
+    }, 1500);
+  }
+
+  async save() {
+    const handle = this.original;
+    const directory = handle?.kind === "directory" && /\.easel$/i.test(handle.name);
+    const format = directory || /\.easel\.zip$/i.test(handle?.name) ? "easel" : handle?.name.match(/\.(psd|psb)$/i)?.[1].toLowerCase();
+    if (!format || this.info.losses.length || this.info.rows.some((row) => row.type === "smart" && format !== "easel")) return this.export("easel");
+    try {
+      if (await handle.requestPermission({ mode: "readwrite" }) !== "granted") return;
+      if (!directory && (await handle.getFile()).lastModified !== this.originalTimestamp) return this.export("easel");
+      await this.export(format, { handle, directory });
+    } catch (error) {
+      this.alert(error.message);
+    }
+  }
+
   async export(format, options = {}) {
-    if (this.doc === null) return;
+    if (this.doc === null || this.saving) return;
     const kinds = {
       png: ["png", "image/png"], jpeg: ["jpg", "image/jpeg"], psd: ["psd", "image/vnd.adobe.photoshop"], psb: ["psb", "image/vnd.adobe.photoshop"],
       svg: ["svg", "image/svg+xml"], easel: ["easel.zip", "application/zip"],
     };
     const [ext, type] = kinds[format];
     if ((format === "psd" || format === "psb") && this.info.losses.length > 0 && !(await this.showLosses(true))) return;
+    this.saving = true;
     this.setBusy(t("Web.Exporting"));
     try {
       const doc = this.doc;
-      const { payload } = await this.engine.call("export", { doc, format, ...options });
+      const parent = options.folder ? await window.showDirectoryPicker({ mode: "readwrite" }) : null;
+      const { payload } = await this.engine.call("export", { doc, format: options.directory ? "package" : format, quality: options.quality });
       this.setBusy(null);
-      if (!(await saveFile(payload, `${this.name}.${ext}`, type)) || this.doc !== doc) return;
+      if (options.directory) {
+        await writePackage(options.handle, payload, true);
+        await this.remember(options.handle.name, { bytes: payload, isPackage: true });
+      } else if (options.handle) {
+        const writable = await options.handle.createWritable();
+        await writable.write(payload);
+        await writable.close();
+        if (this.doc === doc) this.originalTimestamp = (await options.handle.getFile()).lastModified;
+      } else if (parent) await savePackage(parent, this.name, payload);
+      else if (!(await saveFile(payload, `${this.name}.${ext}`, type))) return;
+      if (this.doc !== doc) return;
       const { response } = await this.engine.call("saved", { doc });
-      if (this.doc === doc) this.info = { ...this.info, ...response };
+      if (this.doc === doc) {
+        this.info = { ...this.info, ...response };
+        if (!this.edited && format === "easel") {
+          const id = this.recoveryID;
+          clearTimeout(this.recoveryTimer);
+          this.recovering = (this.recovering ?? Promise.resolve()).then(() => storage.removeRecord(id));
+        }
+      }
     } catch (error) {
-      this.alert(t("Web.Error.Export %@", error.message));
+      if (error.name !== "AbortError") this.alert(error.name === "InvalidModificationError" ? t("Web.Export.Exists") : t("Web.Error.Export %@", error.message));
     } finally {
+      this.saving = false;
       this.setBusy(null);
     }
   }
@@ -802,6 +858,7 @@ export class EaselWindow {
   showInfo() {
     const info = this.info;
     this.showSelection();
+    this.scheduleRecovery();
     const number = new Intl.NumberFormat(language);
     this.root.querySelector(".app__status-size").textContent = t("Web.Status.Size %lld %lld", number.format(Math.round(info.width)), number.format(Math.round(info.height)));
     this.root.querySelector(".app__status-layers").textContent = t("Web.Status.Layers %lld", info.rows.filter((row) => row.kind === "layer").length);
@@ -1085,7 +1142,7 @@ export class EaselWindow {
         const dropped = await droppedDocument(event.dataTransfer);
         if (!dropped) return;
         if (dropped.file) await this.openFile(dropped.file, { handle: dropped.handle });
-        else await this.openPackageBytes(dropped.name, dropped.bytes);
+        else await this.openPackageBytes(dropped.name, dropped.bytes, null, dropped.directory);
       } catch (error) {
         this.alert(error.message);
       }
