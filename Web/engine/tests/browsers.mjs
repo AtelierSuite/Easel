@@ -67,11 +67,14 @@ try {
         canvas.width = 128;
         canvas.height = 80;
         const context = canvas.getContext("2d", { willReadFrequently: true });
-        for (const options of [{ pattern: "checker" }, { gradient: "angular" }, { gradient: "diamond" }]) {
+        const translucent = [0, 1, 0, 0, 0.5, 1, 0, 0, 1, 0.5];
+        for (const options of [{ pattern: "checker" }, { gradient: "angular" }, { gradient: "diamond" },
+          { gradient: "angular", angle: 31, stops: translucent }, { gradient: "diamond", angle: 31, stops: translucent }]) {
           await style(0, options);
           const { payload } = await easel.engine.call("export", { doc, format: "svg", snapshot: true });
           const xml = new TextDecoder().decode(payload);
           if (!xml.includes("<textPath ") || !xml.includes("<pattern ")) throw Error("SVG shapes flattened");
+          if (/<pattern [^>]*>[^]*?<image [^]*?<\/pattern>/.test(xml)) throw Error("Raster SVG fill");
           const image = new Image();
           image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);
           await image.decode();
@@ -85,6 +88,12 @@ try {
               if (Math.abs(rendered[index] - expected[index]) > 4) {
                 throw Error("SVG " + JSON.stringify(options) + " at " + [x, y, rendered[index], expected[index]]);
               }
+            }
+          }
+          if (options.stops) {
+            for (let y = 6; y < 62; y++) for (let x = 8; x < 59; x++) {
+              const index = (y * 128 + x) * 4 + 3;
+              if (Math.abs(rendered[index] - 128) > 3) throw Error("SVG seam " + [options.gradient, x, y, rendered[index]]);
             }
           }
           if (!context.getImageData(66, 20, 60, 30).data.some((v, i) => i % 4 === 3 && v > 128)) throw Error("Missing path text");

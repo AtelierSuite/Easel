@@ -92,6 +92,29 @@ struct VectorExportTests {
         #expect(svg.contains("data:image/png;base64,"))
     }
 
+    @Test(arguments: [PaintGradient.Kind.angular, .diamond])
+    func svgSweepsKeepTranslucentVectorPaint(_ kind: PaintGradient.Kind) throws {
+        var layer = sample().layers[1]
+        var content = try #require(layer.vector)
+        content.paths[0].fillGradient = PaintGradient(kind: kind, stops: [
+            .init(location: 0, color: RGBAColor(red: 1, green: 0, blue: 0, alpha: 0.5)),
+            .init(location: 1, color: .white)
+        ])
+        content.paths[0].gradientAngle = 31
+        layer.setVector(content)
+        let xml = try #require(String(data: SVGWriter.data(for: Composition(size: size, layers: [layer])), encoding: .utf8))
+        #expect(!xml.contains("<image"))
+        #expect(xml.contains("rotate(-31)"))
+        #expect(xml.contains("url(#gradient0)"))
+        if kind == .diamond {
+            #expect(xml.contains("<linearGradient"))
+            #expect(xml.components(separatedBy: "url(#gradient0-face)").count == 5)
+        } else {
+            #expect(xml.contains("url(#gradient0-alpha)"))
+            #expect(xml.components(separatedBy: "M0 0L").count >= 257)
+        }
+    }
+
     @Test func svgGradientsAreDefined() throws {
         var composition = sample()
         var content = composition.layers[1].vector!

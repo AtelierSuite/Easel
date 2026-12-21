@@ -151,7 +151,7 @@ package struct PaintGradient: Codable, Hashable, Sendable {
     }
 
     /// 256 premultiplied colours from start to end, as the canvas stores them.
-    private func lookupTable() -> [UInt8]? {
+    func lookupTable() -> [UInt8]? {
         guard let gradient = cgGradient() else { return nil }
         let strip = Bitmap.render(size: CGSize(width: 256, height: 1)) { context in
             context.drawLinearGradient(

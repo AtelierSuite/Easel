@@ -347,11 +347,7 @@ package enum SVGWriter {
                     let line = path.gradientLine
                     guard rect.width > 0, rect.height > 0, rect.width <= Double(Bitmap.maximumDimension),
                           rect.height <= Double(Bitmap.maximumDimension) else { return nil }
-                    let image = Bitmap.render(size: rect.size) { context in
-                        context.translateBy(x: -rect.minX, y: -rect.minY)
-                        gradient.draw(in: context, rect: rect, from: line.start, to: line.end)
-                    }
-                    let tile = imageElement(image, rect: CGRect(origin: .zero, size: rect.size))
+                    guard let tile = sweepTile(gradient, line: line, rect: rect, id: id, defs: &defs) else { return nil }
                     defs.append(patternDefinition(id, origin: rect.origin, size: rect.size, scale: 1, tile: tile))
                 } else {
                     defs.append(gradientElement(gradient, line: path.gradientLine, id: id))
@@ -429,6 +425,58 @@ package enum SVGWriter {
         case .waves: tile = "<path d=\"M0 12C8 2.4 16 21.6 24 12\" stroke-width=\"2.88\" \(stroke)/>"
         }
         return patternDefinition(id, origin: origin, size: CGSize(width: 24, height: 24), scale: scale, tile: tile)
+    }
+
+    private static func sweepTile(_ gradient: PaintGradient, line: (start: CGPoint, end: CGPoint),
+                                  rect: CGRect, id: String, defs: inout [String]) -> String? {
+        let dx = line.end.x - line.start.x, dy = line.end.y - line.start.y
+        let angle = atan2(dy, dx) * 180 / .pi
+        let center = "\(number(line.start.x - rect.minX)) \(number(line.start.y - rect.minY))"
+        let radius = hypot(rect.width, rect.height) * 2
+        let transform = "transform=\"translate(\(center)) rotate(\(number(angle)))\" shape-rendering=\"crispEdges\""
+        var tile = "", mask = ""
+        func gray(_ alpha: Double) -> RGBAColor { RGBAColor(red: alpha, green: alpha, blue: alpha) }
+        if gradient.kind == .diamond {
+            // Each quadrant projects onto the same diagonal, with t = (abs(x) + abs(y)) / length.
+            let half = hypot(dx, dy) / 2
+            let axis = (CGPoint.zero, CGPoint(x: half, y: half))
+            let paint = id + "-face"
+            func faces(_ paint: String, color: (RGBAColor) -> RGBAColor) -> String {
+                let stops = gradient.sortedStops.map { PaintGradient.Stop(location: $0.location, color: color($0.color)) }
+                defs.append(gradientElement(PaintGradient(stops: stops), line: axis, id: paint))
+                return ["1 1", "-1 1", "-1 -1", "1 -1"].map { scale in
+                    "<rect width=\"\(number(radius))\" height=\"\(number(radius))\" transform=\"scale(\(scale))\" fill=\"url(#\(paint))\"/>"
+                }.joined()
+            }
+            tile = faces(paint) { RGBAColor(red: $0.red, green: $0.green, blue: $0.blue) }
+            if gradient.sortedStops.contains(where: { $0.color.alpha < 1 }) {
+                mask = faces(id + "-gray") { gray($0.alpha) }
+            }
+        } else {
+            guard let table = gradient.lookupTable() else { return nil }
+            func point(_ index: Int) -> String {
+                let t = min(1, max(0, (Double(index) - 0.5) / 255)) * 2 * Double.pi
+                return "\(number(radius * cos(t))) \(number(radius * sin(t)))"
+            }
+            let translucent = gradient.sortedStops.contains { $0.color.alpha < 1 }
+            var previous = point(0)
+            for i in 0..<256 {
+                let next = point(i + 1)
+                let alpha = Double(table[i * 4 + 3])
+                func channel(_ j: Int) -> Double { Double(table[i * 4 + j]) / max(1, alpha) }
+                let ink = RGBAColor(red: channel(0), green: channel(1), blue: channel(2))
+                let path = "<path d=\"M0 0L\(previous) \(next)Z\""
+                tile += "\(path) fill=\"\(color(ink))\"/>"
+                if translucent { mask += "\(path) fill=\"\(color(gray(alpha / 255)))\"/>" }
+                previous = next
+            }
+        }
+        let paint = "<g style=\"isolation:isolate\" \(transform)>\(tile)</g>"
+        guard !mask.isEmpty else { return paint }
+        // Composite opacity once so shared edges cannot darken translucent fills in WebKit.
+        let bounds = "x=\"0\" y=\"0\" width=\"\(number(rect.width))\" height=\"\(number(rect.height))\""
+        let opacity = "<mask id=\"\(id)-alpha\" maskUnits=\"userSpaceOnUse\" \(bounds)><g \(transform)>\(mask)</g></mask>"
+        return opacity + "<g mask=\"url(#\(id)-alpha)\">\(paint)</g>"
     }
 
     private static func gradientElement(_ gradient: PaintGradient, line: (start: CGPoint, end: CGPoint), id: String) -> String {
