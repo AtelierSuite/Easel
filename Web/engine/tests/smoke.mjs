@@ -483,6 +483,10 @@ await test("Pixelmator Pro package and single file", () => {
     const { response } = call({ op: "open", name: "test.pxd", package: packaged }, bytes);
     assert.equal(response.width, 40);
     assert.equal(response.rows[0].name, "Test");
+    assert.ok(response.canExportPXD);
+    call({ op: "update", doc: response.doc, id: response.rows[0].id, name: "Updated" });
+    const patched = call({ op: "export", doc: response.doc, format: "pxd", snapshot: true }).payload;
+    assert.equal(call({ op: "open", name: "copy.pxd" }, patched).response.rows[0].name, "Updated");
     near(pixel(call({ op: "render", doc: response.doc }).payload, 40, 10, 4), [0, 0, 255, 255]);
   }
 });

@@ -11,6 +11,7 @@ final class Bridge {
     static let shared = Bridge()
 
     private var documents: [Int: Composition] = [:]
+    private var pixelmatorSources: [Int: Data] = [:]
     private var histories: [Int: History] = [:]
     private var selections: [Int: Selection] = [:]
     /// Each document as it was opened or last saved by the page, and as
@@ -63,6 +64,9 @@ final class Bridge {
             guard let payload else { throw Failure(message: "Nothing to open") }
             let name = request["name"] as? String ?? ""
             let composition = try Documents.open(payload, name: name, isPackage: request["package"] as? Bool ?? false)
+            if payload.starts(with: [0x50, 0x4b]), composition.layers.contains(where: { $0.pixelmator != nil }) {
+                pixelmatorSources[nextID] = payload
+            }
             return add(composition)
 
         case "new":
@@ -75,6 +79,7 @@ final class Bridge {
             return add(Sample.composition())
 
         case "close":
+            pixelmatorSources[try id(request)] = nil
             documents[try id(request)] = nil
             checkpoints[try id(request)] = nil
             histories[try id(request)] = nil
@@ -391,7 +396,15 @@ final class Bridge {
         case "export":
             let composition = try document(request)
             let format = request["format"] as? String ?? "png"
-            if let parents = request["parents"] as? [[String: Any]], format == "easel", request["snapshot"] as? Bool == true {
+            if format == "pxd" {
+                guard let data = pixelmatorSources[try id(request)], !composition.needsCopyBeforeEditing,
+                      composition.channels.isEmpty else { throw PXDReader.Failure.notPixelmator }
+                let original = FileWrapper(regularFileWithContents: data)
+                let file = try PXDWriter.fileWrapper(for: composition, original: original)
+                guard let bytes = file.regularFileContents else { throw PXDReader.Failure.notPixelmator }
+                _ = try PXDReader.composition(from: file)
+                output = bytes
+            } else if let parents = request["parents"] as? [[String: Any]], format == "easel", request["snapshot"] as? Bool == true {
                 var current = composition
                 for parent in parents {
                     var container = try document(parent)
@@ -514,6 +527,7 @@ final class Bridge {
         guard let composition = documents[documentID] else { return [:] }
         var result = describe(composition)
         let history = histories[documentID] ?? History()
+        result["canExportPXD"] = pixelmatorSources[documentID] != nil && !composition.needsCopyBeforeEditing && composition.channels.isEmpty
         result["checkpoints"] = checkpoints[documentID]?.keys.sorted() ?? []
         result["historyLabels"] = history.labels
         result["historyIndex"] = history.undos.count

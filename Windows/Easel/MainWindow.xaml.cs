@@ -244,7 +244,7 @@ public sealed partial class MainWindow : Window
     }
 
     static readonly (string Key, string Format)[] ExportFormats =
-        [("Export.PNG", "png"), ("Export.JPEG", "jpeg"), ("Export.PSD", "psd"), ("PSB", "psb"), ("Export.SVG", "svg"), ("Export.Easel", "easel")];
+        [("Export.PNG", "png"), ("Export.JPEG", "jpeg"), ("Export.PSD", "psd"), ("PSB", "psb"), ("Pixelmator Pro", "pxd"), ("Export.SVG", "svg"), ("Export.Easel", "easel")];
 
     void BuildToolbar()
     {

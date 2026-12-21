@@ -345,6 +345,11 @@ public sealed partial class MainWindow
     async Task Export(string format)
     {
         if (doc == null) return;
+        if (format == "pxd" && (Info is not { } source || !source.GetProperty("canExportPXD").GetBoolean()))
+        {
+            await Alert(Loc.T("Web.Losses.Message"));
+            return;
+        }
         if (format is "jpeg" or "png")
         {
             var options = new StackPanel { Spacing = 10, Width = 300 };
@@ -389,6 +394,7 @@ public sealed partial class MainWindow
         try
         {
             bool original = string.Equals(path, documentPath, StringComparison.OrdinalIgnoreCase);
+            if (format == "pxd" && original) { await Alert(Loc.T("Web.Losses.Message")); return false; }
             var losses = info.GetProperty("losses").EnumerateArray().Select(x => x.GetString()).ToList();
             if (info.GetProperty("hasSmartObjects").GetBoolean()) losses.Add(Loc.T("SmartObject.Badge"));
             if (format is "psd" or "psb" && losses.Count > 0)

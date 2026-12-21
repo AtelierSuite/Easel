@@ -258,6 +258,7 @@ export class EaselWindow {
       { label: t("Export.JPEG"), action: () => this.exportJPEG() },
       { label: t("Export.PSD"), action: () => this.export("psd") },
       { label: t("Web.Export.PSB"), action: () => this.export("psb") },
+      ...(this.info?.canExportPXD ? [{ label: "Pixelmator Pro", action: () => this.export("pxd") }] : []),
       { label: t("Export.SVG"), action: () => this.export("svg") },
       ...("showDirectoryPicker" in window ? [{ label: t("Web.Export.Folder"), action: () => this.export("easel", { folder: true }) }] : []),
       { label: t("Export.Easel") + " (.zip)", action: () => this.export("easel") },
@@ -627,7 +628,7 @@ export class EaselWindow {
     if (this.doc === null || this.saving) return;
     const kinds = {
       png: ["png", "image/png"], jpeg: ["jpg", "image/jpeg"], psd: ["psd", "image/vnd.adobe.photoshop"], psb: ["psb", "image/vnd.adobe.photoshop"],
-      svg: ["svg", "image/svg+xml"], easel: ["easel.zip", "application/zip"],
+      pxd: ["pxd", "application/octet-stream"], svg: ["svg", "image/svg+xml"], easel: ["easel.zip", "application/zip"],
     };
     const [ext, type] = kinds[format];
     if ((format === "psd" || format === "psb") && this.info.losses.length > 0 && !(await this.showLosses(true))) return;
@@ -649,7 +650,7 @@ export class EaselWindow {
         if (this.doc === doc) this.originalTimestamp = (await options.handle.getFile()).lastModified;
       } else if (parent) await savePackage(parent, this.name, payload);
       else if (!(await saveFile(payload, `${this.name}.${ext}`, type))) return;
-      if (this.doc !== doc) return;
+      if (this.doc !== doc || format === "pxd") return;
       const { response } = await this.engine.call("saved", { doc });
       if (this.doc === doc) {
         this.info = { ...this.info, ...response };
