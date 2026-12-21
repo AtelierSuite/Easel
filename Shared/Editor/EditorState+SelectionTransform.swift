@@ -224,6 +224,10 @@ struct SelectionEditDraft: Equatable {
     var size: Double
     /// The largest size the slider goes to.
     var limit: Double
+    var refining = false
+    var feather = 0.0
+    var contrast = 0.0
+    var shift = 0.0
 }
 
 /// A selection edit as it would come out, worked out small: the picture
@@ -236,12 +240,12 @@ struct SelectionEditPreview: @unchecked Sendable {
 }
 
 extension EditorState {
-    func beginSelectionEditDraft(_ modification: SelectionModification) {
+    func beginSelectionEditDraft(_ modification: SelectionModification, refining: Bool = false) {
         guard selection != nil else { return }
         let longest = max(composition.size.width, composition.size.height)
         let limit = min(250, max(10, (longest / 8).rounded()))
         selectionEditDraft = SelectionEditDraft(
-            modification: modification, size: min(defaultSize(for: .modify(modification)), limit), limit: limit
+            modification: modification, size: min(defaultSize(for: refining ? .refine : .modify(modification)), limit), limit: limit, refining: refining
         )
         updateSelectionEditPreview()
     }
@@ -262,11 +266,12 @@ extension EditorState {
             return
         }
         let size = composition.size
+        let source = draft.refining ? composition : nil
         selectionEditPreviewTask?.cancel()
         selectionEditPreviewTask = Task { @MainActor in
             let preview = await Task.detached(priority: .userInitiated) { () -> SelectionEditPreview? in
                 guard !Task.isCancelled else { return nil }
-                return Self.selectionEditPreview(of: selection, draft: draft, canvasSize: size)
+                return Self.selectionEditPreview(of: selection, draft: draft, canvasSize: size, source: source)
             }.value
             guard !Task.isCancelled, let preview, selectionEditDraft == draft else { return }
             selectionEditPreview = preview
@@ -274,14 +279,19 @@ extension EditorState {
     }
 
     nonisolated static func selectionEditPreview(
-        of selection: Selection, draft: SelectionEditDraft, canvasSize: CGSize
+        of selection: Selection, draft: SelectionEditDraft, canvasSize: CGSize, source: Composition? = nil
     ) -> SelectionEditPreview? {
         let scale = min(1, 1024 / max(canvasSize.width, canvasSize.height, 1))
         let small = CGSize(width: max(1, (canvasSize.width * scale).rounded()), height: max(1, (canvasSize.height * scale).rounded()))
         let shrunk = selection.applying(CGAffineTransform(scaleX: small.width / canvasSize.width, y: small.height / canvasSize.height), canvasSize: small)
-        let edited = draft.size > 0
-            ? shrunk.modified(draft.modification, radius: draft.size * scale, canvasSize: small)
-            : shrunk
+        let edited: Selection?
+        if let source, draft.size > 0 {
+            let image = CompositionRenderer.thumbnail(source, maxPixelSize: 1024)
+            edited = shrunk.refined(along: image, radius: draft.size * scale, feather: draft.feather * scale,
+                                    contrast: draft.contrast, shift: draft.shift * scale)
+        } else {
+            edited = draft.size > 0 ? shrunk.modified(draft.modification, radius: draft.size * scale, canvasSize: small) : shrunk
+        }
         let width = Int(small.width), height = Int(small.height)
         let coverage = edited?.coverage(width: width, height: height) ?? [UInt8](repeating: 0, count: width * height)
         // Darkened where unselected, partly where partly selected.
@@ -306,7 +316,8 @@ extension EditorState {
         guard let draft = selectionEditDraft else { return }
         closeSelectionEditDraft()
         guard draft.size > 0 else { return }
-        perform(.modify(draft.modification), size: draft.size)
+        perform(draft.refining ? .refine : .modify(draft.modification), size: draft.size,
+                feather: draft.feather, contrast: draft.contrast, shift: draft.shift)
     }
 
     func closeSelectionEditDraft() {

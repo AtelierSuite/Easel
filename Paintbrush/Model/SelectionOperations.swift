@@ -122,7 +122,7 @@ extension Selection {
     /// The selection's edge pulled in to the picture's own edges, so it
     /// follows hair and fur: each soft edge becomes as selected as the
     /// colours there are like those inside.
-    package func refined(along picture: CGImage, radius: Double) -> Selection? {
+    package func refined(along picture: CGImage, radius: Double, feather: Double = 0, contrast: Double = 0, shift: Double = 0) -> Selection? {
         let width = picture.width, height = picture.height
         let input = SelectionImages.image(coverage(width: width, height: height), width: width, height: height)
         // A band either side of the edge is worked out again; the rest
@@ -132,7 +132,18 @@ extension Selection {
             "inputRadius": max(1, radius),
             "inputEpsilon": 0.0005,
         ])
-        let bytes = SelectionImages.bytes(of: refined, width: width, height: height)
+        let edge = min(100, max(-100, shift))
+        var adjusted = refined
+        if edge < 0 { adjusted = SelectionImages.erode(adjusted, -edge) }
+        if edge > 0 { adjusted = SelectionImages.dilate(adjusted, edge) }
+        if feather > 0 { adjusted = SelectionImages.blur(adjusted, min(100, feather)) }
+        var bytes = SelectionImages.bytes(of: adjusted, width: width, height: height)
+        if contrast > 0 {
+            let gain = 1 / max(0.01, 1 - contrast)
+            for i in bytes.indices {
+                bytes[i] = UInt8(min(255, max(0, ((Double(bytes[i]) - 127.5) * gain + 127.5).rounded())))
+            }
+        }
         return SelectionMask(bytes: bytes, width: width, height: height).map { Selection(shape: .mask($0)) }
     }
 

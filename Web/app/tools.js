@@ -525,9 +525,15 @@ class SelectTool {
     this.mode = "replace";
     this.tolerance = 0.12;
     this.contiguous = true;
+    this.refining = false;
+    this.radius = 4;
+    this.feather = this.contrast = this.shift = 0;
   }
 
   options() {
+    if (this.refining) return slider("radius", "Select.Radius", 1, 100, this.radius)
+      + slider("feather", "Select.Feather", 0, 100, this.feather) + slider("contrast", "Adjust.Contrast", 0, 100, this.contrast, "%")
+      + slider("shift", "LayerFilter.Offset", -100, 100, this.shift) + action("apply", "Select.Apply") + action("cancel", "Common.Cancel");
     return choice("kind", "Tool.Select", [["rectangle", "Select.Rectangle"], ["ellipse", "Select.Ellipse"], ["lasso", "Select.Lasso"], ["magnetic", "Select.Magnetic"], ["magic", "Select.Magic"], ["object", "Select.Object"]], this.kind)
       + choice("mode", "Select.Mode", [["replace", "Select.Mode.Replace"], ["add", "Select.Mode.Add"], ["subtract", "Select.Mode.Subtract"], ["intersect", "Select.Mode.Intersect"]], this.mode)
       + (this.kind === "magic"
@@ -542,7 +548,12 @@ class SelectTool {
       else this[key] = value;
       if (key === "kind") this.tools.renderOptions();
     });
-    bindActions(element, (name, button) => openMenu(this.menuItems(), button));
+    bindActions(element, (name, button) => {
+      if (!this.refining) return openMenu(this.menuItems(), button);
+      this.refining = false;
+      if (name === "apply") this.tools.window.selectArea({ shape: "refine", radius: this.radius, feather: this.feather, contrast: this.contrast / 100, shift: this.shift });
+      this.tools.renderOptions();
+    });
   }
 
   /** The selection menu, as the Apple apps have it; what needs a selection is off without one. */
@@ -587,7 +598,7 @@ class SelectTool {
           action: ask(label, "Select.Radius", Math.max(2, Math.round(longest / 200)), (radius) => window.selectArea({ shape: "modify", modification: id, radius })),
         })),
       },
-      { label: t("Select.RefineEdge"), disabled: !has, action: ask("Select.RefineEdge", "Select.Radius", Math.max(4, Math.round(longest / 150)), (radius) => window.selectArea({ shape: "refine", radius })) },
+      { label: t("Select.RefineEdge"), disabled: !has, action: () => { this.refining = true; this.tools.renderOptions(); } },
       { label: t("Select.Stroke"), disabled: !has, action: ask("Select.Stroke", "Select.Width", Math.max(2, Math.round(longest / 400)), (width) => act("stroke", { width, color: hexToColor(this.tools.color) })()) },
       { separator: true },
       { label: t("Select.CropToSelection"), disabled: !has, action: () => window.edit("withSelection", { action: "crop" }, { all: true }) },

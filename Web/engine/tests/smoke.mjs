@@ -693,6 +693,7 @@ await test("filter masks stay separate and previews leave no edits", () => {
 await test("saved channels survive archive, resize, delete and undo", () => {
   const { doc } = call({ op: "new", width: 32, height: 24 }).response;
   call({ op: "select", doc, shape: "rectangle", rect: [3, 4, 10, 10] });
+  assert.ok(call({ op: "select", doc, shape: "refine", radius: 2, feather: 1, contrast: 0.5, shift: 1 }).response.selection);
   const [channel] = call({ op: "layers", doc, action: "saveChannel", name: "Foreground" }).response.channels;
   const bytes = call({ op: "export", doc, format: "easel" }).payload;
   const copy = call({ op: "open", name: "selection.easel.zip" }, bytes).response;

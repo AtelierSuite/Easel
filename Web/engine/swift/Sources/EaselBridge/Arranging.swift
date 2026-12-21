@@ -235,7 +235,9 @@ enum Arranging {
             return current.modified(modification, radius: max(0.5, request["radius"] as? Double ?? 2), canvasSize: size)
         case "refine":
             guard let current else { return nil }
-            return current.refined(along: CompositionRenderer.render(composition), radius: max(1, request["radius"] as? Double ?? 4))
+            return current.refined(along: CompositionRenderer.render(composition), radius: min(250, max(1, request["radius"] as? Double ?? 4)),
+                                   feather: request["feather"] as? Double ?? 0, contrast: request["contrast"] as? Double ?? 0,
+                                   shift: request["shift"] as? Double ?? 0)
         default:
             return current
         }

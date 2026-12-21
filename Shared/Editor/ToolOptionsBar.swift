@@ -325,13 +325,20 @@ struct ToolOptionsBar: View {
 
     /// A feather, grow or shrink being tried: its size on a slider, the
     /// canvas showing the result as it changes.
+    private func refineValue(_ key: WritableKeyPath<SelectionEditDraft, Double>) -> Binding<Double> {
+        Binding(get: { state.selectionEditDraft?[keyPath: key] ?? 0 }, set: { value in
+            state.selectionEditDraft?[keyPath: key] = value
+            state.updateSelectionEditPreview()
+        })
+    }
+
     private func selectionEditOptions(_ draft: SelectionEditDraft) -> some View {
         Group {
             GlassGroup(scrollsHorizontally: true) {
-                Label(draft.modification.label, systemImage: draft.modification.symbolName)
+                Label(draft.refining ? "Select.RefineEdge" : draft.modification.label, systemImage: draft.refining ? "wand.and.sparkles" : draft.modification.symbolName)
                     .labelStyle(.iconOnly)
                     .frame(width: EditorToolbarMetrics.controlSize, height: EditorToolbarMetrics.controlSize)
-                    .help(Text(draft.modification.label))
+                    .help(Text(draft.refining ? "Select.RefineEdge" : draft.modification.label))
                 OptionSlider(
                     value: Binding(get: { draft.size }, set: { state.setSelectionEditSize($0.rounded()) }),
                     range: 0...draft.limit, label: "Select.Radius",
@@ -342,6 +349,11 @@ struct ToolOptionsBar: View {
                     )
                 )
                 .accessibilityIdentifier("selectionEditSize")
+                if draft.refining {
+                    OptionSlider(value: refineValue(\.feather), range: 0...100, label: "Select.Feather", valueText: "\(Int(draft.feather)) px")
+                    OptionSlider(value: refineValue(\.contrast), label: "Adjust.Contrast", valueText: "\(Int(draft.contrast * 100))%")
+                    OptionSlider(value: refineValue(\.shift), range: -100...100, label: "LayerFilter.Offset", valueText: "\(Int(draft.shift)) px")
+                }
             }
             GlassGroup(scrollsHorizontally: true) {
                 GlassIconButton(symbol: "xmark", label: "Common.Cancel") {

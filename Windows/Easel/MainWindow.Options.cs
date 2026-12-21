@@ -88,7 +88,12 @@ public sealed partial class MainWindow
             {
                 foreach (var action in new[] { "feather", "expand", "contract", "smooth", "border" })
                     Command("Select." + Capital(action), () => _ = SelectArea(new JsonObject { ["shape"] = "modify", ["modification"] = action, ["radius"] = radius }));
-                Command("Select.RefineEdge", () => _ = SelectArea(new JsonObject { ["shape"] = "refine", ["radius"] = radius }));
+                double feather = 0, contrast = 0, shift = 0;
+                Number("Select.Feather", 0, 100, 0, x => feather = x);
+                Percent("Adjust.Contrast", 0, x => contrast = x);
+                Number("LayerFilter.Offset", -100, 100, 0, x => shift = x);
+                Command("Select.RefineEdge", () => _ = SelectArea(new JsonObject { ["shape"] = "refine", ["radius"] = radius,
+                    ["feather"] = feather, ["contrast"] = contrast, ["shift"] = shift }));
             }
         }
         if (tool == "crop")

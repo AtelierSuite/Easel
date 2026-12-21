@@ -67,7 +67,7 @@ extension EditorState {
     }
 
     /// Carries out a selection edit `size` canvas pixels big.
-    func perform(_ edit: SelectionEdit, size: Double) {
+    func perform(_ edit: SelectionEdit, size: Double, feather: Double = 0, contrast: Double = 0, shift: Double = 0) {
         guard let selection else { return }
         let canvasSize = composition.size
         switch edit {
@@ -75,7 +75,7 @@ extension EditorState {
             replaceSelection { selection.modified(modification, radius: size, canvasSize: canvasSize) }
         case .refine:
             let picture = CompositionRenderer.render(composition)
-            replaceSelection { selection.refined(along: picture, radius: size) }
+            replaceSelection { selection.refined(along: picture, radius: size, feather: feather, contrast: contrast, shift: shift) }
         case .stroke:
             strokeSelection(width: size)
         }
@@ -119,6 +119,11 @@ private struct SelectionEditAlert: ViewModifier {
         content
             .onChange(of: state.pendingSelectionEdit) { _, edit in
                 guard let edit else { return }
+                if case .refine = edit {
+                    state.pendingSelectionEdit = nil
+                    state.beginSelectionEditDraft(.feather, refining: true)
+                    return
+                }
                 if case .modify(let modification) = edit {
                     // Tried on a slider over the canvas, to see it as it changes.
                     state.pendingSelectionEdit = nil
