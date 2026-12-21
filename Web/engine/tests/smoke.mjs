@@ -1260,6 +1260,42 @@ await test("type actions replay changed fields on whole characters and keep the 
   call({ op: "close", doc });
 });
 
+await test("a custom tip embedded by another editor stays in the action", () => {
+  const { doc, rows } = call({ op: "new", width: 64, height: 64, fill: [0, 0, 0, 0] }).response;
+  const layer = rows[0].id;
+  const input = call({ op: "export", doc, format: "png", snapshot: true }).payload;
+  call({ op: "layers", doc, layer, action: "recordAction" });
+  call({ op: "stroke", doc, layer, points: [32, 32, 1], size: 32 });
+  call({ op: "layers", doc, layer, action: "stopAction" });
+  const archive = call({ op: "export", doc, format: "easel" }).payload;
+  const raw = rawPixels(128, 128, (_, y) => [255, 255, 255, y < 32 ? 255 : 0]);
+  const stamp = call({ op: "open", name: "tip.heic" }, raw).response.doc;
+  const tip = call({ op: "export", doc: stamp, format: "png", snapshot: true }).payload;
+  const custom = execFileSync("python3", ["-c", `
+import io,sys,zipfile,json
+src = zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()))
+data = io.BytesIO()
+with zipfile.ZipFile(data, "w") as out:
+    for name in src.namelist():
+        item = src.read(name)
+        if name == "Manifest.json":
+            manifest = json.loads(item)
+            stroke = manifest["recordedAction"]["steps"][0]["brush"]["_0"]
+            stroke["settings"]["tip"] = "custom"
+            stroke["tipData"] = sys.argv[1]
+            item = json.dumps(manifest).encode()
+        out.writestr(name, item)
+sys.stdout.buffer.write(data.getvalue())
+`, Buffer.from(tip).toString("base64")], { input: archive });
+  const copy = call({ op: "open", name: "custom.easel" }, custom).response;
+  const png = call({ op: "actionImage", doc: copy.doc }, input).payload;
+  const result = call({ op: "open", name: "replay.png" }, png).response;
+  const pixels = call({ op: "render", doc: result.doc }).payload;
+  assert.equal(pixel(pixels, 64, 32, 32)[3], 0);
+  assert.ok(pixel(pixels, 64, 32, 19)[3] > 0);
+  for (const id of [doc, stamp, copy.doc, result.doc]) call({ op: "close", doc: id });
+});
+
 await test("recorded flood fill follows the new image boundary and skips locked layers", () => {
   const { doc, rows } = call({ op: "new", width: 32, height: 24 }).response;
   const layer = rows[0].id;

@@ -168,6 +168,7 @@ package struct Stroke: Equatable, Sendable {
     package var clip: Selection?
     /// What a paint-mixing brush picks colour up from.
     package var pickup: PaintSource?
+    package var embeddedTip: LayerImage?
 
     package init(points: [StrokePoint], settings: BrushSettings, kind: Kind, clip: Selection? = nil) {
         self.points = points

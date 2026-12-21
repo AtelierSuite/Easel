@@ -13,6 +13,7 @@ package struct RecordedStroke: Codable, Equatable, Sendable {
     private let target: Target
     private let hides: Bool
     private let mixes: Bool
+    private let tipData: Data?
     private let clip: RecordedSelection?
 
     package init?(_ strokes: [Stroke], canvas: CGSize, target: Target = .pixels, hides: Bool = false) {
@@ -23,6 +24,10 @@ package struct RecordedStroke: Codable, Equatable, Sendable {
         settings = first.settings
         kind = first.kind
         mixes = first.pickup != nil
+        if settings.tip == .custom {
+            let tip = first.embeddedTip ?? LayerImage(BrushTipImage.image(.custom, softness: settings.softness, custom: settings.customTip))
+            tipData = try? tip.pngData()
+        } else { tipData = nil }
         paths = strokes.map(\.points)
         clip = first.clip.map(RecordedSelection.init)
     }
@@ -44,12 +49,19 @@ package struct RecordedStroke: Codable, Equatable, Sendable {
         if case .clone(let offset) = kind {
             operation = .clone(offset: CGVector(dx: offset.dx * sx, dy: offset.dy * sy))
         }
+        var embedded: LayerImage?
+        if let tipData {
+            guard let image = try? ImageCodec.decode(tipData), image.width == CustomBrushTips.size, image.height == CustomBrushTips.size else { return }
+            embedded = LayerImage(image)
+        }
         let strokes = paths.map { path in
-            Stroke(points: path.map { point in
+            var stroke = Stroke(points: path.map { point in
                 var copy = point
                 copy.location = point.location.applying(scale)
                 return copy
             }, settings: brush, kind: operation, clip: selection)
+            stroke.embeddedTip = embedded
+            return stroke
         }
         if target == .mask || target == .filterMask {
             let key: WritableKeyPath<Layer, LayerMask?> = target == .mask ? \.mask : \.filterMask

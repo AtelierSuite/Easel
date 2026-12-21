@@ -92,6 +92,28 @@ struct ArchiveTests {
         #expect(result.style(in: NSRange(location: 3, length: 1)).isPlain)
     }
 
+    @Test func recordedCustomTipTravelsWithTheAction() throws {
+        let size = CGSize(width: 64, height: 64)
+        let stamp = Bitmap.render(size: CGSize(width: 128, height: 128)) { context in
+            context.setFillColor(RGBAColor.white.cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: 128, height: 32))
+        }
+        let settings = BrushSettings(size: 32, tip: .custom, customTip: UUID())
+        var stroke = Stroke(points: [StrokePoint(location: CGPoint(x: 32, y: 32))], settings: settings, kind: .paint)
+        stroke.embeddedTip = LayerImage(stamp)
+        var action = RecordedAction()
+        action.record(try #require(RecordedStroke([stroke], canvas: size)))
+        var document = Composition.blank(size: size)
+        let expected = Painter.paint(stroke, onto: document.layers[0].image.cgImage)
+        document.recordedAction = action
+        var copy = try CompositionArchive.composition(fromZip: CompositionArchive.zipped(document))
+        copy.playAction(on: copy.layers[0].id, batch: false)
+        let actual = copy.layers[0].image.cgImage
+        #expect(TestImages.pixel(actual, x: 32, y: 32).alpha == 0)
+        #expect(TestImages.pixel(actual, x: 32, y: 19).alpha == TestImages.pixel(expected, x: 32, y: 19).alpha)
+        #expect(TestImages.pixel(actual, x: 32, y: 19).alpha > 0)
+    }
+
     @Test func replayFillAndGradientOnDifferentCanvasSizes() throws {
         let size = CGSize(width: 20, height: 20)
         var action = RecordedAction()
