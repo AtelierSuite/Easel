@@ -429,7 +429,10 @@ package enum PSDWriter {
         header.ascii(blendKey(layer.blendMode))
         header.uint8(Int((min(max(opacity, 0), 1) * 255).rounded()))
         header.uint8(layer.isClipped ? 1 : 0)
-        header.uint8(layer.isVisible ? 0 : 2)
+        let shape = layer.vector != nil && (blocks.contains { $0.key == "vmsk" || $0.key == "vsms" }
+            || preserved.contains { $0.key == "vmsk" || $0.key == "vsms" })
+        // Bits 3 and 4 identify the stored pixels as a preview of the shape.
+        header.uint8((layer.isVisible ? 0 : 2) | (shape ? 0x18 : 0))
         header.uint8(0)
 
         if layer.isLocked { blocks.append(("lspf", PSDDocumentInfo.lockBlock)) }

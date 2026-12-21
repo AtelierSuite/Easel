@@ -451,8 +451,13 @@ package enum PSDReader {
             func editableShape() -> VectorPath? {
                 guard format.depth == 8, format.mode == .rgb, record.mask == nil, record.realMask == nil,
                       record.blocks["SoLd"] == nil, record.blocks["SoLE"] == nil,
-                      !record.extras.blocks.contains(where: { $0.key == "vstk" || $0.key == "vscg" }),
                       let mask = record.blocks["vmsk"] ?? record.blocks["vsms"] else { return nil }
+                let style = record.extras.blocks.first { $0.key == "vstk" }
+                let content = record.extras.blocks.first { $0.key == "vscg" }
+                if style != nil || content != nil {
+                    guard let style, let content else { return nil }
+                    return PSDVectorMask.strokedPath(Array(style.data), fill: Array(content.data), mask: mask, canvas: canvas)
+                }
                 if let gradient = record.blocks["GdFl"] {
                     return PSDVectorMask.gradientPath(gradient, mask: mask, canvas: canvas)
                 }

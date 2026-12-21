@@ -1504,6 +1504,38 @@ await test("multi-layer placement is one undo step and respects locks", () => {
   call({ op: "close", doc });
 });
 
+await test("Photoshop strokes preserve open lines and outlined gradients as editable shapes", () => {
+  for (const closed of [true, false]) {
+    const { doc } = call({ op: "new", width: 48, height: 48, fill: [0, 0, 0, 0] }).response;
+    const nodes = [[8,8],[40,8],[40,40],[8,40]].slice(0, closed ? 4 : 2).map(([x,y]) => ({ x, y, smooth: false }));
+    const stroke = [0, 0, 1, 0.5];
+    const paths = [{ closed, fill: closed ? [1, 0, 0, 1] : null, stroke, strokeWidth: 3, nodes }];
+    const layer = call({ op: "vector", doc, action: "add", paths }).response.added;
+    const strokeStyle = { cap: "square", join: "bevel", dash: "dashed", alignment: closed ? "outside" : "center" };
+    call({ op: "vector", doc, layer, action: "style", strokeStyle, ...(closed ? { gradient: "linear" } : {}) });
+    for (const format of ["psd", "psb"]) {
+      const file = call({ op: "export", doc, format, snapshot: true }).payload;
+      const bytes = Buffer.from(file);
+      for (const key of ["vstk", "vsms", "vscg"]) assert.ok(bytes.includes(Buffer.from(key)), key);
+      const blend = bytes.lastIndexOf(Buffer.from("8BIMnorm"), bytes.indexOf(Buffer.from("8BIMvstk")));
+      assert.ok(blend >= 0);
+      assert.equal(bytes[blend + 10] & 0x18, 0x18);
+      const copy = call({ op: "open", name: "stroke." + format }, file).response;
+      const shape = copy.rows.find(r => r.type === "vector");
+      const result = call({ op: "paths", doc: copy.doc, layer: shape.id }).response.paths[0];
+      assert.equal(result.closed, closed);
+      assert.equal(result.nodes.length, nodes.length);
+      assert.deepEqual(result.stroke, stroke);
+      assert.equal(result.strokeWidth, 3);
+      for (const [key, value] of Object.entries(strokeStyle)) assert.equal(result.strokeStyle[key], value);
+      if (closed) assert.equal(result.gradient.kind, "linear");
+      else assert.equal(result.fill, null);
+      call({ op: "close", doc: copy.doc });
+    }
+    call({ op: "close", doc });
+  }
+});
+
 await test("Photoshop gradient layers keep editable paths and transparency after a second save", () => {
   const { doc } = call({ op: "new", width: 48, height: 48, fill: [0, 0, 0, 0] }).response;
   const path = { closed: true, fill: [1, 0, 0, 1], stroke: null, strokeWidth: 0,

@@ -7,6 +7,35 @@ import Testing
 
 @Suite("Saving Photoshop documents")
 struct PSDWriterTests {
+    @Test(arguments: VectorStrokeStyle.Alignment.allCases, [false, true])
+    func editablePhotoshopStrokes(alignment: VectorStrokeStyle.Alignment, large: Bool) throws {
+        let size = CGSize(width: 64, height: 64)
+        let nodes = [(10, 10), (50, 10), (50, 50), (10, 50)].map { VectorNode(point: CGPoint(x: $0.0, y: $0.1)) }
+        let ink = RGBAColor(red: 0, green: 0, blue: 1, alpha: 0.5)
+        for dash in VectorStrokeStyle.Dash.allCases {
+            let closed = alignment != .center
+            let style = VectorStrokeStyle(dash: dash, cap: dash == .dotted ? .round : .square, join: .bevel, alignment: alignment)
+            let path = VectorPath(nodes: closed ? nodes : Array(nodes.prefix(2)), isClosed: closed, fill: closed ? .white : nil,
+                                  stroke: ink, strokeWidth: 4, strokeStyle: style)
+            let picture = Composition(size: size, layers: [.vector([path], name: "Outline")])
+            let data = try PSDWriter.data(for: picture, large: large)
+            let restored = try PSDReader.composition(from: data)
+            var content = try #require(restored.layers.first?.vector)
+            let result = try #require(content.paths.first)
+            #expect(result.strokeStyle == style)
+            #expect(result.strokeWidth == 4)
+            #expect(result.stroke == ink)
+            #expect(result.isClosed == closed)
+            #expect(result.fill == path.fill)
+            #expect(result.nodes.count == path.nodes.count)
+            content.paths[0].strokeWidth = 2
+            var changed = restored
+            changed.layers[0].setVector(content)
+            let next = try PSDReader.composition(from: PSDWriter.data(for: changed, large: large))
+            #expect(next.layers.first?.vector?.paths.first?.strokeWidth == 2)
+        }
+    }
+
     @Test(arguments: PaintGradient.Kind.allCases, [false, true])
     func editableCompoundGradient(kind: PaintGradient.Kind, large: Bool) throws {
         func square(_ min: Double, _ max: Double) -> [VectorNode] {

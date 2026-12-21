@@ -6,16 +6,17 @@ import Foundation
 package enum PSDVectorMask {
     package static func shape(_ layer: Layer, canvas: CGSize) -> [(key: String, data: [UInt8])]? {
         guard let paths = layer.vector?.paths, paths.count == 1, let path = paths.first,
-              path.isClosed, path.stroke == nil, path.fillPattern == nil,
-              path.paints == nil, path.text == nil, let color = path.fill,
+              path.isClosed || (path.fill == nil && path.extraContours == nil),
+              path.fill != nil || path.stroke != nil, path.fillPattern == nil, path.paints == nil, path.text == nil,
               layer.filters.isEmpty, layer.mask == nil, layer.effects.isEmpty else { return nil }
         let fill: (String, [UInt8])
-        if let gradient = path.fillGradient {
+        if let gradient = path.fillGradient, path.fill != nil {
             guard layer.transform.rotation == 0, layer.transform.scaleX > 0,
                   layer.transform.scaleX == layer.transform.scaleY,
                   let data = gradientBlock(gradient, angle: path.gradientAngle ?? 0) else { return nil }
             fill = ("GdFl", data)
         } else {
+            let color = path.fill ?? .black
             guard color.alpha == 1 else { return nil }
             fill = ("SoCo", PSDDescriptor(classID: "null", items: [("Clr ", .rgb(color))]).versionedBytes)
         }
@@ -30,13 +31,13 @@ package enum PSDVectorMask {
         let contours = [path.nodes] + (path.extraContours ?? [])
         guard contours.count <= 1024 else { return nil }
         for (index, nodes) in contours.enumerated() {
-            guard (3...65535).contains(nodes.count) else { return nil }
-            mask.uint16(0)
+            guard ((path.isClosed ? 3 : 2)...65535).contains(nodes.count) else { return nil }
+            mask.uint16(path.isClosed ? 0 : 3)
             mask.uint16(nodes.count)
             mask.uint16(index == 0 ? 1 : 0)
             mask.zeros(20)
             for node in nodes {
-                mask.uint16(node.isSmooth ? 1 : 2)
+                mask.uint16((path.isClosed ? 0 : 3) + (node.isSmooth ? 1 : 2))
                 for point in [node.controlIn ?? node.point, node.point, node.controlOut ?? node.point] {
                     let p = point.applying(transform)
                     for value in [p.y / canvas.height, p.x / canvas.width] {
@@ -46,7 +47,86 @@ package enum PSDVectorMask {
                 }
             }
         }
-        return [fill, ("vmsk", mask.data)]
+        guard let stroke = path.stroke else { return [fill, ("vmsk", mask.data)] }
+        let style = path.strokeStyleOrDefault
+        let width = path.strokeWidth * abs(layer.transform.scaleX)
+        guard width.isFinite, width > 0, width <= 8192, abs(layer.transform.scaleX) == abs(layer.transform.scaleY),
+              style.profile == .uniform, style.startArrow == .none, style.endArrow == .none else { return nil }
+        let cap = style.dash == .dotted ? VectorStrokeStyle.Cap.round : style.cap
+        let dashes = style.dashLengths(width: path.isClosed && style.alignment != .center ? width * 2 : width)
+        let ink = PSDDescriptor(classID: "solidColorLayer", items: [("Clr ", .rgb(stroke))])
+        let descriptor = PSDDescriptor(classID: "strokeStyle", items: [
+            ("strokeStyleVersion", .integer(2)), ("strokeEnabled", .bool(true)), ("fillEnabled", .bool(path.fill != nil)),
+            ("strokeStyleLineWidth", .unit("#Pxl", width)), ("strokeStyleLineDashOffset", .unit("#Pnt", 0)),
+            ("strokeStyleMiterLimit", .double(10)),
+            ("strokeStyleLineCapType", .enumerated(type: "strokeStyleLineCapType", value: "strokeStyle" + cap.rawValue.capitalized + "Cap")),
+            ("strokeStyleLineJoinType", .enumerated(type: "strokeStyleLineJoinType", value: "strokeStyle" + style.join.rawValue.capitalized + "Join")),
+            ("strokeStyleLineAlignment", .enumerated(type: "strokeStyleLineAlignment", value: "strokeStyleAlign" + style.alignment.rawValue.capitalized)),
+            ("strokeStyleScaleLock", .bool(false)), ("strokeStyleStrokeAdjust", .bool(false)),
+            ("strokeStyleLineDashSet", .list(dashes.map { .unit("#Nne", $0 / width) })),
+            ("strokeStyleBlendMode", .enumerated(type: "BlnM", value: "Nrml")),
+            ("strokeStyleOpacity", .unit("#Prc", stroke.alpha * 100)), ("strokeStyleContent", .descriptor(ink)),
+            ("strokeStyleResolution", .double(72))
+        ])
+        return [("vsms", mask.data), ("vstk", descriptor.versionedBytes), ("vscg", Array(fill.0.utf8) + fill.1)]
+    }
+
+    package static func strokedPath(_ block: [UInt8], fill: [UInt8], mask: [UInt8], canvas: CGSize) -> VectorPath? {
+        var reader = BigEndianReader(bytes: block)
+        guard (try? reader.uint32()) == 16, let descriptor = try? PSDDescriptor.read(&reader) else { return nil }
+        let enabled = descriptor["strokeEnabled"]?.bool ?? true
+        let filled = descriptor["fillEnabled"]?.bool ?? true
+        let data = Array(fill.dropFirst(4))
+        var path: VectorPath
+        if filled && fill.starts(with: "GdFl".utf8) {
+            guard let shape = gradientPath(data, mask: mask, canvas: canvas) else { return nil }
+            path = shape
+        } else {
+            var color = RGBAColor.black
+            if filled {
+                var source = BigEndianReader(bytes: data)
+                guard fill.starts(with: "SoCo".utf8), (try? source.uint32()) == 16,
+                      let paint = try? PSDDescriptor.read(&source), let value = paint["Clr "]?.color else { return nil }
+                color = value
+            }
+            guard let shape = solidPath(mask, color: color, canvas: canvas, allowOpen: !filled) else { return nil }
+            path = shape
+            if !filled { path.fill = nil }
+        }
+        if !enabled { return filled ? path : nil }
+        let resolution = descriptor["strokeStyleResolution"]?.number ?? 72
+        func pixels(_ value: PSDDescriptor.Value?, unit: Double) -> Double? {
+            switch value {
+            case .unit("#Pxl", let x): return x
+            case .unit("#Pnt", let x): return x * resolution / 72
+            case .unit("#Nne", let x), .double(let x): return x * unit
+            default: return nil
+            }
+        }
+        guard let width = pixels(descriptor["strokeStyleLineWidth"], unit: 1), width > 0, width <= 8192,
+              (descriptor["strokeStyleBlendMode"]?.enumValue ?? "Nrml") == "Nrml",
+              (descriptor["strokeStyleLineDashOffset"]?.number ?? 0) == 0,
+              let ink = descriptor["strokeStyleContent"]?.descriptor?["Clr "]?.color else { return nil }
+        let opacity = descriptor["strokeStyleOpacity"]?.number ?? 100
+        guard (0...100).contains(opacity),
+              let cap = VectorStrokeStyle.Cap.allCases.first(where: { "strokeStyle" + $0.rawValue.capitalized + "Cap" == descriptor["strokeStyleLineCapType"]?.enumValue }),
+              let join = VectorStrokeStyle.Join.allCases.first(where: { "strokeStyle" + $0.rawValue.capitalized + "Join" == descriptor["strokeStyleLineJoinType"]?.enumValue }),
+              let alignment = VectorStrokeStyle.Alignment.allCases.first(where: { "strokeStyleAlign" + $0.rawValue.capitalized == descriptor["strokeStyleLineAlignment"]?.enumValue })
+        else { return nil }
+        var style = VectorStrokeStyle(cap: cap, join: join, alignment: alignment)
+        if let dashes = descriptor["strokeStyleLineDashSet"]?.list, !dashes.isEmpty {
+            let w = max(1, path.isClosed && alignment != .center ? 2 * width : width)
+            guard dashes.count == 2, let on = pixels(dashes[0], unit: width), let off = pixels(dashes[1], unit: width),
+                  abs(off - 2 * w) < 0.01 else { return nil }
+            if abs(on - 3 * w) < 0.01 { style.dash = .dashed }
+            else if abs(on) < 0.01, cap == .round { style.dash = .dotted }
+            else { return nil }
+        }
+        path.strokeStyle = style
+        path.stroke = ink.withAlpha(opacity / 100)
+        path.strokeWidth = width
+        guard path.bounds.width <= Double(Bitmap.maximumDimension), path.bounds.height <= Double(Bitmap.maximumDimension) else { return nil }
+        return path
     }
 
     private static let kinds: [PaintGradient.Kind: String] = [
@@ -140,10 +220,11 @@ package enum PSDVectorMask {
         return path
     }
 
-    package static func solidPath(_ block: [UInt8], color: RGBAColor, canvas: CGSize) -> VectorPath? {
+    package static func solidPath(_ block: [UInt8], color: RGBAColor, canvas: CGSize, allowOpen: Bool = false) -> VectorPath? {
         var reader = BigEndianReader(bytes: block)
         guard (try? reader.uint32()) == 3, (try? reader.uint32()) == 0 else { return nil }
         var count = 0
+        var closed = true
         var nodes: [VectorNode] = []
         var contours: [[VectorNode]] = []
         func point() throws -> CGPoint {
@@ -158,23 +239,25 @@ package enum PSDVectorMask {
             case 8:
                 guard (try? reader.uint16()) == 0 else { return nil }
                 try? reader.skip(22)
-            case 0:
-                guard count == nodes.count, contours.count < 1023, let length = try? reader.uint16(), length >= 3,
+            case 0, 3:
+                guard closed, selector == 0 || (allowOpen && count == 0) else { return nil }
+                closed = selector == 0
+                guard count == nodes.count, contours.count < 1023, let length = try? reader.uint16(), length >= (closed ? 3 : 2),
                       let operation = try? reader.int16(), count == 0 ? operation == 1 : (operation == 0 || operation == -1)
                 else { return nil }
                 if count > 0 { contours.append(nodes); nodes = [] }
                 count = Int(length)
                 try? reader.skip(20)
-            case 1, 2:
-                guard nodes.count < count, let before = try? point(), let anchor = try? point(), let after = try? point() else { return nil }
+            case 1, 2, 4, 5:
+                guard closed == (selector <= 2), nodes.count < count, let before = try? point(), let anchor = try? point(), let after = try? point() else { return nil }
                 nodes.append(VectorNode(point: anchor, controlIn: before == anchor ? nil : before,
-                                        controlOut: after == anchor ? nil : after, isSmooth: selector == 1))
+                                        controlOut: after == anchor ? nil : after, isSmooth: selector == 1 || selector == 4))
             default: return nil
             }
         }
-        guard count >= 3, nodes.count == count, reader.remaining == 0 else { return nil }
+        guard count >= (closed ? 3 : 2), nodes.count == count, reader.remaining == 0 else { return nil }
         contours.append(nodes)
-        let path = VectorPath(nodes: contours[0], isClosed: true,
+        let path = VectorPath(nodes: contours[0], isClosed: closed,
                               extraContours: contours.count > 1 ? Array(contours.dropFirst()) : nil, fill: color, strokeWidth: 0)
         guard path.bounds.width <= Double(Bitmap.maximumDimension), path.bounds.height <= Double(Bitmap.maximumDimension) else { return nil }
         return path
