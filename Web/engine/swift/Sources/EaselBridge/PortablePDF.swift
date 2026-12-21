@@ -27,6 +27,22 @@ enum PortablePDF {
         return (face.isEmpty ? family : family + "-" + face, bytes, origin)
     }
 
+    private static func gradient(_ path: VectorPath) -> [PaintGradient.Stop]? {
+        guard path.isClosed, path.fill != nil, let gradient = path.fillGradient,
+              [.linear, .radial, .reflected].contains(gradient.kind) else { return nil }
+        var stops = gradient.sortedStops
+        guard stops.count <= (gradient.kind == .reflected ? 62 : 128), stops.allSatisfy({ (0...1).contains($0.location) && $0.color.alpha == stops[0].color.alpha }),
+              zip(stops, stops.dropFirst()).allSatisfy({ $1.location - $0.location > 0.00001 }) else { return nil }
+        if stops[0].location > 0 { stops.insert(.init(location: 0, color: stops[0].color), at: 0) }
+        if let last = stops.last, last.location < 1 { stops.append(.init(location: 1, color: last.color)) }
+        guard stops.count <= 128 else { return nil }
+        if gradient.kind == .reflected {
+            let left = stops.reversed().dropLast().map { PaintGradient.Stop(location: (1 - $0.location) / 2, color: $0.color) }
+            stops = left + stops.map { PaintGradient.Stop(location: (1 + $0.location) / 2, color: $0.color) }
+        }
+        return stops
+    }
+
     static func data(for composition: Composition) -> Data {
         var objects: [Data] = []
         func add(_ data: Data) -> String {
@@ -57,7 +73,7 @@ enum PortablePDF {
             guard let vector = layer.vector,
                   vector.paths.flatMap(\.appearances).allSatisfy({ path in
                       let style = path.strokeStyleOrDefault
-                      return path.text == nil && path.fillGradient == nil && path.fillPattern == nil &&
+                      return path.text == nil && (path.fillGradient == nil || gradient(path) != nil) && path.fillPattern == nil &&
                           style.profile == .uniform && style.startArrow == .none && style.endArrow == .none &&
                           (!path.isClosed || style.alignment == .center)
                   }) else { break }
@@ -95,6 +111,30 @@ enum PortablePDF {
             }
             resources += ">>"
         }
+        var shadings: [String] = []
+        func shade(_ path: VectorPath, stops: [PaintGradient.Stop]) -> String {
+            let line = path.gradientLine
+            let radial = path.fillGradient?.kind == .radial
+            let coords: String
+            if radial {
+                let radius = hypot(line.end.x - line.start.x, line.end.y - line.start.y)
+                coords = "\(point(line.start)) 0 \(point(line.start)) \(n(radius))"
+            } else {
+                let mirror = CGPoint(x: 2 * line.start.x - line.end.x, y: 2 * line.start.y - line.end.y)
+                coords = point(path.fillGradient?.kind == .reflected ? mirror : line.start) + " " + point(line.end)
+            }
+            let segments = zip(stops, stops.dropFirst()).map { a, b in
+                "<< /FunctionType 2 /Domain [0 1] /C0 [\(color(a.color))] /C1 [\(color(b.color))] /N 1 >>"
+            }
+            let bounds = stops.dropFirst().dropLast().map { n($0.location) }.joined(separator: " ")
+            let encode = String(repeating: "0 1 ", count: segments.count)
+            let function = segments.count == 1 ? segments[0] :
+                "<< /FunctionType 3 /Domain [0 1] /Functions [\(segments.joined(separator: " "))] /Bounds [\(bounds)] /Encode [\(encode)] >>"
+            let ref = add(Data("<< /ShadingType \(radial ? 3 : 2) /ColorSpace /DeviceRGB /Coords [\(coords)] /Extend [true true] /Function \(function) >>".utf8))
+            let name = "/Sh\(shadings.count)"
+            shadings.append(name + " " + ref)
+            return name
+        }
         var states: [String: String] = [:]
         func alpha(_ fill: Double, _ stroke: Double) -> String {
             if fill == 1, stroke == 1 { return "" }
@@ -128,7 +168,8 @@ enum PortablePDF {
                 let fill = path.isClosed ? path.fill : nil
                 let stroke = path.strokeWidth > 0 ? path.stroke : nil
                 guard fill != nil || stroke != nil else { continue }
-                commands += "q " + alpha(fill?.alpha ?? 1, stroke?.alpha ?? 1)
+                let stops = gradient(path)
+                commands += "q " + alpha(stops?.first?.color.alpha ?? fill?.alpha ?? 1, stroke?.alpha ?? 1)
                 if let fill { commands += "\(color(fill)) rg\n" }
                 if let stroke {
                     let style = path.strokeStyleOrDefault
@@ -141,21 +182,28 @@ enum PortablePDF {
                         commands += "[\(lengths.map { n($0) }.joined(separator: " "))] \(n(style.dashPhase)) d\n"
                     }
                 }
+                var outline = ""
                 path.cgPath.applyWithBlock { item in
                     let p = item.pointee.points
                     switch item.pointee.type {
-                    case .moveToPoint: commands += "\(point(p[0])) m\n"
-                    case .addLineToPoint: commands += "\(point(p[0])) l\n"
-                    case .addCurveToPoint: commands += "\(point(p[0])) \(point(p[1])) \(point(p[2])) c\n"
-                    case .closeSubpath: commands += "h\n"
+                    case .moveToPoint: outline += "\(point(p[0])) m\n"
+                    case .addLineToPoint: outline += "\(point(p[0])) l\n"
+                    case .addCurveToPoint: outline += "\(point(p[0])) \(point(p[1])) \(point(p[2])) c\n"
+                    case .closeSubpath: outline += "h\n"
                     default: break
                     }
                 }
-                commands += fill == nil ? "S\n" : stroke == nil ? "f*\n" : "B*\n"
+                if let stops {
+                    commands += "q\n" + outline + "W* n \(shade(path, stops: stops)) sh Q\n"
+                    if stroke != nil { commands += outline + "S\n" }
+                } else {
+                    commands += outline + (fill == nil ? "S\n" : stroke == nil ? "f*\n" : "B*\n")
+                }
                 commands += "Q\n"
             }
             commands += "Q\n"
         }
+        if !shadings.isEmpty { resources += " /Shading << \(shadings.joined(separator: " ")) >>" }
         if !states.isEmpty {
             resources += " /ExtGState << "
             for (entry, name) in states.sorted(by: { $0.value < $1.value }) {

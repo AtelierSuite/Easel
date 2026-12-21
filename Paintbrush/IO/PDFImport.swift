@@ -673,6 +673,7 @@ extension PDFImport {
         var style = VectorStrokeStyle(cap: .butt, join: .miter)
         var dash: [Double] = []
         var phase = 0.0
+        var shadingClip: [[VectorNode]]?
     }
 
     private struct Drawing {
@@ -809,6 +810,128 @@ extension PDFImport {
             paths.append(path)
         }
 
+        mutating func shade(_ reference: Object, file: inout File) throws {
+            let shading = try file.resolve(reference)
+            guard let kind = shading["/ShadingType"]?.integer, kind == 2 || kind == 3,
+                  shading["/BBox"] == nil, shading["/Background"] == nil, paths.count < 10000 else { throw unsupported }
+            func numbers(_ value: Object?, _ count: Int) throws -> [Double] {
+                let array = try file.resolve(value).items
+                let values = array.compactMap(\.number)
+                guard array.count == count, values.count == count, values.allSatisfy({ abs($0) <= 1_000_000 }) else { throw invalid }
+                return values
+            }
+            let extend = try file.resolve(shading["/Extend"]).items
+            guard extend.count == 2, extend.allSatisfy({ $0.name == "true" }) else { throw unsupported }
+            if let domain = shading["/Domain"], try numbers(domain, 2) != [0, 1] { throw unsupported }
+            let coords = try numbers(shading["/Coords"], kind == 2 ? 4 : 6)
+            let transform = state.matrix
+            let start = CGPoint(x: coords[0], y: coords[1]).applying(transform)
+            let end: CGPoint
+            if kind == 2 {
+                end = CGPoint(x: coords[2], y: coords[3]).applying(transform)
+            } else {
+                guard coords[2] == 0, coords[5] > 0, coords[0] == coords[3], coords[1] == coords[4],
+                      abs(hypot(transform.a, transform.b) - hypot(transform.c, transform.d)) < 0.0001,
+                      abs(transform.a * transform.c + transform.b * transform.d) < 0.0001 else { throw unsupported }
+                end = CGPoint(x: coords[0] + coords[5], y: coords[1]).applying(transform)
+            }
+            guard hypot(end.x - start.x, end.y - start.y) > 0.0001 else { throw invalid }
+            let space = try file.resolve(shading["/ColorSpace"])
+            var profile: RGBMatrixProfile?
+            if space.name != "/DeviceRGB" {
+                guard space.items.count == 2, space.items[0].name == "/ICCBased" else { throw unsupported }
+                let (info, bytes) = try file.stream(space.items[1], limit: 1024 * 1024)
+                guard info["/N"]?.integer == 3, let rgb = RGBMatrixProfile(Data(bytes)) else { throw unsupported }
+                profile = rgb
+            }
+            func stop(_ t: Double, _ c: SIMD3<Double>) -> PaintGradient.Stop {
+                return .init(location: t, color: RGBAColor(red: c.x, green: c.y, blue: c.z, alpha: state.fill.alpha))
+            }
+            func ramp(_ source: [SIMD3<Double>], start: Double, end: Double) throws -> [PaintGradient.Stop] {
+                let samples = profile.map { source.map($0.srgb) } ?? source
+                let count = samples.count
+                // Reduce sampled ramps to editable stops within two byte levels.
+                var indices = [0, count - 1], spans = [(0, count - 1)]
+                while let (a, b) = spans.popLast() {
+                    var error = 2.0 / 255, split = a
+                    let step = (samples[b] - samples[a]) / Double(b - a)
+                    for i in (a + 1)..<b {
+                        let delta = samples[i] - samples[a] - step * Double(i - a)
+                        let distance = max(abs(delta.x), abs(delta.y), abs(delta.z))
+                        if distance > error { error = distance; split = i }
+                    }
+                    if split != a {
+                        guard indices.count < 128 else { throw unsupported }
+                        indices.append(split)
+                        spans += [(a, split), (split, b)]
+                    }
+                }
+                return indices.sorted().map { index in
+                    let t = index == count - 1 ? end : start + (end - start) * Double(index) / Double(count - 1)
+                    return stop(t, samples[index])
+                }
+            }
+            let function = try file.resolve(shading["/Function"])
+            var stops: [PaintGradient.Stop] = []
+            guard try numbers(function["/Domain"], 2) == [0, 1] else { throw unsupported }
+            if function["/FunctionType"]?.integer == 0 {
+                guard let ref = shading["/Function"], let count = function["/Size"]?.items.first?.integer,
+                      function["/Size"]?.items.count == 1, (2...8192).contains(count),
+                      function["/BitsPerSample"]?.integer == 8, (function["/Order"]?.integer ?? 1) == 1,
+                      try numbers(function["/Range"], 6) == [0, 1, 0, 1, 0, 1],
+                      function["/Encode"] == nil, function["/Decode"] == nil else { throw unsupported }
+                let (_, bytes) = try file.stream(ref, limit: count * 3)
+                guard bytes.count == count * 3 else { throw invalid }
+                let samples = (0..<count).map { i in
+                    SIMD3(Double(bytes[i * 3]), Double(bytes[i * 3 + 1]), Double(bytes[i * 3 + 2])) / 255
+                }
+                stops = try ramp(samples, start: 0, end: 1)
+            } else {
+                var segments = [function], bounds = [0.0, 1.0]
+                if function["/FunctionType"]?.integer == 3 {
+                    let refs = try file.resolve(function["/Functions"]).items
+                    guard (1...127).contains(refs.count) else { throw unsupported }
+                    let encode = try numbers(function["/Encode"], refs.count * 2)
+                    guard encode.indices.allSatisfy({ encode[$0] == Double($0 % 2) }) else { throw unsupported }
+                    bounds = [0] + (try numbers(function["/Bounds"], refs.count - 1)) + [1]
+                    segments = try refs.map { try file.resolve($0) }
+                }
+                for (i, segment) in segments.enumerated() {
+                    guard segment["/FunctionType"]?.integer == 2, segment["/N"]?.number == 1,
+                          try numbers(segment["/Domain"], 2) == [0, 1], bounds[i] < bounds[i + 1] else { throw unsupported }
+                    let a = try numbers(segment["/C0"], 3), b = try numbers(segment["/C1"], 3)
+                    guard (a + b).allSatisfy({ (0...1).contains($0) }) else { throw unsupported }
+                    let left = SIMD3(a), right = SIMD3(b)
+                    var samples = [left, right]
+                    if profile != nil {
+                        let step = (right - left) / 256
+                        samples = [left] + (1..<256).map { left + step * Double($0) } + [right]
+                    }
+                    let section = try ramp(samples, start: bounds[i], end: bounds[i + 1])
+                    if let last = stops.last, last.color != section[0].color { throw unsupported }
+                    if i == 0 { stops.append(section[0]) }
+                    stops += section.dropFirst()
+                    guard stops.count <= 128 else { throw unsupported }
+                }
+            }
+            let corners = [CGPoint.zero, CGPoint(x: canvas.width, y: 0), CGPoint(x: canvas.width, y: canvas.height), CGPoint(x: 0, y: canvas.height)]
+            let clip = state.shadingClip ?? [corners.map { VectorNode(point: $0) }]
+            var path = VectorPath(nodes: clip[0], isClosed: true, extraContours: clip.count > 1 ? Array(clip.dropFirst()) : nil,
+                                  fill: stops[0].color, fillGradient: PaintGradient(kind: kind == 2 ? .linear : .radial, stops: stops),
+                                  gradientAngle: atan2(start.y - end.y, end.x - start.x) * 180 / .pi, stroke: nil, strokeWidth: 0)
+            let box = path.cgPath.boundingBoxOfPath
+            guard box.width > 0, box.height > 0 else { throw unsupported }
+            func relative(_ p: CGPoint) -> CGPoint {
+                CGPoint(x: (p.x - box.minX) / box.width, y: (p.y - box.minY) / box.height)
+            }
+            let original = path.gradientLine
+            if hypot(start.x - original.start.x, start.y - original.start.y) > 0.0001 ||
+                hypot(end.x - original.end.x, end.y - original.end.y) > 0.0001 {
+                path.gradientPlacement = .init(start: relative(start), end: relative(end))
+            }
+            paths.append(path)
+        }
+
         mutating func place(_ ref: Object, resources: Object, file: inout File, depth: Int) throws {
             let header = try file.resolve(ref)
             if header["/Subtype"]?.name == "/Form" {
@@ -863,6 +986,7 @@ extension PDFImport {
 
         mutating func read(_ data: [UInt8], resources: Object, file: inout File, depth: Int = 0) throws {
             let fonts = try file.resolve(resources["/Font"] ?? .dictionary([:]))
+            let shadings = try file.resolve(resources["/Shading"] ?? .dictionary([:]))
             let images = try file.resolve(resources["/XObject"] ?? .dictionary([:]))
             let spaces = try file.resolve(resources["/ColorSpace"] ?? .dictionary([:]))
             let graphics = try file.resolve(resources["/ExtGState"] ?? .dictionary([:]))
@@ -930,7 +1054,11 @@ extension PDFImport {
                     guard abs(p.x) < 1000000, abs(p.y) < 1000000 else { throw unsupported }
                     return p
                 }
+                if state.shadingClip != nil, !["sh", "q", "Q", "gs", "cm", "ri", "n"].contains(op) { throw unsupported }
                 switch (op, args.count) {
+                case ("sh", 0):
+                    guard let resource, let ref = shadings[resource], nodes.isEmpty, contours.isEmpty else { throw invalid }
+                    try shade(ref, file: &file)
                 case ("BT", 0):
                     guard textMatrix == nil else { throw invalid }
                     line = .identity
@@ -992,12 +1120,17 @@ extension PDFImport {
                     nodes = try [point(x, y), point(right, y), point(right, top), point(x, top)].map { VectorNode(point: $0) }
                     closed = true
                 case ("W", 0), ("W*", 0):
-                    guard contours.isEmpty, nodes.count == 4, closed, nodes.allSatisfy({ $0.controlIn == nil && $0.controlOut == nil }),
+                    if contours.isEmpty, nodes.count == 4, closed, nodes.allSatisfy({ $0.controlIn == nil && $0.controlOut == nil }),
                           nodes[0].point.y == nodes[1].point.y, nodes[1].point.x == nodes[2].point.x,
                           nodes[2].point.y == nodes[3].point.y, nodes[3].point.x == nodes[0].point.x,
                           min(nodes[0].point.x, nodes[2].point.x) <= 0, max(nodes[0].point.x, nodes[2].point.x) >= canvas.width,
-                          min(nodes[0].point.y, nodes[2].point.y) <= 0, max(nodes[0].point.y, nodes[2].point.y) >= canvas.height
-                    else { throw unsupported }
+                          min(nodes[0].point.y, nodes[2].point.y) <= 0, max(nodes[0].point.y, nodes[2].point.y) >= canvas.height { break }
+                    guard try scanner.token() == "n" else { throw unsupported }
+                    finishContour()
+                    guard !contours.isEmpty, op == "W*" || contours.count == 1 else { throw unsupported }
+                    state.shadingClip = contours
+                    contours = []
+                    closed = false
                 case ("h", 0): closed = true
                 case (_, 0) where ["S", "s", "f", "F", "f*", "B", "B*", "b", "b*", "n"].contains(op): try paint(op)
                 case ("w", 1): state.width = args[0]

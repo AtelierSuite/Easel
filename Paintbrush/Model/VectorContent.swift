@@ -39,10 +39,19 @@ package struct VectorPath: Codable, Equatable, Sendable, Identifiable {
     package var extraContours: [[VectorNode]]?
     package var fill: RGBAColor?
     /// Fills the path with a gradient instead of its fill colour.
-    package var fillGradient: PaintGradient?
+    package var fillGradient: PaintGradient? {
+        didSet { if oldValue?.kind != fillGradient?.kind { gradientPlacement = nil } }
+    }
     /// Which way the gradient runs across the path, in degrees
     /// anticlockwise from rightwards.
-    package var gradientAngle: Double?
+    package var gradientAngle: Double? {
+        didSet { if oldValue != gradientAngle { gradientPlacement = nil } }
+    }
+    struct GradientPlacement: Codable, Equatable, Sendable {
+        let start: CGPoint
+        let end: CGPoint
+    }
+    var gradientPlacement: GradientPlacement?
     /// Fills the path with a repeating tile instead of its fill colour.
     package var fillPattern: PatternChoice?
     package var stroke: RGBAColor?
@@ -198,6 +207,12 @@ package struct VectorPath: Codable, Equatable, Sendable, Identifiable {
     /// straight gradient, out from its middle for the others.
     package var gradientLine: (start: CGPoint, end: CGPoint) {
         let box = cgPath.boundingBoxOfPath
+        if let placement = gradientPlacement {
+            func point(_ v: CGPoint) -> CGPoint {
+                CGPoint(x: box.minX + v.x * box.width, y: box.minY + v.y * box.height)
+            }
+            return (point(placement.start), point(placement.end))
+        }
         let radians = (gradientAngle ?? 0) * .pi / 180
         let direction = CGVector(dx: cos(radians), dy: -sin(radians))
         // Far enough to reach the box's corners.

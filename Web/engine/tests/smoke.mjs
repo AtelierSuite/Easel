@@ -496,6 +496,50 @@ await test("a native-size region has the same pixels as the export", () => {
   for (let y = 0; y < 6; y++) near(pixel(payload, 5, 1, y), pixel(whole, 40, 4, y + 13), 0);
 });
 
+await test("PDF gradient geometry and editable stops survive Illustrator and native copies", () => {
+  const make = (kind, coords) => {
+    const commands = "q 10 10 100 80 re W* n /Paint sh Q";
+    return Buffer.from(pdfObjects([
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 120 100] /Resources << /Shading << /Paint 5 0 R >> >> /Contents 4 0 R >>",
+      "<< /Length " + commands.length + " >>\nstream\n" + commands + "\nendstream",
+      "<< /ShadingType " + kind + " /ColorSpace /DeviceRGB /Coords [" + coords + "] /Extend [true true] /Function 6 0 R >>",
+      "<< /FunctionType 3 /Domain [0 1] /Functions [7 0 R 8 0 R] /Bounds [0.4] /Encode [0 1 0 1] >>",
+      "<< /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 1 0] /N 1 >>",
+      "<< /FunctionType 2 /Domain [0 1] /C0 [0 1 0] /C1 [0 0 1] /N 1 >>",
+    ]));
+  };
+  for (const [kind, coords] of [[2, "20 50 90 50"], [3, "30 50 0 30 50 60"]]) {
+    let file = make(kind, coords);
+    for (const name of ["gradient.ai", "gradient.easel.zip", "gradient.pdf"]) {
+      const { doc, rows } = call({ op: "open", name }, file).response;
+      assert.equal(rows[0].type, "vector");
+      const [path] = call({ op: "paths", doc, layer: rows[0].id }).response.paths;
+      assert.equal(path.gradient.kind, kind === 2 ? "linear" : "radial");
+      assert.deepEqual(path.gradient.stops.map(s => s.location), [0, 0.4, 1]);
+      const image = call({ op: "render", doc }).payload;
+      near(pixel(image, 120, 3, 50), [0, 0, 0, 0]);
+      near(pixel(image, 120, kind === 2 ? 48 : 54, 50), [name.endsWith("ai") ? 0 : 255, 255, 0, 255], 8);
+      if (name.endsWith("ai")) {
+        call({ op: "vector", doc, layer: rows[0].id, path: 0, action: "style",
+          stops: [0, 1, 0, 0, 1, 0.4, 1, 1, 0, 1, 1, 0, 0, 1, 1] });
+      }
+      near(pixel(image, 120, 99, 50), [0, 0, 255, 255]);
+      const format = name.endsWith("ai") ? "easel" : "pdf";
+      file = Buffer.from(call({ op: "export", doc, format, snapshot: true }).payload);
+      if (format === "pdf") {
+        assert.match(file.toString("latin1"), /\/FunctionType 3/);
+        assert.doesNotMatch(file.toString("latin1"), /\/Subtype \/Image/);
+      }
+      call({ op: "close", doc });
+    }
+  }
+  for (const coords of ["30 50 0 30 50 0", "30 50 0 30 50", "30 50 1 30 50 5"]) {
+    assert.equal(engine.call({ op: "open", name: "bad.pdf" }, make(3, coords)).response.ok, false);
+  }
+});
+
 await test("Illustrator paths retain custom dashes, phase and separate paint opacity in PDF", () => {
   const make = dash => {
     const commands = "q /Fade gs 1 0 0 rg 0 0 1 RG 4 w 2 J 2 j " + dash + " 10 10 80 80 re B* Q 100 20 10 10 re f";

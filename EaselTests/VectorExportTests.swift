@@ -132,6 +132,62 @@ struct VectorExportTests {
         #expect(!svg.contains("fill=\"#FF0000\""))
     }
 
+    @Test func sampledWideGamutPDFGradient() throws {
+        let data = NSMutableData()
+        var box = CGRect(origin: .zero, size: size)
+        let consumer = try #require(CGDataConsumer(data: data))
+        let context = try #require(CGContext(consumer: consumer, mediaBox: &box, nil))
+        let space = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+        let gradient = try #require(CGGradient(colorSpace: space, colorComponents: [1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1],
+                                             locations: [0, 0.4, 1], count: 3))
+        context.beginPDFPage(nil)
+        context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: 50), end: CGPoint(x: 200, y: 50),
+                                   options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        context.endPDFPage()
+        context.closePDF()
+        let source = try #require(CGDataProvider(data: data))
+        let page = try #require(CGPDFDocument(source)?.page(at: 1))
+        let reference = try #require(CGContext(data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 800,
+                                               space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        reference.drawPDFPage(page)
+        let expected = try #require(reference.makeImage())
+        let opened = try PDFImport.composition(from: data as Data)
+        #expect(opened.layers.first?.vector?.paths.first?.fillGradient != nil)
+        let actual = CompositionRenderer.render(opened)
+        for x in [15, 33, 48, 68, 95, 127, 150, 173] {
+            let a = TestImages.pixel(expected, x: x, y: 50)
+            let b = TestImages.pixel(actual, x: x, y: 50)
+            #expect(max(abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue)) <= 6)
+        }
+    }
+
+    @Test(arguments: [PaintGradient.Kind.linear, .radial, .reflected])
+    func editablePDFShading(kind: PaintGradient.Kind) throws {
+        var shape = VectorPath.shape(ShapeSpec(kind: .rectangle, start: CGPoint(x: 12, y: 10), end: CGPoint(x: 92, y: 90),
+                                               isFilled: true, lineWidth: 1, color: .white))[0]
+        shape.stroke = nil
+        shape.fillGradient = PaintGradient(kind: kind, stops: [
+            .init(location: 0, color: .black), .init(location: 0.4, color: .white), .init(location: 1, color: .black)
+        ])
+        shape.gradientAngle = 0
+        let source = Composition(size: size, layers: [.vector([shape], name: "Ramp")])
+        let opened = try PDFImport.composition(from: PDFWriter.data(for: source))
+        let copy = try CompositionArchive.composition(fromZip: CompositionArchive.zipped(opened))
+        let path = try #require(copy.layers.first?.vector?.paths.first)
+        let gradient = try #require(path.fillGradient)
+        #expect(gradient.kind == (kind == .radial ? .radial : .linear))
+        #expect(gradient.stops.count >= 3)
+        let expected = CompositionRenderer.render(source)
+        let actual = CompositionRenderer.render(copy)
+        for x in [18, 25, 36, 52, 76, 83] {
+            let a = TestImages.pixel(expected, x: x, y: 50)
+            let b = TestImages.pixel(actual, x: x, y: 50)
+            #expect(abs(a.red - b.red) <= 5)
+            #expect(a.alpha == b.alpha)
+        }
+    }
+
     @Test func editableDashesAndPaintAlpha() throws {
         var shape = VectorPath.shape(ShapeSpec(kind: .rectangle, start: CGPoint(x: 20, y: 20), end: CGPoint(x: 80, y: 80),
                                                isFilled: true, lineWidth: 3, color: .white))[0]

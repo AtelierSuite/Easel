@@ -11,7 +11,7 @@ package enum PSDVectorMask {
               layer.filters.isEmpty, layer.mask == nil, layer.effects.isEmpty else { return nil }
         let fill: (String, [UInt8])
         if let gradient = path.fillGradient, path.fill != nil {
-            guard layer.transform.rotation == 0, layer.transform.scaleX > 0,
+            guard path.gradientPlacement == nil, layer.transform.rotation == 0, layer.transform.scaleX > 0,
                   layer.transform.scaleX == layer.transform.scaleY,
                   let data = gradientBlock(gradient, angle: path.gradientAngle ?? 0) else { return nil }
             fill = ("GdFl", data)
