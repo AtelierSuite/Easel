@@ -31,15 +31,72 @@ package enum PDFImport {
         var file = File(bytes: bytes, offsets: offsets)
         let catalog = try file.resolve(trailer["/Root"])
         let tree = try file.resolve(catalog["/Pages"])
-        guard tree["/Count"]?.number == 1 else { throw unsupported }
-        var page = tree
-        for _ in 0..<12 {
-            guard let child = page["/Kids"]?.items.first else { break }
-            let next = try file.resolve(child)
-            guard case .dictionary(var fields) = next else { throw invalid }
-            for key in ["/Resources", "/MediaBox", "/CropBox", "/Rotate"] where fields[key] == nil { fields[key] = page[key] }
-            page = .dictionary(fields)
+        guard let count = tree["/Count"]?.number, (1...64).contains(count) else { throw unsupported }
+        var pages: [Object] = []
+        var visited = Set<Int>()
+        func collect(_ node: Object, depth: Int) throws {
+            guard depth < 12, pages.count < 64 else { throw unsupported }
+            if node["/Type"]?.name == "/Page" {
+                pages.append(node)
+                return
+            }
+            guard node["/Type"]?.name == "/Pages" else { throw invalid }
+            let children = try file.resolve(node["/Kids"]).items
+            guard (1...64).contains(children.count) else { throw invalid }
+            for child in children {
+                guard case .reference(let id) = child, visited.insert(id).inserted,
+                      case .dictionary(var fields) = try file.resolve(child) else { throw invalid }
+                for key in ["/Resources", "/MediaBox", "/CropBox", "/Rotate"] where fields[key] == nil { fields[key] = node[key] }
+                try collect(.dictionary(fields), depth: depth + 1)
+            }
         }
+        try collect(tree, depth: 0)
+        guard Double(pages.count) == count else { throw invalid }
+        var remainingPixels = 96_000_000.0, remainingOperations = 100000
+        var picture = Composition(size: .zero, layers: [])
+        var x = 0.0, y = 0.0, rowHeight = 0.0
+        let columns = Int(ceil(sqrt(count)))
+        for (index, page) in pages.enumerated() {
+            var drawing = try draw(page, file: &file, pixels: remainingPixels, operations: remainingOperations)
+            if pages.count == 1 {
+                guard !drawing.layers.isEmpty else { throw invalid }
+                return Composition(size: drawing.canvas, layers: drawing.layers)
+            }
+            remainingPixels = drawing.pixelBudget - drawing.canvas.width * drawing.canvas.height
+            remainingOperations = drawing.operations
+            if index % columns == 0 || x + drawing.canvas.width > Double(Bitmap.maximumDimension) {
+                y += rowHeight
+                rowHeight = 0
+                x = 0
+            }
+            let rect = CGRect(origin: CGPoint(x: x, y: y), size: drawing.canvas)
+            picture.size.width = max(picture.size.width, rect.maxX)
+            picture.size.height = max(picture.size.height, rect.maxY)
+            guard remainingPixels >= 0, rect.maxY <= Double(Bitmap.maximumDimension),
+                  picture.size.width * picture.size.height <= 96_000_000,
+                  picture.layers.count + drawing.layers.count <= 512 else { throw unsupported }
+            let title = "PDF \(index + 1)"
+            var group = LayerGroup(name: title)
+            if !drawing.layers.isEmpty {
+                group.mask = GroupMask(image: LayerImage(Bitmap.solid(size: rect.size, color: .white)),
+                                       transform: LayerTransform(position: CGPoint(x: rect.midX, y: rect.midY)))
+                picture.groups.append(group)
+            }
+            picture.artboards.append(Artboard(name: title, rect: rect, groupID: drawing.layers.isEmpty ? nil : group.id))
+            for i in drawing.layers.indices {
+                drawing.layers[i].groupID = group.id
+                drawing.layers[i].transform.position.x += x
+                drawing.layers[i].transform.position.y += y
+            }
+            picture.layers.append(contentsOf: drawing.layers)
+            x = rect.maxX
+            rowHeight = max(rowHeight, rect.height)
+        }
+        guard !picture.layers.isEmpty else { throw invalid }
+        return picture
+    }
+
+    private static func draw(_ page: Object, file: inout File, pixels: Double, operations: Int) throws -> Drawing {
         guard page["/Type"]?.name == "/Page", (page["/Rotate"]?.number ?? 0) == 0,
               (page["/UserUnit"]?.number ?? 1) == 1, page["/Annots"] == nil else { throw unsupported }
         let box = try file.resolve(page["/CropBox"] ?? page["/MediaBox"]).items.compactMap(\.number)
@@ -48,8 +105,10 @@ package enum PDFImport {
         let limit = Double(Bitmap.maximumDimension)
         guard (1...limit).contains(size.width), (1...limit).contains(size.height) else { throw unsupported }
         var drawing = Drawing(canvas: size, state: State(matrix: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: -box[0], ty: box[3])))
+        drawing.pixelBudget = pixels
+        drawing.operations = operations
         let resources = try file.resolve(page["/Resources"] ?? .dictionary([:]))
-        guard let contents = page["/Contents"] else { throw invalid }
+        guard let contents = page["/Contents"] else { return drawing }
         let refs = contents.items.isEmpty ? [contents] : contents.items
         guard refs.count <= 256 else { throw unsupported }
         for ref in refs {
@@ -57,8 +116,8 @@ package enum PDFImport {
             try drawing.read(stream, resources: resources, file: &file)
         }
         try drawing.flush()
-        guard !drawing.layers.isEmpty, drawing.stack.isEmpty else { throw invalid }
-        return Composition(size: size, layers: drawing.layers)
+        guard drawing.stack.isEmpty else { throw invalid }
+        return drawing
     }
 
     private enum Object {

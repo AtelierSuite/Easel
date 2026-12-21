@@ -78,6 +78,34 @@ struct VectorExportTests {
         #expect(throws: (any Error).self) { try PDFImport.composition(from: Data(data.dropLast(64))) }
     }
 
+    @Test func importMultiplePagesWithIndependentMasks() throws {
+        let data = NSMutableData()
+        let consumer = try #require(CGDataConsumer(data: data))
+        var bounds = CGRect(x: 0, y: 0, width: 32, height: 16)
+        let pdf = try #require(CGContext(consumer: consumer, mediaBox: &bounds, nil))
+        for i in 0...1 {
+            pdf.beginPDFPage(nil)
+            pdf.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+            pdf.fill(CGRect(x: i * 16, y: 0, width: 42, height: 16))
+            pdf.endPDFPage()
+        }
+        pdf.closePDF()
+        let picture = try PDFImport.composition(from: data as Data)
+        #expect(picture.size == CGSize(width: 64, height: 16))
+        #expect(picture.artboards.map(\.groupID) == picture.groups.map { Optional($0.id) })
+        #expect(picture.layers.filter(\.isVector).count == 2)
+        let second = try #require(picture.artboards.last)
+        let image = picture.render(second)
+        #expect(TestImages.pixel(image, x: 4, y: 8).alpha == 0)
+        let reference = TestImages.solid(RGBAColor(red: 1, green: 0, blue: 0), width: 1, height: 1)
+        let expected = TestImages.pixel(reference, x: 0, y: 0)
+        let actual = TestImages.pixel(image, x: 24, y: 8)
+        #expect(abs(actual.red - expected.red) <= 1)
+        #expect(abs(actual.green - expected.green) <= 1)
+        #expect(abs(actual.blue - expected.blue) <= 1)
+        #expect(actual.alpha == expected.alpha)
+    }
+
     @Test func pdfIsOnePageThatLooksLikeThePicture() throws {
         let data = PDFWriter.data(for: sample())
         let document = try #require(CGPDFDocument(CGDataProvider(data: data as CFData)!))

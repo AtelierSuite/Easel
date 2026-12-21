@@ -489,6 +489,40 @@ await test("a native-size region has the same pixels as the export", () => {
   for (let y = 0; y < 6; y++) near(pixel(payload, 5, 1, y), pixel(whole, 40, 4, y + 13), 0);
 });
 
+await test("PDF and Illustrator pages open as separate clipped artboards", () => {
+  const stream = value => `<< /Length ${value.length} >>\nstream\n${value}\nendstream`;
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] /MediaBox [0 0 20 16] >>",
+    "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>",
+    "<< /Type /Pages /Count 1 /Kids [7 0 R] >>",
+    stream("1 0 0 rg 0 0 30 16 re f"),
+    stream("0 0 1 rg 10 0 10 16 re f"),
+    "<< /Type /Page /Parent 4 0 R /Contents 6 0 R >>",
+  ];
+  let pdf = "%PDF-1.5\n";
+  const offsets = objects.map((object, i) => {
+    const offset = pdf.length;
+    pdf += `${i + 1} 0 obj\n${object}\nendobj\n`;
+    return String(offset).padStart(10, "0") + " 00000 n \n";
+  });
+  const xref = pdf.length;
+  pdf += "xref\n0 8\n0000000000 65535 f \n" + offsets.join("") + "trailer\n<< /Root 1 0 R /Size 8 >>\nstartxref\n" + xref + "\n%%EOF";
+  for (const name of ["pages.pdf", "pages.ai"]) {
+    const { doc, width, height, boards, rows } = call({ op: "open", name }, Buffer.from(pdf)).response;
+    assert.deepEqual([width, height], [40, 16]);
+    assert.deepEqual(boards.map(b => b.name), ["PDF 1", "PDF 2"]);
+    assert.equal(rows.filter(r => r.type === "vector").length, 2);
+    const pixels = call({ op: "render", doc }).payload;
+    near(pixel(pixels, width, 12, 8), [255, 0, 0, 255]);
+    assert.equal(pixel(pixels, width, 25, 8)[3], 0);
+    near(pixel(pixels, width, 35, 8), [0, 0, 255, 255]);
+    call({ op: "close", doc });
+  }
+  const cycle = pdf.replace("[7 0 R]", "[2 0 R]");
+  assert.equal(engine.call({ op: "open", name: "cycle.pdf" }, Buffer.from(cycle)).response.ok, false);
+});
+
 await test("PSB and SVG exports", () => {
   const psb = call({ op: "export", doc: pictureDoc, format: "psb" }).payload;
   assert.equal(psb[5], 2);
