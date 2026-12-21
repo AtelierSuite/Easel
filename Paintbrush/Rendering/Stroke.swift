@@ -81,7 +81,7 @@ package struct BrushDynamics: Codable, Hashable, Sendable {
     }
 }
 
-package struct StrokePoint: Equatable, Sendable {
+package struct StrokePoint: Codable, Equatable, Sendable {
     package var location: CGPoint
     /// 0...1; 1 for a finger, which has no pressure to report.
     package var pressure: Double = 1
@@ -146,7 +146,7 @@ package final class PaintSource: Equatable, Sendable {
 /// the canvas can show it on top of the layer meanwhile.
 package struct Stroke: Equatable, Sendable {
     /// What the stroke does where it passes.
-    package enum Kind: Equatable, Sendable {
+    package enum Kind: Codable, Equatable, Sendable {
         case paint, erase
         /// Retouching: the stroke is a mask the tool's effect shows through.
         case blur, mosaic, heal

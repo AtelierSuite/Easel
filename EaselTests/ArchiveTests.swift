@@ -92,6 +92,30 @@ struct ArchiveTests {
         #expect(result.style(in: NSRange(location: 3, length: 1)).isPlain)
     }
 
+    @Test func recordedBrushClipsToSelectionAndReplaysOnMasks() throws {
+        let size = CGSize(width: 32, height: 16)
+        var document = Composition.blank(size: size, fill: .white)
+        let id = document.layers[0].id
+        document.layers[0].mask = .revealingAll(size: size)
+        let coverage = (0..<512).map { UInt8($0 % 32 < 16 ? 255 : 0) }
+        let mask = try #require(SelectionMask(bytes: coverage, width: 32, height: 16))
+        let points = [StrokePoint(location: CGPoint(x: 1, y: 8)), StrokePoint(location: CGPoint(x: 31, y: 8))]
+        var stroke = Stroke(points: points, settings: BrushSettings(size: 6), kind: .paint, clip: Selection(shape: .mask(mask)))
+        var action = RecordedAction()
+        action.record(try #require(RecordedStroke([stroke], canvas: size)))
+        stroke.clip?.isInverted = true
+        action.record(try #require(RecordedStroke([stroke], canvas: size, target: .mask, hides: true)))
+        document.recordedAction = action
+        var copy = try CompositionArchive.composition(fromZip: CompositionArchive.zipped(document))
+        copy.playAction(on: id, batch: false)
+        let layer = copy.layers[0]
+        #expect(TestImages.pixel(layer.image.cgImage, x: 8, y: 8).red == 0)
+        #expect(TestImages.pixel(layer.image.cgImage, x: 24, y: 8).red == 255)
+        let savedMask = try #require(layer.mask?.image.cgImage)
+        #expect(TestImages.pixel(savedMask, x: 8, y: 8).alpha == 255)
+        #expect(TestImages.pixel(savedMask, x: 24, y: 8).alpha == 0)
+    }
+
     @Test func actionKeepsRelativeMovesAndStylesAcrossSaves() throws {
         var document = Composition.blank(size: CGSize(width: 24, height: 12), fill: .white)
         let layer = document.layers[0]

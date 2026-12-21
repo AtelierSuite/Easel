@@ -270,8 +270,23 @@ final class Bridge {
             return result
 
         case "stroke":
-            let selection = selections[try id(request)]
-            return try edit(request) { try Painting.stroke(request, in: &$0, selection: selection) }
+            let key = try id(request)
+            let selection = selections[key]
+            guard let layer = recordings[key]?.layer, (request["layer"] as? String).flatMap(UUID.init(uuidString:)) == layer else {
+                return try edit(request) { try Painting.stroke(request, in: &$0, selection: selection) }
+            }
+            var recorded: RecordedStroke?
+            let response = try edit(request) { picture in
+                let size = picture.size
+                try Painting.stroke(request, in: &picture, selection: selection) { strokes, target, hides in
+                    recorded = RecordedStroke(strokes, canvas: size, target: target, hides: hides)
+                }
+            }
+            guard let recorded else { return response }
+            recordings[key]?.draft.record(recorded)
+            var updated = response
+            updated["actionSteps"] = recordings[key]?.draft.count
+            return updated
 
         case "fill":
             let selection = selections[try id(request)]

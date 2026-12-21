@@ -25,6 +25,7 @@ struct RetouchPreparation: @unchecked Sendable {
 struct SmudgeSession {
     var layerID: Layer.ID
     var smudger: any PixelPusher
+    var recorded: Stroke?
     /// Canvas-aligned pieces of the smeared pixels, oldest first; later ones
     /// are newer and are drawn over earlier ones.
     var patches: [(rect: CGRect, image: CGImage)] = []
@@ -84,12 +85,16 @@ extension EditorState {
             ? Liquifier(pixels: pixels, settings: currentBrush, selection: selection, start: point)
             : Smudger(pixels: pixels, settings: currentBrush, selection: selection, start: point)
         smudge = SmudgeSession(layerID: layer.id, smudger: pusher, mask: aligned.mask, filterMask: aligned.filterMask)
+        if recordingLayer == layer.id {
+            smudge?.recorded = Stroke(points: [StrokePoint(location: point)], settings: currentBrush, kind: .paint, clip: selection)
+        }
     }
 
     func continueSmudge(to points: [CGPoint]) {
         guard var session = smudge else { return }
         var changed = CGRect.null
         for point in points {
+            session.recorded?.points.append(StrokePoint(location: point))
             if let rect = session.smudger.drag(to: point) { changed = changed.union(rect) }
         }
         if !changed.isNull, let image = session.smudger.patch(changed) {
@@ -110,6 +115,10 @@ extension EditorState {
             let filters = Self.liquified(layer, by: liquifier)
             update { composition in composition[session.layerID]?.filters = filters }
             return
+        }
+        if recordingLayer == session.layerID, let stroke = session.recorded,
+           let pass = RecordedStroke([stroke], canvas: size, target: session.smudger is Liquifier ? .liquify : .smudge) {
+            actionDraft.record(pass)
         }
         update { composition in
             guard var layer = composition[session.layerID] else { return }

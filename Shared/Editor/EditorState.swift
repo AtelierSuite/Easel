@@ -1688,6 +1688,10 @@ final class EditorState {
         let ids = Set(pending.map(\.id))
         // The brush hides and the eraser reveals; mirrored copies alike.
         let hides = stroke.kind == .erase
+        if recordingLayer == layerID,
+           let pass = RecordedStroke(strokes, canvas: composition.size, target: filters ? .filterMask : .mask, hides: hides) {
+            actionDraft.record(pass)
+        }
         editMask(of: layerID, hides: hides, filters: filters, finally: { [weak self] in
             self?.strokesLanded(ids)
         }) { size in
@@ -1702,6 +1706,9 @@ final class EditorState {
     }
 
     private func commit(_ stroke: Stroke, to layerID: Layer.ID) {
+        if recordingLayer == layerID, let pass = RecordedStroke(mirrored(stroke), canvas: composition.size) {
+            actionDraft.record(pass)
+        }
         if stroke.kind.isPaint, symmetry != .off {
             // Every copy in one edit, so one undo takes the whole stroke.
             let strokes = mirrored(stroke)

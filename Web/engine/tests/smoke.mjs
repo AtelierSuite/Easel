@@ -1260,6 +1260,43 @@ await test("type actions replay changed fields on whole characters and keep the 
   call({ op: "close", doc });
 });
 
+await test("recorded brush symmetry, selection and erasing survive archive and batch resizing", () => {
+  const { doc, rows } = call({ op: "new", width: 32, height: 32 }).response;
+  const layer = rows[0].id;
+  const run = (action, id = layer) => call({ op: "layers", doc, action, layer: id }).response;
+  const target = run("duplicate").added;
+  run("recordAction");
+  call({ op: "select", doc, shape: "rectangle", rect: [0, 0, 32, 16] });
+  const brush = { op: "stroke", doc, layer, kind: "paint", symmetry: "vertical",
+    color: [1, 0, 0, 1], size: 6, points: [8, 1, 1, 8, 30, 1] };
+  assert.equal(call(brush).response.actionSteps, 1);
+  call({ op: "select", doc, shape: "none" });
+  call({ ...brush, kind: "erase", symmetry: "off", points: [16, 1, 1, 16, 30, 1] });
+  assert.equal(run("stopAction").actionSteps, 2);
+  call({ op: "update", doc, id: layer, visible: false });
+  run("playAction", target);
+  const check = (id, scale) => {
+    const pixels = call({ op: "render", doc: id }).payload;
+    const at = (x, y) => pixel(pixels, 32 * scale, x * scale, y * scale);
+    for (const x of [8, 24]) {
+      near(at(x, 8), [255, 0, 0, 255]);
+      near(at(x, 24), [255, 255, 255, 255]);
+    }
+    assert.equal(at(16, 20)[3], 0);
+  };
+  check(doc, 1);
+  call({ op: "undo", doc });
+  near(pixel(call({ op: "render", doc }).payload, 32, 8, 8), [255, 255, 255, 255]);
+  const archive = call({ op: "export", doc, format: "easel" }).payload;
+  const copy = call({ op: "open", name: "strokes.easel" }, archive).response;
+  const larger = call({ op: "new", width: 64, height: 64 }).response;
+  const png = call({ op: "export", doc: larger.doc, format: "png", snapshot: true }).payload;
+  const batch = call({ op: "actionImage", doc: copy.doc }, png).payload;
+  const saved = call({ op: "open", name: "painted.png" }, batch).response;
+  check(saved.doc, 2);
+  for (const id of [doc, copy.doc, larger.doc, saved.doc]) call({ op: "close", doc: id });
+});
+
 await test("recorded moves and opacity replay after reopening and on a separate image", () => {
   const { doc, rows } = call({ op: "new", width: 16, height: 16 }).response;
   const layer = rows[0].id;

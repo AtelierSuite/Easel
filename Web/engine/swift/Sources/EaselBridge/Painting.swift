@@ -4,7 +4,8 @@ import Paintbrush
 
 /// The page's tools, changing a layer's pixels as EditorState does in the Apple apps.
 enum Painting {
-    static func stroke(_ request: [String: Any], in composition: inout Composition, selection: Selection?) throws {
+    static func stroke(_ request: [String: Any], in composition: inout Composition, selection: Selection?,
+                       record: (([Stroke], RecordedStroke.Target, Bool) -> Void)? = nil) throws {
         let onMask = editsMask(request, in: composition)
         let layerID = try paintableLayer(request, in: composition, onMask: onMask)
         let flat = request["points"] as? [Double] ?? []
@@ -57,6 +58,7 @@ enum Painting {
             // On a mask the brush hides and the eraser reveals.
             settings.color = .white
             let strokes = mirrored(Stroke(points: points, settings: settings, kind: .paint, clip: selection))
+            record?(strokes, request["filterMask"] as? Bool == true ? .filterMask : .mask, name == "paint")
             editMask(of: layerID, in: &composition, hides: name == "paint") { size in
                 Bitmap.render(size: size) { context in
                     for stroke in strokes { stroke.paint(in: context, canvasSize: size) }
@@ -65,6 +67,7 @@ enum Painting {
             return
         }
         if name == "liquify" || name == "smudge" {
+            record?([Stroke(points: points, settings: settings, kind: .paint, clip: selection)], name == "liquify" ? .liquify : .smudge, false)
             editPixels(of: layerID, in: &composition) { image in
                 guard let pixels = Bitmap.pixels(of: image) else { return nil }
                 var pusher: any PixelPusher = name == "liquify"
@@ -87,6 +90,7 @@ enum Painting {
         default: kind = .paint
         }
         let strokes = mirrored(Stroke(points: points, settings: settings, kind: kind, clip: selection))
+        record?(strokes, .pixels, false)
         editPixels(of: layerID, in: &composition, strokes: strokes) { image in
             strokes.reduce(image) { image, stroke in
                 switch kind {

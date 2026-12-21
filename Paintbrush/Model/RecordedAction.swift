@@ -3,6 +3,7 @@ import Foundation
 
 package struct RecordedAction: Equatable, Codable, Sendable {
     private enum Step: Equatable, Codable, Sendable {
+        case brush(RecordedStroke)
         case opacity(Double)
         case fill(Double)
         case blend(LayerBlendMode)
@@ -103,6 +104,10 @@ package struct RecordedAction: Equatable, Codable, Sendable {
     package var count: Int { steps.count }
     package init() {}
 
+    package mutating func record(_ stroke: RecordedStroke) {
+        append(.brush(stroke))
+    }
+
     package mutating func record(from old: Layer, to new: Layer) {
         guard old.id == new.id, !old.isAdjustment else { return }
         if let before = old.text, let after = new.text, before != after, before.string.utf16.elementsEqual(after.string.utf16) {
@@ -119,6 +124,7 @@ package struct RecordedAction: Equatable, Codable, Sendable {
         if old.blendMode != new.blendMode { append(.blend(new.blendMode)) }
         if old.filters != new.filters { append(.filters(new.filters)) }
         if old.effects != new.effects { append(.effects(new.effects)) }
+        guard old.image === new.image else { return }
         let a = old.transform, b = new.transform
         if a.position != b.position { append(.move(b.position.x - a.position.x, b.position.y - a.position.y)) }
         if a.rotation != b.rotation { append(.rotate(b.rotation - a.rotation)) }
@@ -131,7 +137,7 @@ package struct RecordedAction: Equatable, Codable, Sendable {
         guard count > 0, !ImageCodec.isReadSmaller(data) else { throw ImageCodec.Failure.unwritable }
         let image = try ImageCodec.decode(data)
         var document = Composition(image: image, name: "")
-        apply(to: &document.layers[0])
+        apply(to: &document.layers[0], canvas: document.size)
         return try ImageCodec.encode(CompositionRenderer.render(document), as: .png)
     }
 
@@ -147,12 +153,14 @@ package struct RecordedAction: Equatable, Codable, Sendable {
         }
     }
 
-    package func apply(to layer: inout Layer) {
+    package func apply(to layer: inout Layer, canvas: CGSize? = nil) {
         guard !layer.isLocked, !layer.isAdjustment else { return }
         var result = layer
         var changedType = false
         for step in steps {
             switch step {
+            case .brush(let stroke):
+                stroke.apply(to: &result, canvas: canvas ?? layer.image.size)
             case .typography(let change):
                 if var text = result.text {
                     change.apply(to: &text)
@@ -196,7 +204,7 @@ extension Composition {
             if batch {
                 guard layer.id != id, layer.isVisible, ancestors(of: layer.groupID).allSatisfy(\.isVisible) else { continue }
             } else if layer.id != id { continue }
-            action.apply(to: &layers[index])
+            action.apply(to: &layers[index], canvas: size)
         }
     }
 }
