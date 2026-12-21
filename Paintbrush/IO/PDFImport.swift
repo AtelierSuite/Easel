@@ -12,11 +12,9 @@ package enum PDFImport {
         let bytes = Array(data)
         var scanner = Scanner(bytes: bytes, index: data.distance(from: data.startIndex, to: marker.upperBound))
         guard let start = Int(try scanner.token()), bytes.indices.contains(start) else { throw invalid }
-        scanner.index = start
         var file = File(bytes: bytes, offsets: [:])
-        let trailer = try file.directory(start, scanner: &scanner)
-        guard trailer["/Encrypt"] == nil, trailer["/Prev"] == nil, trailer["/XRefStm"] == nil else { throw unsupported }
-        let catalog = try file.resolve(trailer["/Root"])
+        let root = try file.readDirectories(start)
+        let catalog = try file.resolve(root)
         let tree = try file.resolve(catalog["/Pages"])
         guard let count = tree["/Count"]?.number, (1...64).contains(count) else { throw unsupported }
         var pages: [Object] = []
@@ -328,30 +326,84 @@ package enum PDFImport {
         var offsets: [Int: Int]
         var packed: [Int: [UInt8]] = [:]
 
-        mutating func directory(_ start: Int, scanner: inout Scanner) throws -> Object {
+        private enum Entry {
+            case free
+            case direct(Int)
+            case compressed(Int, Int)
+        }
+
+        mutating func readDirectories(_ start: Int) throws -> Object {
+            var visited = Set<Int>()
+            var root: Object?
+            var entries: [Int: Entry] = [:]
+            var next: Int? = start
+            var budget = 100000
+            while let position = next {
+                guard visited.count < 64, visited.insert(position).inserted else { throw invalid }
+                var revision: [Int: Entry] = [:]
+                let trailer = try directory(position, entries: &revision, budget: &budget)
+                guard trailer["/Encrypt"] == nil else { throw unsupported }
+                if let hybrid = trailer["/XRefStm"] {
+                    guard trailer["/Type"]?.name != "/XRef", let supplement = hybrid.integer,
+                          visited.insert(supplement).inserted else { throw invalid }
+                    let stream = try directory(supplement, entries: &revision, budget: &budget)
+                    guard stream["/Type"]?.name == "/XRef", stream["/XRefStm"] == nil else { throw invalid }
+                }
+                entries.merge(revision) { newest, _ in newest }
+                guard entries.count <= 50000 else { throw unsupported }
+                if root == nil { root = trailer["/Root"] }
+                next = trailer["/Prev"]?.integer
+                guard next != nil || trailer["/Prev"] == nil else { throw invalid }
+            }
+            var groups: [Int: [Int: Int]] = [:]
+            for (key, entry) in entries {
+                switch entry {
+                case .free: continue
+                case .direct(let offset): offsets[key] = offset
+                case .compressed(let container, let index):
+                    guard groups[container]?[index] == nil else { throw invalid }
+                    groups[container, default: [:]][index] = key
+                }
+            }
+            guard let root, groups.count <= 1024 else { throw invalid }
+            try unpack(groups)
+            return root
+        }
+
+        private mutating func directory(_ start: Int, entries: inout [Int: Entry], budget: inout Int) throws -> Object {
+            guard bytes.indices.contains(start) else { throw invalid }
+            var scanner = Scanner(bytes: bytes, index: start)
             let firstToken = try scanner.token()
             if firstToken != "xref" {
                 guard let id = Int(firstToken), (1...1000000).contains(id) else { throw invalid }
                 offsets[id] = start
-                return try compressedDirectory(id)
+                defer { offsets[id] = nil }
+                return try compressedDirectory(id, entries: &entries, budget: &budget)
             }
             while true {
                 let token = try scanner.token()
                 if token == "trailer" { break }
                 guard let first = Int(token), (0...1000000).contains(first),
-                      let count = Int(try scanner.token()), (0...50000).contains(count), offsets.count + count <= 50000 else { throw invalid }
+                      let count = Int(try scanner.token()), (0...50000).contains(count), count <= budget else { throw invalid }
+                budget -= count
                 for id in first..<(first + count) {
                     guard let offset = Int(try scanner.token()) else { throw invalid }
                     let generation = try scanner.token()
-                    if try scanner.token() == "n", Int(generation) == 0, bytes.indices.contains(offset) { offsets[id] = offset }
+                    switch try scanner.token() {
+                    case "n":
+                        guard Int(generation) == 0, bytes.indices.contains(offset) else { throw unsupported }
+                        entries[id] = .direct(offset)
+                    case "f": entries[id] = .free
+                    default: throw invalid
+                    }
                 }
             }
             return try scanner.value()
         }
 
-        mutating func compressedDirectory(_ id: Int) throws -> Object {
+        private mutating func compressedDirectory(_ id: Int, entries: inout [Int: Entry], budget: inout Int) throws -> Object {
             let (info, data) = try stream(.reference(id), limit: 1_250_000)
-            guard info["/Type"]?.name == "/XRef", info["/Encrypt"] == nil, info["/Prev"] == nil,
+            guard info["/Type"]?.name == "/XRef", info["/Encrypt"] == nil,
                   let size = info["/Size"]?.integer, (1...1000001).contains(size), id < size,
                   let w = info["/W"]?.items, w.count == 3 else { throw unsupported }
             let widths = w.compactMap(\.integer)
@@ -400,32 +452,34 @@ package enum PDFImport {
             }
             let sections = info["/Index"]?.items ?? [.number(0), .number(Double(size))]
             guard !sections.isEmpty, sections.count.isMultiple(of: 2) else { throw invalid }
-            var groups: [Int: [Int: Int]] = [:]
             let start = offsets[id]
-            offsets.removeAll()
             var end = 0
             for i in stride(from: 0, to: sections.count, by: 2) {
                 guard let first = sections[i].integer, let count = sections[i + 1].integer,
                       first >= end, first <= size, count >= 0, count <= size - first,
-                      cursor / columns + count <= 50000 else { throw invalid }
+                      cursor / columns + count <= 50000, count <= budget else { throw invalid }
+                budget -= count
                 end = first + count
                 for key in first..<end {
                     let kind = widths[0] == 0 ? 1 : try field(widths[0])
                     let location = try field(widths[1]), index = try field(widths[2])
                     switch kind {
-                    case 0: break
+                    case 0: entries[key] = .free
                     case 1:
                         guard index == 0, bytes.indices.contains(location) else { throw unsupported }
-                        offsets[key] = location
+                        entries[key] = .direct(location)
                     case 2:
-                        guard location > 0, location < size, index < 50000,
-                              groups[location]?[index] == nil else { throw invalid }
-                        groups[location, default: [:]][index] = key
+                        guard location > 0, location < size, index < 50000 else { throw invalid }
+                        entries[key] = .compressed(location, index)
                     default: throw unsupported
                     }
                 }
             }
-            guard cursor == rows.count, offsets[id] == start, groups.count <= 1024 else { throw invalid }
+            guard cursor == rows.count, case .direct(let position) = entries[id], position == start else { throw invalid }
+            return info
+        }
+
+        private mutating func unpack(_ groups: [Int: [Int: Int]]) throws {
             var budget = 32 * 1024 * 1024
             for (container, expected) in groups {
                 let (header, body) = try stream(.reference(container), limit: min(4 * 1024 * 1024, budget))
@@ -446,7 +500,6 @@ package enum PDFImport {
                     packed[key] = Array(body[(first + positions[i])..<(first + positions[i + 1])])
                 }
             }
-            return info
         }
 
         var remaining = 256 * 1024 * 1024

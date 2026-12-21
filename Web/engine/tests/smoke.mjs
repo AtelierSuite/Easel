@@ -503,6 +503,30 @@ await test("Compressed PDF and Illustrator objects retain editable type and reje
   }
 });
 
+await test("PDF revisions keep the latest editable text and reject stale or cyclic references", () => {
+  const original = compressedPDF().toString("latin1");
+  const offset = Number(original.match(/startxref\n(\d+)/)[1]);
+  const hybrid = original.slice(0, original.lastIndexOf("startxref"));
+  const combined = hybrid + "xref\n1 1\n0000000000 00000 f \ntrailer\n<< /Root 1 0 R /Size 8 /XRefStm " +
+    offset + " >>\nstartxref\n" + hybrid.length + "\n%%EOF";
+  const commands = "BT /T 18 Tf 20 110 Td (Latest) Tj ET";
+  const body = "\n4 0 obj\n<< /Length " + commands.length + " >>\nstream\n" + commands + "\nendstream\nendobj\n";
+  function revision(source, record, prev) {
+    const start = source.length + body.length;
+    const entry = record ?? String(source.length + 1).padStart(10, "0") + " 00000 n ";
+    return Buffer.from(source + body + "xref\n4 1\n" + entry + "\ntrailer\n<< /Size 8 /Prev " +
+      (prev ?? source.match(/startxref\n(\d+)/)[1]) + " >>\nstartxref\n" + start + "\n%%EOF", "latin1");
+  }
+  for (const source of [original, combined, typePDF(commands.replace("Latest", "First")).toString()]) {
+    const opened = call({ op: "open", name: "revised.ai" }, revision(source)).response;
+    assert.equal(opened.rows.find(row => row.text).text.string, "Latest");
+    call({ op: "close", doc: opened.doc });
+  }
+  for (const invalid of [revision(original, "0000000000 00001 f "), revision(original, null, original.length + body.length)]) {
+    assert.equal(engine.call({ op: "open", name: "bad.pdf" }, invalid).response.ok, false);
+  }
+});
+
 await test("PDF font maps decode ligatures, supplementary characters, arrays and East Asian collections", () => {
   const cmap = "2 beginbfchar <0001> <D83CDF38> <0002> <00660069> endbfchar " +
     "2 beginbfrange <0003> <0005> <0041> <0006> <0007> [<6771> <4EAC>] endbfrange";

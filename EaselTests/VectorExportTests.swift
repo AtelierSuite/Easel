@@ -41,12 +41,21 @@ struct VectorExportTests {
             table += String(format: "%010d 00000 n \n", pdf.utf8.count)
             pdf += "\(i + 1) 0 obj\n\(obj)\nendobj\n"
         }
+        let original = pdf.utf8.count
         pdf += "\(table)trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n\(pdf.utf8.count)\n%%EOF"
         let picture = try PDFImport.composition(from: Data(pdf.utf8))
         let copy = try CompositionArchive.composition(fromZip: CompositionArchive.zipped(picture))
         #expect(copy.layers.compactMap { $0.text?.string } == ["Café (A) €", "AV", "Up"])
         try #require(copy.layers.count == 3)
         #expect(copy.layers[1].text?.runs?.first?.style.kerning == -0.08)
+        let changed = commands.replacingOccurrences(of: "Up", with: "OK")
+        let offset = pdf.utf8.count + 1
+        pdf += "\n4 0 obj\n<< /Length \(changed.utf8.count) >>\nstream\n\(changed)\nendstream\nendobj\n"
+        let revision = pdf.utf8.count
+        pdf += "xref\n4 1\n" + String(format: "%010d 00000 n \n", offset)
+        pdf += "trailer\n<< /Prev \(original) /Size 6 >>\nstartxref\n\(revision)\n%%EOF"
+        let latest = try PDFImport.composition(from: Data(pdf.utf8))
+        #expect(latest.layers.last?.text?.string == "OK")
         #expect(copy.layers[0].text?.isItalic == true)
         #expect(copy.layers[0].text?.isBold == true)
         for (layer, expected) in zip(copy.layers, [CGPoint(x: 20, y: 50), CGPoint(x: 20, y: 74), CGPoint(x: 80, y: 140)]) {
