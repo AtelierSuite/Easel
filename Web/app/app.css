@@ -460,6 +460,12 @@ body {
 
 /* MARK: - New image */
 
+.app__presets {
+  max-height: 40vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
 .app__new-form .ds-text-input {
   width: 96px;
 }

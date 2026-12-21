@@ -648,6 +648,35 @@ export class EaselWindow {
     picker.click();
   }
 
+  newExportPreset(save) {
+    const field = (id, key, attributes) => `<label class="ds-form__label" for="${id}">${escapeHTML(t("ExportPreset." + key))}</label>
+      <input id="${id}" class="ds-text-input" ${attributes}>`;
+    const side = `type="number" min="1" max="8192" placeholder="${escapeHTML(t("ExportPreset.Any"))}"`;
+    const backdrop = this.sheet(`<form class="ds-sheet" role="dialog" aria-labelledby="preset-title">
+      <div class="ds-sheet__body"><h2 id="preset-title" class="ds-sheet__title">${escapeHTML(t("ExportPreset.New"))}</h2>
+      <div class="ds-form app__new-form">
+        ${field("preset-name", "Name", 'type="text" maxlength="60" required')}
+        <label class="ds-form__label" for="preset-format">${escapeHTML(t("ExportPreset.Format"))}</label>
+        <select class="ds-text-input" id="preset-format"><option>JPEG</option><option>PNG</option></select>
+        ${field("preset-width", "MaxWidth", side)}
+        ${field("preset-height", "MaxHeight", side)}
+        ${field("preset-quality", "Quality", 'type="number" min="10" max="100" value="85" required')}
+      </div></div>
+      <div class="ds-sheet__buttons"><button class="ds-button" type="button" data-cancel>${escapeHTML(t("Common.Cancel"))}</button>
+      <button class="ds-button ds-button--primary" type="submit">${escapeHTML(t("Menu.Save"))}</button></div></form>`);
+    const input = key => backdrop.querySelector("#preset-" + key);
+    const quality = input("quality"), format = input("format"), title = input("name");
+    title.focus();
+    format.onchange = () => { quality.disabled = format.value === "PNG"; };
+    backdrop.querySelector("form").onsubmit = event => {
+      event.preventDefault();
+      if (!title.value.trim()) { title.focus(); return; }
+      const key = "custom-" + Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2, "0")).join("");
+      if (save([key, input("width").valueAsNumber || 8192, input("height").valueAsNumber || 8192,
+        quality.disabled ? 0 : quality.valueAsNumber, title.value.trim()])) dismissSheet(backdrop);
+    };
+  }
+
   exportPresets() {
     const doc = this.doc, info = this.info, name = this.name;
     if (doc == null || this.saving) return;
@@ -660,19 +689,71 @@ export class EaselWindow {
       const previous = JSON.parse(localStorage.getItem("easel.exports"));
       if (Array.isArray(previous)) selected = previous;
     } catch {}
+    const storageKey = "easel.customExports";
+    const validSide = n => Number.isInteger(n) && n >= 1 && n <= 8192;
+    let custom = [];
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey));
+      const keys = new Set();
+      if (Array.isArray(saved)) custom = saved.filter(row => Array.isArray(row) && row.length === 5 &&
+        typeof row[0] === "string" && /^custom-[a-f0-9]{32}$/.test(row[0]) &&
+        validSide(row[1]) && validSide(row[2]) && Number.isInteger(row[3]) &&
+        (row[3] === 0 || (row[3] >= 10 && row[3] <= 100)) &&
+        typeof row[4] === "string" && row[4].trim() && row[4].length <= 60 && !keys.has(row[0]) && keys.add(row[0]));
+    } catch {}
     const backdrop = this.sheet(`<form class="ds-sheet" role="dialog" aria-labelledby="batch-title">
       <div class="ds-sheet__body"><h2 id="batch-title" class="ds-sheet__title">${escapeHTML(t("ExportPreset.Title"))}</h2>
-      ${presets.map(([key, w, h, q]) => `<p><label><input type="checkbox" name="${key}" ${selected.includes(key) ? "checked" : ""}>
-        ${escapeHTML(t("ExportPreset." + key))} · ${q ? "JPEG " + q + "%" : "PNG"} ${key === "FullPNG" ? "" : w + " × " + h}</label></p>`).join("")}</div>
+      <div class="app__presets" data-presets></div>
+      <button class="ds-button" type="button" data-new-preset>${escapeHTML(t("ExportPreset.New"))}</button></div>
       <div class="ds-sheet__buttons"><button class="ds-button" type="button" data-cancel>${escapeHTML(t("Common.Cancel"))}</button>
       <button class="ds-button ds-button--primary" type="submit">${escapeHTML(t("Menu.Export"))}</button></div></form>`);
     const form = backdrop.querySelector("form");
+    const rows = form.querySelector("[data-presets]");
     const update = () => { form.querySelector("[type=submit]").disabled = !form.querySelector(":checked"); };
+    const persist = items => {
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(items));
+        custom = items;
+        return true;
+      } catch (error) {
+        this.alert(t("Web.Error.Export %@", error.message));
+        return false;
+      }
+    };
+    const addRow = ([key, w, h, q, title], checked) => {
+      const row = document.createElement("p");
+      const label = title ?? t("ExportPreset." + key);
+      const size = w === 8192 && h === 8192 ? "" : " " + w + " × " + h;
+      row.innerHTML = `<label><input type="checkbox" name="${key}" ${checked ? "checked" : ""}>
+        ${escapeHTML(label)} · ${q ? "JPEG " + q + "%" : "PNG"}${size}</label>`;
+      if (title) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "ds-button";
+        remove.textContent = t("ExportPreset.Delete");
+        remove.setAttribute("aria-label", remove.textContent + " " + title);
+        remove.onclick = () => {
+          if (!persist(custom.filter(item => item[0] !== key))) return;
+          row.remove();
+          form.querySelector("[data-new-preset]").focus();
+          update();
+        };
+        row.append(" ", remove);
+      }
+      rows.append(row);
+    };
+    for (const preset of [...presets, ...custom]) addRow(preset, selected.includes(preset[0]));
+    form.querySelector("[data-new-preset]").onclick = () => this.newExportPreset(preset => {
+      if (!persist([...custom, preset])) return false;
+      addRow(preset, true);
+      update();
+      return true;
+    });
     form.addEventListener("change", update);
     update();
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const picked = presets.filter(([key]) => form.elements.namedItem(key).checked);
+      const picked = [...presets, ...custom].filter(([key]) => form.elements.namedItem(key).checked);
       if (!picked.length || doc !== this.doc || this.saving) return;
       dismissSheet(backdrop);
       try { localStorage.setItem("easel.exports", JSON.stringify(picked.map(([key]) => key))); } catch {}
@@ -680,11 +761,12 @@ export class EaselWindow {
       this.setBusy(t("Web.Exporting"));
       try {
         const entries = [];
-        for (const [key, w, h, q] of picked) {
+        for (const [key, w, h, q, title] of picked) {
           const scale = Math.min(1, w / info.width, h / info.height);
           const { payload } = await this.engine.call("export", { doc, snapshot: true, scale, format: q ? "jpeg" : "png",
             quality: q / 100, background: q ? "white" : "transparent" });
-          entries.push({ path: key + (q ? ".jpg" : ".png"), bytes: new Uint8Array(payload) });
+          const stem = title ? (entries.length + 1) + " - " + title.replace(/[\\/:*?"<>|\x00-\x1f]/g, "-") : key;
+          entries.push({ path: stem + (q ? ".jpg" : ".png"), bytes: new Uint8Array(payload) });
         }
         this.setBusy(null);
         await saveFile(zip(entries), name + ".exports.zip", "application/zip");

@@ -23,6 +23,22 @@ static void ExpectFailure(Action action)
 var temp = Directory.CreateTempSubdirectory("EaselTests");
 try
 {
+    var library = Path.Combine(temp.FullName, "custom.json");
+    var preset = new ExportPreset(Guid.NewGuid().ToString("N"), 50, 8192, 0, "A/<icon>");
+    void Store(params ExportPreset[] items) =>
+        DocumentStore.Write(library, System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(items), false, DocumentStore.Stamp(library));
+    Store(preset);
+    var restored = ExportPreset.Read(library).Single();
+    if (restored != preset || restored.Scale(200, 96) != 0.25 || restored.Scale(30, 40) != 1 ||
+        restored.Filename(4) != "4 - A--icon-.png" || ExportPreset.Defaults[0].Filename(1) != "Web.jpg")
+        throw new Exception("Incorrect custom export settings");
+    Store(preset, preset);
+    ExpectFailure(() => ExportPreset.Read(library));
+    Store(preset with { Quality = 101 });
+    ExpectFailure(() => ExportPreset.Read(library));
+    Store();
+    if (ExportPreset.Read(library).Count != 0) throw new Exception("Preset removal failed");
+
     var path = Path.Combine(temp.FullName, "Example.easel");
     var manifest = Path.Combine(path, "Manifest.json");
     var asset = Path.Combine(path, "web-4cb34b0d-d046-46e4-a57e-c5f47b7aa0c9-image.png");

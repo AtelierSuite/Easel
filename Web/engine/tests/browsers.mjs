@@ -172,6 +172,15 @@ try {
         delete window.batchBytes;
         easel.exportPresets();
       });
+      await page.locator("[data-new-preset]").click();
+      await page.locator("#preset-name").fill("A/<icon>");
+      await page.locator("#preset-format").selectOption("PNG");
+      await page.locator("#preset-width").fill("50");
+      await page.locator("form[aria-labelledby=preset-title] [type=submit]").click();
+      await page.locator("form[aria-labelledby=batch-title] [data-cancel]").click();
+      await page.waitForSelector("#batch-title", { state: "detached" });
+      await page.evaluate(() => easel.exportPresets());
+      await page.locator("[data-presets] [name^=custom-]").check();
       await page.locator(".ds-sheet [name=FullPNG]").check();
       await page.locator(".ds-sheet [type=submit]").click();
       await page.waitForFunction(() => window.batchBytes && !easel.saving);
@@ -179,6 +188,17 @@ try {
         const text = new TextDecoder().decode(window.batchBytes);
         return ["Web.jpg", "Thumbnail.jpg", "FullPNG.png"].map(name => text.includes(name));
       }), [true, true, true]);
+      const small = execFileSync("python3", ["-c",
+        "import io,sys,zipfile;sys.stdout.buffer.write(zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())).read('4 - A--icon-.png'))"],
+        { input: Buffer.from(await page.evaluate(() => [...window.batchBytes])) });
+      assert.deepEqual([small.readUInt32BE(16), small.readUInt32BE(20)], [50, 24]);
+      await page.waitForSelector("#batch-title", { state: "detached" });
+      await page.evaluate(() => easel.exportPresets());
+      assert.equal(await page.locator("[data-presets] [name^=custom-]").isChecked(), true);
+      await page.locator("[data-presets] button").click();
+      assert.equal(await page.evaluate(() => localStorage.getItem("easel.customExports")), "[]");
+      await page.locator("form[aria-labelledby=batch-title] [data-cancel]").click();
+      await page.waitForSelector("#batch-title", { state: "detached" });
       assert.equal(await page.evaluate(() => easel.edited), true);
       await page.evaluate(() => easel.perform("undo"));
       await page.waitForFunction(() => easel.info.width === 160 && easel.info.rows.length === 1);

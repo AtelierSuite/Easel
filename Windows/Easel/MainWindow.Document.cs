@@ -473,6 +473,27 @@ public sealed partial class MainWindow
         finally { writing = false; }
     }
 
+    async Task<ExportPreset?> NewExportPreset()
+    {
+        var name = new TextBox { Header = Loc.T("ExportPreset.Name"), MaxLength = 60 };
+        NumberBox Side(string key) => new() { Header = Loc.T(key), Minimum = 1, Maximum = 8192,
+            PlaceholderText = Loc.T("ExportPreset.Any"), Width = 150 };
+        var width = Side("ExportPreset.MaxWidth");
+        var height = Side("ExportPreset.MaxHeight");
+        var qualitySlider = new Slider { Header = Loc.T("ExportPreset.Quality") + " (%)", Minimum = 10, Maximum = 100, Value = 85 };
+        var format = new ComboBox { Header = Loc.T("ExportPreset.Format"), ItemsSource = new[] { "JPEG", "PNG" }, SelectedIndex = 0 };
+        format.SelectionChanged += (_, _) => qualitySlider.Visibility = format.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
+        var form = new StackPanel { Spacing = 10, Children = { name, format, LineOf(width, height), qualitySlider } };
+        var dialog = new ContentDialog { XamlRoot = Root.XamlRoot, Title = Loc.T("ExportPreset.New"),
+            Content = new ScrollViewer { Content = form, MaxHeight = 360 }, PrimaryButtonText = Loc.T("Menu.Save"),
+            CloseButtonText = Loc.T("Common.Cancel"), IsPrimaryButtonEnabled = false };
+        name.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(name.Text);
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return null;
+        static int Limit(NumberBox box) => double.IsFinite(box.Value) ? (int)Math.Round(box.Value) : 8192;
+        return new ExportPreset(Guid.NewGuid().ToString("N"), Limit(width), Limit(height),
+            format.SelectedIndex == 0 ? (int)qualitySlider.Value : 0, name.Text.Trim());
+    }
+
     async Task ExportPresets()
     {
         if (doc is not int id || Info is not { } info || writing) return;
@@ -480,22 +501,74 @@ public sealed partial class MainWindow
         var selected = new HashSet<string> { "Web", "Thumbnail" };
         try { if (File.Exists(settings)) selected = new HashSet<string>(await File.ReadAllLinesAsync(settings)); }
         catch (IOException) { }
-        var presets = new (string Key, int Width, int Height, int Quality)[]
+        var library = Path.Combine(storage, "CustomExports.json");
+        List<ExportPreset> custom;
+        string libraryStamp;
+        try
         {
-            ("Web", 1600, 1600, 80), ("Thumbnail", 400, 400, 75), ("Social", 1080, 1350, 90),
-            ("AppStore", 1320, 2868, 0), ("FullPNG", 8192, 8192, 0)
+            libraryStamp = DocumentStore.Stamp(library);
+            custom = ExportPreset.Read(library);
+        }
+        catch (Exception error) { await Alert(error.Message); return; }
+        var presets = ExportPreset.Defaults.Concat(custom).ToList();
+        var list = new StackPanel { Spacing = 6 };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot, Title = Loc.T("ExportPreset.Title"),
+            Content = new ScrollViewer { Content = list, MaxHeight = 360 },
+            PrimaryButtonText = Loc.T("Menu.Export"), SecondaryButtonText = Loc.T("ExportPreset.New"),
+            CloseButtonText = Loc.T("Common.Cancel")
         };
-        var form = new StackPanel { Spacing = 8 };
-        foreach (var preset in presets)
+        var warning = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        bool SaveLibrary(List<ExportPreset> updated)
+        {
+            try
+            {
+                Directory.CreateDirectory(storage);
+                DocumentStore.Write(library, JsonSerializer.SerializeToUtf8Bytes(updated), false, libraryStamp);
+                libraryStamp = DocumentStore.Stamp(library);
+                custom = updated;
+                warning.Text = "";
+                return true;
+            }
+            catch (Exception error) { warning.Text = error.Message; return false; }
+        }
+        void Update() => dialog.IsPrimaryButtonEnabled = presets.Any(p => selected.Contains(p.Key));
+        void AddRow(ExportPreset preset)
         {
             var format = preset.Quality == 0 ? "PNG" : $"JPEG {preset.Quality}%";
-            var size = preset.Key == "FullPNG" ? "" : $" {preset.Width} × {preset.Height}";
-            form.Children.Add(new CheckBox { IsChecked = selected.Contains(preset.Key), Tag = preset.Key,
-                Content = Loc.T("ExportPreset." + preset.Key) + " · " + format + size });
+            var size = preset.Width == 8192 && preset.Height == 8192 ? "" : $" {preset.Width} × {preset.Height}";
+            var title = preset.Name ?? Loc.T("ExportPreset." + preset.Key);
+            var check = new CheckBox { IsChecked = selected.Contains(preset.Key), MaxWidth = 245,
+                Content = new TextBlock { Text = title + " · " + format + size, TextWrapping = TextWrapping.Wrap } };
+            check.Checked += (_, _) => { selected.Add(preset.Key); Update(); };
+            check.Unchecked += (_, _) => { selected.Remove(preset.Key); Update(); };
+            var row = LineOf(check);
+            if (preset.Name != null)
+                row.Children.Add(ActionButton(Loc.T("ExportPreset.Delete"), () =>
+                {
+                    if (!SaveLibrary(custom.Where(p => p != preset).ToList())) return;
+                    presets.Remove(preset);
+                    selected.Remove(preset.Key);
+                    list.Children.Remove(row);
+                    Update();
+                }));
+            list.Children.Add(row);
         }
-        if (!await Confirm(Loc.T("ExportPreset.Title"), form, Loc.T("Menu.Export")) || doc != id) return;
-        selected = form.Children.OfType<CheckBox>().Where(c => c.IsChecked == true).Select(c => (string)c.Tag).ToHashSet();
-        if (selected.Count == 0) return;
+        list.Children.Add(warning);
+        foreach (var preset in presets) AddRow(preset);
+        while (true)
+        {
+            Update();
+            var result = await dialog.ShowAsync();
+            if (result == ContentDialogResult.None || doc != id) return;
+            if (result == ContentDialogResult.Primary) break;
+            if (await NewExportPreset() is not { } added) continue;
+            if (!SaveLibrary([.. custom, added])) continue;
+            presets.Add(added);
+            selected.Add(added.Key);
+            AddRow(added);
+        }
         var picker = Initialize(new FileSavePicker { SuggestedFileName = documentName + ".exports" });
         picker.FileTypeChoices.Add("ZIP", [".zip"]);
         var file = await picker.PickSaveFileAsync();
@@ -509,14 +582,15 @@ public sealed partial class MainWindow
             using var bytes = new MemoryStream();
             using (var zip = new ZipArchive(bytes, ZipArchiveMode.Create, true))
             {
+                int index = 0;
                 foreach (var preset in presets.Where(p => selected.Contains(p.Key)))
                 {
                     bool jpeg = preset.Quality > 0;
                     var result = await engine.Call("export", new JsonObject { ["doc"] = id, ["snapshot"] = true,
-                        ["scale"] = Math.Min(1, Math.Min(preset.Width / width, preset.Height / height)),
+                        ["scale"] = preset.Scale(width, height),
                         ["format"] = jpeg ? "jpeg" : "png", ["quality"] = preset.Quality / 100.0,
                         ["background"] = jpeg ? "white" : "transparent" });
-                    using var entry = zip.CreateEntry(preset.Key + (jpeg ? ".jpg" : ".png"), CompressionLevel.NoCompression).Open();
+                    using var entry = zip.CreateEntry(preset.Filename(++index), CompressionLevel.NoCompression).Open();
                     await entry.WriteAsync(result.Payload ?? throw new InvalidDataException());
                 }
             }
