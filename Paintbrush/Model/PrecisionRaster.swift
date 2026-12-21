@@ -107,7 +107,8 @@ struct PrecisionStack {
     private static func outputFormat(_ layers: [Layer]) -> PrecisionRaster? {
         let sources = layers.compactMap { $0.image.precision }
         guard let deepest = sources.max(by: { $0.depth < $1.depth }) else { return nil }
-        guard deepest.mode == 1, deepest.depth > 8, deepest.profile == nil else { return deepest }
+        guard deepest.mode == 1, deepest.depth > 8,
+              deepest.profile == nil || deepest.depth == 16 && GrayToneCurve(deepest.profile) != nil else { return deepest }
         let rgb = PrecisionRaster(mode: 3, depth: deepest.depth, planes: [], profile: nil)
         if sources.contains(where: { $0.mode == 3 }) { return rgb }
         for layer in layers where layer.image.precision == nil {
@@ -180,8 +181,19 @@ struct PrecisionStack {
     private static func planes(_ image: LayerImage, format: PrecisionRaster) -> [[UInt8]]? {
         if let source = image.precision {
             let expandGray = source.mode == 1 && format.mode == 3 && format.profile == nil
-            guard source.mode == format.mode || expandGray, source.profile == format.profile,
-                  source.matches(width: image.width, height: image.height) else { return nil }
+            guard source.matches(width: image.width, height: image.height) else { return nil }
+            if expandGray, source.depth <= 16, let curve = GrayToneCurve(source.profile) {
+                let planes = source.developed()
+                let count = image.width * image.height
+                var gray = [UInt8](repeating: 0, count: count * (format.depth / 8))
+                for i in 0..<count {
+                    let value = curve.srgb(source.sample(planes[0], i))
+                    format.store(format.depth == 32 ? pow(value, 2.2) : value, in: &gray, at: i)
+                }
+                let alpha = promote(planes[1], from: source, to: format, color: false)
+                return [gray, gray, gray, alpha]
+            }
+            guard source.mode == format.mode || expandGray, source.profile == format.profile else { return nil }
             var planes = source.developed()
             if source.depth != format.depth {
                 planes = planes.enumerated().map { promote($1, from: source, to: format, color: $0 < source.mode) }
@@ -189,7 +201,8 @@ struct PrecisionStack {
             return expandGray ? [planes[0], planes[0], planes[0], planes[1]] : planes
         }
         var space = Bitmap.colorSpace
-        if let profile = format.profile {
+        let curve = format.mode == 1 && format.depth <= 16 ? GrayToneCurve(format.profile) : nil
+        if let profile = format.profile, curve == nil {
             guard format.mode == 3, let rgb = CGColorSpace(iccData: profile as CFData) else { return nil }
             space = rgb
         }
@@ -203,6 +216,11 @@ struct PrecisionStack {
             let green = min(1, Double(pixels.bytes[i * 4 + 1]) / alpha)
             let blue = min(1, Double(pixels.bytes[i * 4 + 2]) / alpha)
             if format.mode == 1, red != green || red != blue { return nil }
+            if let curve {
+                format.store(curve.encoded(PixelFilters.srgbToLinear(red)), in: &planes[0], at: i)
+                format.store(alpha / 255, in: &planes[1], at: i)
+                continue
+            }
             let rgb = SIMD3(red, green, blue)
             let paper = format.mode == 4 ? max(red, green, blue) : 1
             for channel in 0..<min(3, format.mode) {
@@ -416,6 +434,10 @@ extension PrecisionRaster {
     }
 
     private func samples(for color: RGBAColor) -> [Double] {
+        if mode == 1, depth <= 16, let curve = GrayToneCurve(profile) {
+            let rgb = [color.red, color.green, color.blue].map(PixelFilters.srgbToLinear)
+            return [curve.encoded(0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2])]
+        }
         if let profile, let space = CGColorSpace(iccData: profile as CFData),
            let components = color.cgColor.converted(to: space, intent: .defaultIntent, options: nil)?.components,
            components.count == mode + 1 {

@@ -333,6 +333,61 @@ struct PSDWriterTests {
         }
     }
 
+    @Test(arguments: [8, 16], [false, true])
+    func grayscaleProfileRoundTrip(depth: Int, large: Bool) throws {
+        let size = CGSize(width: 1, height: 1)
+        let profile = try #require(CGColorSpace(name: CGColorSpace.linearGray)?.copyICCData() as Data?)
+        let plane = Data(depth == 16 ? [64, 3] : [64])
+        let source = PrecisionRaster(mode: 1, depth: depth, planes: [plane], profile: profile)
+        let preview = try #require(PSDReader.preview(source, width: 1, height: 1))
+        let gray = Layer(name: "Gray", image: LayerImage(preview, precision: source), canvasSize: size)
+        let pixel = try #require(PixelBuffer(width: 1, height: 1, bytes: [128, 128, 128, 255]).makeImage())
+        var added = Layer(name: "Added", image: LayerImage(pixel), canvasSize: size)
+        added.isVisible = false
+        let file = try PSDWriter.data(for: Composition(size: size, layers: [gray, added]), large: large)
+        let reopened = try PSDReader.composition(from: file)
+        let base = try #require(reopened.layers.first?.image)
+        #expect(base.precision?.profile == profile)
+        #expect(base.precision?.planes.first == plane)
+        let pixels = try #require(Bitmap.pixels(of: base.cgImage))
+        #expect(abs(Int(pixels.bytes[0]) - 137) <= 2)
+        let insert = try #require(reopened.layers.last?.image.precision)
+        #expect(abs(insert.sample(Array(insert.planes[0]), 0) - 0.21586) < 0.003)
+        if depth == 16 {
+            let red = try #require(PixelBuffer(width: 1, height: 1, bytes: [255, 0, 0, 255]).makeImage())
+            added.image = LayerImage(red)
+            let color = try PSDWriter.data(for: Composition(size: size, layers: [gray, added]), large: large)
+            let copy = try PSDReader.composition(from: color)
+            let rgb = try #require(copy.layers.first?.image.precision)
+            #expect(rgb.mode == 3)
+            #expect(rgb.profile == nil)
+            #expect(abs(rgb.sample(Array(rgb.planes[0]), 0) - 0.53715) < 0.0001)
+        }
+    }
+
+    @Test func paintInLinearGray() throws {
+        let profile = try #require(CGColorSpace(name: CGColorSpace.linearGray)?.copyICCData() as Data?)
+        let raster = PrecisionRaster(mode: 1, depth: 16, planes: [Data(count: 800)], profile: profile)
+        let stroke = Stroke(points: [StrokePoint(location: CGPoint(x: 8, y: 10)), StrokePoint(location: CGPoint(x: 16, y: 10))],
+                            settings: BrushSettings(size: 6, opacity: 1, color: RGBAColor(red: 1, green: 0, blue: 0)), kind: .paint)
+        let painted = try #require(raster.painting([stroke], width: 20, height: 20)?.precision)
+        #expect(abs(painted.sample(Array(painted.planes[0]), 212) - 0.2126) < 0.00001)
+        #expect(painted.profile == profile)
+        #expect(painted.planes[0].prefix(2) == Data(count: 2))
+    }
+
+    @Test func sampledGrayProfileAndMalformedDirectory() throws {
+        let space = try #require(CGColorSpace(name: CGColorSpace.genericGrayGamma2_2))
+        let profile = try #require(space.copyICCData() as Data?)
+        let curve = try #require(GrayToneCurve(profile))
+        #expect(abs(curve.encoded(PixelFilters.srgbToLinear(curve.srgb(0.6))) - 0.6) < 0.001)
+        var invalid = profile
+        let tag = try #require(invalid.range(of: Data("kTRC".utf8)))
+        invalid.replaceSubrange(tag.upperBound..<(tag.upperBound + 4), with: [255, 255, 255, 255])
+        #expect(GrayToneCurve(invalid) == nil)
+        #expect(GrayToneCurve(Data(profile.prefix(143))) == nil)
+    }
+
     @Test func promoteColorAndAlphaSeparately() throws {
         let size = CGSize(width: 1, height: 1)
         func layer(_ depth: Int, _ value: Data) -> Layer {

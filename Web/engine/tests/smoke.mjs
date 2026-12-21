@@ -1290,6 +1290,51 @@ await test("round brushes blend into native planes and preserve untouched pixels
   }
 });
 
+await test("grayscale ICC curves affect the preview without rewriting samples or alpha", () => {
+  const parametric = (type, ...values) => {
+    const bytes = Buffer.alloc(4 + 4 * values.length);
+    bytes.writeUInt16BE(type);
+    values.forEach((value, i) => bytes.writeInt32BE(value * 65536, 4 + 4 * i));
+    return bytes;
+  };
+  for (const [kind, parameters, expected] of [
+    ["curv", [0, 0, 0, 0], 137],
+    ["curv", [0, 0, 0, 1, 2, 0], 71],
+    ["curv", [0, 0, 0, 3, 0, 0, 128, 0, 255, 255], 137],
+    ["para", parametric(0, 2), 71],
+    ["para", parametric(1, 1, 2, -1), 0],
+    ["para", parametric(2, 1, 1, -0.5, 0.25), 137],
+    ["para", parametric(3, 2, 1, 0, 0.5, 0.5), 99],
+    ["para", parametric(4, 2, 0.75, 0.125, 0.5, 0.5, 0.0625, 0.0625), 120],
+    ["para", parametric(4, 1), 64],
+  ]) {
+    const profile = Buffer.alloc(152 + parameters.length);
+    profile.writeUInt32BE(profile.length);
+    profile.write("GRAY", 16);
+    profile.write("acsp", 36);
+    profile.writeUInt32BE(1, 128);
+    profile.write("kTRC", 132);
+    profile.writeUInt32BE(144, 136);
+    profile.writeUInt32BE(8 + parameters.length, 140);
+    profile.write(kind, 144);
+    profile.set(parameters, 152);
+    const header = Buffer.alloc(46);
+    header.write("8BPS");
+    for (const [offset, value] of [[4, 1], [12, 1], [16, 1], [20, 1], [22, 16], [24, 1], [38, 1039]]) header.writeUInt16BE(value, offset);
+    header.writeUInt32BE(12 + profile.length, 30);
+    header.write("8BIM", 34);
+    header.writeUInt32BE(profile.length, 42);
+    const input = Buffer.concat([header, profile, Buffer.alloc(6), Buffer.from([64, 3])]);
+    const { doc, rows } = call({ op: "open", name: "tone.psd" }, input).response;
+    near(pixel(call({ op: "render", doc }).payload, 1, 0, 0), [expected, expected, expected, 255]);
+    call({ op: "update", doc, id: rows[0].id, opacity: 0.5 });
+    const file = Buffer.from(call({ op: "export", doc, format: "psb", snapshot: true }).payload);
+    assert.ok(file.includes(profile));
+    assert.deepEqual([...file.subarray(-4)], [64, 3, 128, 0]);
+    call({ op: "close", doc });
+  }
+});
+
 await test("merge and flatten preserve high-depth gray with a colored PNG", () => {
   const gray = Buffer.alloc(42);
   gray.write("8BPS");

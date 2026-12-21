@@ -788,7 +788,10 @@ package enum PSDReader {
         var mode: ColorMode
         var colorSpace: CGColorSpace?
 
-        var profile: Data?
+        var grayCurve: GrayToneCurve?
+        var profile: Data? {
+            didSet { grayCurve = mode == .grayscale && depth <= 16 ? GrayToneCurve(profile) : nil }
+        }
         var retainsSamples: Bool { depth > 8 || (depth == 8 && mode != .rgb) }
 
         func native(_ raw: [Int: Data]) -> PrecisionRaster? {
@@ -1002,6 +1005,14 @@ package enum PSDReader {
     /// Samples of any depth as bytes, one per pixel.
     private static func toBytes(_ raw: [UInt8], width: Int, height: Int, format: PixelFormat, linear: Bool = false) -> [UInt8] {
         let count = width * height
+        if !linear, let curve = format.grayCurve, format.depth == 8 || format.depth == 16 {
+            let stride = format.bytesPerSample
+            guard raw.count >= count * stride else { return [] }
+            return (0..<count).map { i in
+                let sample = stride == 1 ? Double(raw[i]) / 255 : Double(Int(raw[2 * i]) * 256 + Int(raw[2 * i + 1])) / 65535
+                return UInt8((curve.srgb(sample) * 255).rounded())
+            }
+        }
         switch format.depth {
         case 1:
             let rowBytes = (width + 7) / 8
@@ -1034,6 +1045,7 @@ package enum PSDReader {
     static func preview(_ source: PrecisionRaster, width: Int, height: Int) -> CGImage? {
         guard let mode = ColorMode(rawValue: source.mode) else { return nil }
         var format = PixelFormat(depth: source.depth, mode: mode)
+        format.profile = source.profile
         if mode == .rgb, let data = source.profile { format.colorSpace = CGColorSpace(iccData: data as CFData) }
         var planes: [Int: [UInt8]] = [:]
         for (index, raw) in source.developed().enumerated() {
