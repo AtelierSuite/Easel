@@ -127,6 +127,40 @@ struct PXDWriterTests {
         #expect(decoded.isEqual(to: text))
     }
 
+    @Test func compoundGradientKeepsInnerCurvesAndOffsets() throws {
+        let source = try document()
+        var original = try PXDReader.composition(from: source)
+        func rect(_ a: Int, _ b: Int) -> [VectorNode] {
+            [(a, a), (b, a), (b, b), (a, b)].map { VectorNode(point: CGPoint(x: $0.0, y: $0.1)) }
+        }
+        var inner = Array(rect(1, 3).reversed())
+        inner[0].controlIn = CGPoint(x: 0.5, y: 2.5)
+        inner[3].controlOut = CGPoint(x: 0.5, y: 1.5)
+        var path = VectorPath(nodes: rect(0, 4), isClosed: true, extraContours: [inner],
+                              fill: .white, fillGradient: .fading(.white), gradientAngle: 0, strokeWidth: 0)
+        path.gradientPlacement = .init(start: CGPoint(x: -0.5, y: 0.25), end: CGPoint(x: 1.5, y: 0.25))
+        original.layers.append(.vector([path], name: "Ring"))
+        let first = try PXDWriter.fileWrapper(for: original, original: source)
+        var copy = try PXDReader.composition(from: first)
+        let index = try #require(copy.layers.firstIndex { $0.name == "Ring" })
+        var vector = try #require(copy.layers[index].vector)
+        let expected = try #require(original.layers.last?.vector?.paths.first)
+        #expect(vector.paths[0].extraContours == expected.extraContours)
+        let line = vector.paths[0].gradientLine
+        let target = expected.gradientLine
+        #expect(hypot(line.start.x - target.start.x, line.start.y - target.start.y) < 1e-10)
+        #expect(hypot(line.end.x - target.end.x, line.end.y - target.end.y) < 1e-10)
+        #expect(vector.paths[0].fillGradient == expected.fillGradient)
+        vector.paths[0].extraContours?[0][0].point.x += 0.5
+        vector.paths[0].gradientPlacement = .init(start: CGPoint(x: 0.25, y: 0.5), end: CGPoint(x: 0.75, y: 0.5))
+        copy.layers[index].setVector(vector)
+        let second = try PXDWriter.fileWrapper(for: copy, original: first)
+        let reopened = try PXDReader.composition(from: second)
+        let result = try #require(reopened.layers.first { $0.name == "Ring" }?.vector?.paths.first)
+        #expect(result.extraContours == vector.paths[0].extraContours)
+        #expect(result.gradientPlacement == vector.paths[0].gradientPlacement)
+    }
+
     @Test func newShapeStaysEditableAndPreservesOtherRows() throws {
         let original = try document()
         var picture = try PXDReader.composition(from: original)

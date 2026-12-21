@@ -54,11 +54,19 @@ with tempfile.NamedTemporaryFile() as file:
         path = "3.2.0".encode("utf-16-le") + b"".join(
             op + struct.pack(">dd", x, y) for op, x, y in [(b"M", 0, 0), (b"L", 20, 0), (b"L", 0, 10)]
         ) + b"E"
+        if "--compound" in sys.argv:
+            path = "3.2.0".encode("utf-16-le") + b"".join(
+                op + struct.pack(">dd", x, y) for op, x, y in [(b"M", 0, 0), (b"L", 20, 0), (b"L", 20, 10), (b"L", 0, 10)]
+            ) + b"E" + b"M" + struct.pack(">dd", 7, 2) + b"L" + struct.pack(">dd", 7, 8)
+            path += b"Q" + struct.pack(">dddd", 10, 9, 13, 8) + b"L" + struct.pack(">dd", 13, 2) + b"E"
         storage = record(bezierPath=record(dataFromCGPath=base64.b64encode(path).decode()))
         item = record(compositingMode=0, backingStorage=storage)
         wrapper = record(type="base", shapePathUnkeyedContainer=[item])
         shape = record(pathCodableWrappers=[wrapper], geometry=[1, {"S": [20, 10]}])
         fill = [1, {"E": 1, "fT": 0, "c": [1, {"c": [1, 0, 0, 1]}]}]
+        if "--compound" in sys.argv:
+            stops = [[1, [[1, 0, 0, 1], 0]], [1, [[0, 0, 1, 1], 1]]]
+            fill[1].update({"fT": 1, "gSP": [-0.5, 0.5], "gEP": [1.5, 0.5], "g": [1, {"t": 0, "s": stops}]})
         db.execute("INSERT INTO document_layers VALUES (2, 'shape', NULL, 1, 3)")
         db.executemany("INSERT INTO layer_info VALUES (2, ?, ?)", [
             ("position", value(b"PTPt", struct.pack(">dd", 20, 15))),

@@ -36,7 +36,7 @@ package struct PXDShape {
               let storage = Self.body(base?["backingStorage"]),
               let encoded = Self.body(storage["bezierPath"])?["dataFromCGPath"] as? String,
               let data = Data(base64Encoded: encoded),
-              let nodes = Self.nodes(Array(data), size: size, extent: extent),
+              let contours = Self.contours(Array(data), size: size, extent: extent),
               let styles = info[Self.styles],
               let style = Self.unwrap(try? JSONSerialization.jsonObject(with: Data(styles))),
               let fills = style["f"] as? [Any], fills.count == 1, let fill = Self.unwrap(fills[0]),
@@ -45,7 +45,8 @@ package struct PXDShape {
         for key in ["s", "i", "S"] {
             if let entries = style[key] as? [Any], entries.contains(where: { Self.unwrap($0)?["E"] as? Int != 0 }) { return nil }
         }
-        var result = VectorPath(nodes: nodes, isClosed: true, fill: color, strokeWidth: 0)
+        var result = VectorPath(nodes: contours[0], isClosed: true,
+                                extraContours: contours.count > 1 ? Array(contours.dropFirst()) : nil, fill: color, strokeWidth: 0)
         switch fill["fT"] as? Int {
         case 0: break
         case 1:
@@ -55,20 +56,22 @@ package struct PXDShape {
                   let end = fill["gEP"] as? [Double], end.count == 2 else { return nil }
             let dx = (end[0] - start[0]) * width, dy = (end[1] - start[1]) * height
             let box = result.cgPath.boundingBoxOfPath
-            let span = abs(dx) * box.width + abs(dy) * box.height
-            guard span.isFinite, span > 0 else { return nil }
+            guard box.width > 0, box.height > 0, dx.isFinite, dy.isFinite, dx != 0 || dy != 0 else { return nil }
+            func relative(_ p: [Double]) -> CGPoint {
+                CGPoint(x: (p[0] * width - box.minX) / box.width, y: ((1 - p[1]) * height - box.minY) / box.height)
+            }
+            let first = relative(start), last = relative(end)
+            guard [first.x, first.y, last.x, last.y].allSatisfy({ $0.isFinite }) else { return nil }
             var colors: [PaintGradient.Stop] = []
             for stop in stops {
                 guard stop.count == 2, let pair = stop[1] as? [Any], pair.count == 2,
                       let color = Self.color(pair[0], opacity: fill["o"] as? Double ?? 1),
-                      let t = pair[1] as? Double else { return nil }
-                let offset = (start[0] * width - box.midX + t * dx) * dx + ((start[1] - 1) * height + box.midY + t * dy) * dy
-                guard offset.isFinite else { return nil }
-                let position = 0.5 + offset / span
-                colors.append(.init(location: position < 1e-12 ? 0 : position > 1 - 1e-12 ? 1 : position, color: color))
+                      let t = pair[1] as? Double, (0...1).contains(t) else { return nil }
+                colors.append(.init(location: t, color: color))
             }
             result.fillGradient = PaintGradient(stops: colors.sorted { $0.location < $1.location })
             result.gradientAngle = atan2(dy, dx) * 180 / .pi
+            result.gradientPlacement = .init(start: first, end: last)
         default: return nil
         }
         path = result
@@ -79,7 +82,7 @@ package struct PXDShape {
         return RGBAColor(red: c[0], green: c[1], blue: c[2], alpha: c[3] * opacity)
     }
 
-    private static func nodes(_ bytes: [UInt8], size: CGSize, extent: [Double]) -> [VectorNode]? {
+    private static func contours(_ bytes: [UInt8], size: CGSize, extent: [Double]) -> [[VectorNode]]? {
         guard bytes.starts(with: header) else { return nil }
         var cursor = header.count
         func number() -> Double {
@@ -93,7 +96,9 @@ package struct PXDShape {
             return CGPoint(x: x * (size.width / extent[0]), y: size.height - y * (size.height / extent[1]))
         }
         var nodes: [VectorNode] = []
-        while cursor < bytes.count, nodes.count <= 65536 {
+        var contours: [[VectorNode]] = []
+        var count = 0
+        while cursor < bytes.count {
             let command = bytes[cursor]
             cursor += 1
             switch command {
@@ -104,52 +109,67 @@ package struct PXDShape {
                 guard let a = point(), let b = point(), let p = point() else { return nil }
                 nodes[nodes.count - 1].controlOut = a
                 nodes.append(VectorNode(point: p, controlIn: b))
-            case 69 where cursor == bytes.count && nodes.count >= 3:
+            case 81 where !nodes.isEmpty:
+                guard let control = point(), let p = point(), let previous = nodes.last?.point else { return nil }
+                func handle(_ end: CGPoint) -> CGPoint {
+                    CGPoint(x: (end.x + 2 * control.x) / 3, y: (end.y + 2 * control.y) / 3)
+                }
+                nodes[nodes.count - 1].controlOut = handle(previous)
+                nodes.append(VectorNode(point: p, controlIn: handle(p)))
+            case 69 where nodes.count >= 3 && contours.count < 1024:
                 if nodes.last?.point == nodes.first?.point {
                     let end = nodes.removeLast()
                     nodes[0].controlIn = end.controlIn
                 }
-                return nodes
+                guard nodes.count >= 3 else { return nil }
+                count += nodes.count
+                contours.append(nodes)
+                nodes = []
             default: return nil
             }
+            guard count <= 65536, nodes.count <= 65537 - count else { return nil }
         }
-        return nil
+        return nodes.isEmpty && !contours.isEmpty ? contours : nil
     }
 
     static func supports(_ layer: Layer) -> Bool {
         guard let paths = layer.vector?.paths, paths.count == 1,
               !layer.hasActiveFilters, !layer.isStyled, layer.transform.scaleX > 0, layer.transform.scaleY > 0 else { return false }
         let p = paths[0]
-        return p.isClosed && (3...65536).contains(p.nodes.count) && p.extraContours == nil
+        let contours = [p.nodes] + (p.extraContours ?? [])
+        return p.isClosed && contours.count <= 1024 && contours.allSatisfy { $0.count >= 3 }
+            && contours.reduce(0, { $0 + $1.count }) <= 65536
             && p.fill != nil && p.stroke == nil && p.paints == nil && p.text == nil && p.fillPattern == nil
-            && (p.fillGradient == nil || p.fillGradient?.kind == .linear)
+            && (p.fillGradient == nil || (p.fillGradient?.kind == .linear && (2...256).contains(p.fillGradient?.stops.count ?? 0)))
     }
 
     static func encode(_ path: VectorPath, size: CGSize, original: PXDShape?, info: PXDFormat.Info) throws -> [String: [UInt8]] {
         func wrap(_ value: Object) -> Object { ["version": 1, container: value] }
         func json(_ value: Any) throws -> [UInt8] { Array(try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])) }
         var result: [String: [UInt8]] = [:]
-        if original?.path.nodes != path.nodes || original?.size != size {
+        if original?.path.nodes != path.nodes || original?.path.extraContours != path.extraContours || original?.size != size {
             var bytes = header
             func point(_ p: CGPoint) {
                 bytes += PXDFormat.Value.bigEndian(p.x)
                 bytes += PXDFormat.Value.bigEndian(size.height - p.y)
             }
-            bytes.append(77)
-            point(path.nodes[0].point)
-            for i in 1...path.nodes.count {
-                let a = path.nodes[i - 1], b = path.nodes[i % path.nodes.count]
-                if a.controlOut != nil || b.controlIn != nil {
-                    bytes.append(67)
-                    point(a.controlOut ?? a.point)
-                    point(b.controlIn ?? b.point)
-                    point(b.point)
-                } else if i < path.nodes.count {
-                    bytes.append(76)
-                    point(b.point)
+            for nodes in [path.nodes] + (path.extraContours ?? []) {
+                bytes.append(77)
+                point(nodes[0].point)
+                for i in 1...nodes.count {
+                    let a = nodes[i - 1], b = nodes[i % nodes.count]
+                    if a.controlOut != nil || b.controlIn != nil {
+                        bytes.append(67)
+                        point(a.controlOut ?? a.point)
+                        point(b.controlIn ?? b.point)
+                        point(b.point)
+                    } else if i < nodes.count {
+                        bytes.append(76)
+                        point(b.point)
+                    }
                 }
+                bytes.append(69)
             }
-            bytes.append(69)
             let w = Double(size.width), h = Double(size.height)
             let geometry: [Any] = [1, ["p": [w / 2, h / 2], "S": [w, h], "b": 1] as Object]
             let storage = wrap(["bezierPath": wrap(["dataFromCGPath": Data(bytes).base64EncodedString()]),
@@ -160,11 +180,17 @@ package struct PXDShape {
                                          "identifier": UUID().uuidString, "contentIdentifier": UUID().uuidString]))
         }
         if let color = path.fill, original?.path.fill != color || original?.path.fillGradient != path.fillGradient
-            || original?.path.gradientAngle != path.gradientAngle {
+            || (path.fillGradient != nil && (original?.size != size || original?.path.gradientLine.start != path.gradientLine.start
+                || original?.path.gradientLine.end != path.gradientLine.end)) {
             func rgba(_ c: RGBAColor) -> [Double] { [c.red, c.green, c.blue, c.alpha] }
             var style: Object = ["i": [], "S": [], "s": [], "csr": 0]
             if let old = info[styles], let saved = unwrap(try? JSONSerialization.jsonObject(with: Data(old))) { style = saved }
             var fill: Object = ["id": UUID().uuidString, "E": 1, "V": 1, "C": 1, "B": "sourceOver", "o": 1, "fT": 0]
+            if let entries = style["f"] as? [Any], let old = entries.first.flatMap(unwrap) {
+                fill = old
+                fill["o"] = 1
+                fill["fT"] = 0
+            }
             fill["c"] = [1, ["m": 2, "csr": 0, "c": rgba(color)] as Object] as [Any]
             if let gradient = path.fillGradient {
                 let line = path.gradientLine

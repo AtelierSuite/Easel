@@ -766,6 +766,31 @@ await test("Pixelmator text retains mixed styles through a second edit and a lon
   for (const { doc } of [first, second, third]) call({ op: "close", doc });
 });
 
+await test("Pixelmator compound curves and extended gradient endpoints survive edits", () => {
+  const database = execFileSync("python3", [web + "engine/tests/pxd.py", "--shape", "--compound"]);
+  let bytes = zip([{ path: "metadata.info", bytes: database }]);
+  for (let pass = 0; pass < 3; pass++) {
+    const { doc, rows } = call({ op: "open", name: "ring.pxd" }, bytes).response;
+    const layer = rows.find(row => row.type === "vector").id;
+    const paths = call({ op: "paths", doc, layer }).response.paths;
+    assert.deepEqual(paths[0].gradient.stops.map(s => s.location), [0, 1]);
+    const rendered = call({ op: "render", doc }).payload;
+    near(pixel(rendered, 40, 20, 15), [0, 0, 0, 0]);
+    near(pixel(rendered, 40, 12, 15), pass ? [0, 175, 80, 255] : [175, 0, 80, 255], 4);
+    near(pixel(rendered, 40, 27, 15), pass ? [0, 80, 175, 255] : [80, 0, 175, 255], 4);
+    if (pass === 0) {
+      call({ op: "vector", doc, layer, action: "style", stops: [0, 0, 1, 0, 1, 1, 0, 0, 1, 1] });
+    } else if (pass === 1) {
+      paths[0].nodes[0].x += 2;
+      call({ op: "vector", doc, layer, action: "set", paths });
+    } else {
+      near([paths[0].nodes[0].x], [12], 0.001);
+    }
+    bytes = call({ op: "export", doc, format: "pxd", snapshot: true }).payload.slice();
+    call({ op: "close", doc });
+  }
+});
+
 await test("Pixelmator paths stay editable after recolouring and moving a node", () => {
   const database = execFileSync("python3", [web + "engine/tests/pxd.py", "--shape"]);
   const bytes = zip([{ path: "metadata.info", bytes: database }]);
