@@ -200,6 +200,24 @@ final class Bridge {
             output = try ImageCodec.encode(image, as: .png)
             return [:]
 
+        case "refinePreview":
+            let composition = try document(request)
+            guard let selection = selections[try id(request)] else { throw Failure(message: "Empty selection") }
+            let picture = CompositionRenderer.thumbnail(composition, maxPixelSize: 640)
+            let width = picture.width, height = picture.height
+            let size = CGSize(width: width, height: height)
+            let scale = min(1, 640 / max(composition.size.width, composition.size.height))
+            let small = selection.applying(CGAffineTransform(scaleX: size.width / composition.size.width,
+                                                             y: size.height / composition.size.height), canvasSize: size)
+            let refined = small.refined(along: picture, radius: min(250, max(1, request["radius"] as? Double ?? 4)) * scale,
+                                        feather: (request["feather"] as? Double ?? 0) * scale,
+                                        contrast: request["contrast"] as? Double ?? 0, shift: (request["shift"] as? Double ?? 0) * scale)
+            let bytes = refined?.coverage(width: width, height: height) ?? [UInt8](repeating: 0, count: width * height)
+            guard let preview = Selection.refinementPreview(picture, coverage: bytes, view: request["view"] as? String ?? "Overlay")
+            else { throw Failure(message: "Empty preview") }
+            output = try ImageCodec.encode(preview, as: .png)
+            return [:]
+
         case "channelPreviews":
             let previews = try document(request).channelPreviews()
             return ["previews": try previews.mapValues { try ImageCodec.encode($0, as: .png).base64EncodedString() }]

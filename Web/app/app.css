@@ -780,3 +780,16 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.app__refine {
+  display: grid;
+  gap: var(--ds-spacing-03);
+  max-height: 68dvh;
+  overflow: auto;
+}
+
+.app__refine img {
+  width: 100%;
+  height: min(26dvh, 260px);
+  object-fit: contain;
+}

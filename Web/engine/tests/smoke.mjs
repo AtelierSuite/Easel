@@ -717,6 +717,17 @@ await test("Photoshop type layers stay editable across PSD and PSB saves", () =>
   call({ op: "close", doc });
 });
 
+await test("refinement previews preserve selection and produce an undoable layer mask", () => {
+  const { doc, rows } = call({ op: "new", width: 32, height: 24, fill: [1, 0, 0, 1] }).response;
+  const layer = rows[0].id;
+  call({ op: "select", doc, shape: "rectangle", rect: [3, 4, 10, 10] });
+  const pictures = ["Overlay", "Matte", "Black", "White"].map(view =>
+    Buffer.from(call({ op: "refinePreview", doc, view, radius: 2 }).payload).toString("base64"));
+  assert.equal(new Set(pictures).size, 4);
+  assert.ok(call({ op: "layers", action: "refineMask", doc, layer, radius: 2 }).response.rows[0].masked);
+  assert.ok(!call({ op: "undo", doc }).response.rows[0].masked);
+});
+
 await test("saved channels survive archive, resize, delete and undo", () => {
   const { doc } = call({ op: "new", width: 32, height: 24 }).response;
   call({ op: "select", doc, shape: "rectangle", rect: [3, 4, 10, 10] });

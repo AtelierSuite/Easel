@@ -147,6 +147,31 @@ extension Selection {
         return SelectionMask(bytes: bytes, width: width, height: height).map { Selection(shape: .mask($0)) }
     }
 
+    package static func refinementPreview(_ picture: CGImage, coverage: [UInt8], view: String) -> CGImage? {
+        guard var pixels = Bitmap.pixels(of: picture), coverage.count == picture.width * picture.height else { return nil }
+        for (index, value) in coverage.enumerated() {
+            let offset = index * 4
+            let alpha = Int(pixels.bytes[offset + 3])
+            let amount = Int(value)
+            for component in 0..<3 {
+                let sample = Int(pixels.bytes[offset + component])
+                let output: Int
+                switch view {
+                case "Matte": output = amount
+                case "Black": output = (sample * amount + 127) / 255
+                case "White": output = 255 - ((alpha - sample) * amount + 127) / 255
+                default:
+                    let tint = component == 0 ? 255 : 0
+                    let opacity = (255 - amount) / 2
+                    output = ((sample + 255 - alpha) * (255 - opacity) + tint * opacity + 127) / 255
+                }
+                pixels.bytes[offset + component] = UInt8(clamping: output)
+            }
+            pixels.bytes[offset + 3] = 255
+        }
+        return pixels.makeImage()
+    }
+
     /// A band `width` pixels wide along the selection's edge, centred on it,
     /// 0...255 a pixel, for stroking.
     package func edgeBand(width lineWidth: Double, canvasSize size: CGSize) -> [UInt8] {

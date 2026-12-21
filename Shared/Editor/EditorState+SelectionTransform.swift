@@ -225,6 +225,7 @@ struct SelectionEditDraft: Equatable {
     /// The largest size the slider goes to.
     var limit: Double
     var refining = false
+    var view = "Overlay"
     var feather = 0.0
     var contrast = 0.0
     var shift = 0.0
@@ -285,8 +286,10 @@ extension EditorState {
         let small = CGSize(width: max(1, (canvasSize.width * scale).rounded()), height: max(1, (canvasSize.height * scale).rounded()))
         let shrunk = selection.applying(CGAffineTransform(scaleX: small.width / canvasSize.width, y: small.height / canvasSize.height), canvasSize: small)
         let edited: Selection?
+        var picture: CGImage?
         if let source, draft.size > 0 {
             let image = CompositionRenderer.thumbnail(source, maxPixelSize: 1024)
+            picture = image
             edited = shrunk.refined(along: image, radius: draft.size * scale, feather: draft.feather * scale,
                                     contrast: draft.contrast, shift: draft.shift * scale)
         } else {
@@ -294,6 +297,11 @@ extension EditorState {
         }
         let width = Int(small.width), height = Int(small.height)
         let coverage = edited?.coverage(width: width, height: height) ?? [UInt8](repeating: 0, count: width * height)
+        var back = CGAffineTransform(scaleX: canvasSize.width / small.width, y: canvasSize.height / small.height)
+        let outline = edited.flatMap { $0.path(in: small).copy(using: &back) } ?? CGMutablePath()
+        if let picture, let preview = Selection.refinementPreview(picture, coverage: coverage, view: draft.view) {
+            return SelectionEditPreview(shade: preview, outline: outline, draft: draft)
+        }
         // Darkened where unselected, partly where partly selected.
         var rgba = [UInt8](repeating: 0, count: width * height * 4)
         for index in coverage.indices {
@@ -307,9 +315,24 @@ extension EditorState {
                   provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent
               )
         else { return nil }
-        var back = CGAffineTransform(scaleX: canvasSize.width / small.width, y: canvasSize.height / small.height)
-        let outline = edited.flatMap { $0.path(in: small).copy(using: &back) } ?? CGMutablePath()
         return SelectionEditPreview(shade: shade, outline: outline, draft: draft)
+    }
+
+    func applyRefinedMask() {
+        guard let draft = selectionEditDraft, draft.refining, draft.size > 0, let selection,
+              let layer = activeLayer, layer.mask == nil, !composition.isLocked(layer) else { return }
+        let snapshot = composition
+        closeSelectionEditDraft()
+        enqueue({ () -> LayerMask? in
+            let picture = CompositionRenderer.render(snapshot)
+            guard let refined = selection.refined(along: picture, radius: draft.size, feather: draft.feather,
+                                                   contrast: draft.contrast, shift: draft.shift) else { return nil }
+            return LayerMask.revealing(refined, of: layer, canvasSize: snapshot.size)
+        }, apply: { [weak self] mask in
+            guard let self, composition == snapshot, activeLayer?.id == layer.id else { return }
+            updateActiveLayer { $0.mask = mask }
+            isEditingMask = true
+        })
     }
 
     func applySelectionEditDraft() {

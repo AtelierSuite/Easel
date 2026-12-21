@@ -235,6 +235,16 @@ enum LayerActions {
         case "mergeGroup":
             guard let group else { return nil }
             return mergeGroup(group, in: &composition)
+        case "refineMask":
+            let layer = try unlocked(id, in: composition)
+            guard layer.mask == nil, let selection,
+                  let refined = selection.refined(along: CompositionRenderer.render(composition),
+                                                  radius: min(250, max(1, request["radius"] as? Double ?? 4)),
+                                                  feather: request["feather"] as? Double ?? 0,
+                                                  contrast: request["contrast"] as? Double ?? 0, shift: request["shift"] as? Double ?? 0)
+            else { throw ObjectSelector.Failure.nothingFound }
+            let size = composition.size
+            composition[layer.id]?.mask = LayerMask.revealing(refined, of: layer, canvasSize: size)
         case "addMask":
             let layer = try unlocked(id, in: composition)
             guard layer.mask == nil else { return nil }

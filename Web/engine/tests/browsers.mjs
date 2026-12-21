@@ -107,6 +107,16 @@ try {
       await page.waitForFunction(() => [...document.querySelectorAll(".app__channels img")].filter(i => i.naturalWidth).length === 5);
       await page.locator(".app__channels [data-load]").last().click();
       await page.waitForFunction(() => !!easel.info.selection);
+      await page.evaluate(() => easel.refinePanel());
+      const preview = page.locator(".app__refine img");
+      await page.waitForFunction(() => document.querySelector(".app__refine img")?.naturalWidth === 160);
+      const overlay = await preview.getAttribute("src");
+      await page.locator(".app__refine select").selectOption("Matte");
+      await page.waitForFunction(src => document.querySelector(".app__refine img").src !== src, overlay);
+      await page.locator(".app__refine [data-mask]").click();
+      await page.waitForFunction(() => easel.selectedRow().masked);
+      await page.evaluate(() => easel.perform("undo"));
+      await page.waitForFunction(() => !easel.selectedRow().masked);
       await page.evaluate(async () => {
         await easel.selectArea({ shape: "none" });
         await easel.perform("undo");

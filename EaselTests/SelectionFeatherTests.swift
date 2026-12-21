@@ -20,6 +20,26 @@ struct SelectionFeatherTests {
     }
 
     @MainActor
+    @Test func refinementPreviewsLeaveSelectionIntactAndCanCreateAMask() async throws {
+        let state = editor()
+        let original = Selection(shape: .rectangle(CGRect(x: 10, y: 10, width: 20, height: 20)))
+        state.selection = original
+        state.beginSelectionEditDraft(.feather, refining: true)
+        state.selectionEditDraft?.view = "Matte"
+        state.updateSelectionEditPreview()
+        for _ in 0..<200 where state.selectionEditPreview?.draft.view != "Matte" { try await Task.sleep(for: .milliseconds(10)) }
+        let image = try #require(state.selectionEditPreview?.shade)
+        let pixels = try #require(Bitmap.pixels(of: image))
+        #expect(pixels.bytes[3] == 255)
+        #expect(pixels.bytes[0] < pixels.bytes[(20 * 40 + 20) * 4])
+        #expect(state.activeLayer?.mask == nil)
+        state.applyRefinedMask()
+        for _ in 0..<200 where state.activeLayer?.mask == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(state.activeLayer?.mask != nil)
+        #expect(state.selection == original)
+    }
+
+    @MainActor
     @Test func featherIsPreviewedBeforeItIsApplied() async throws {
         let state = editor()
         state.selection = Selection(shape: .rectangle(CGRect(x: 10, y: 10, width: 20, height: 20)))

@@ -350,6 +350,16 @@ struct ToolOptionsBar: View {
                 )
                 .accessibilityIdentifier("selectionEditSize")
                 if draft.refining {
+                    GlassMenuButton(symbol: "circle.lefthalf.filled", label: "Refine.View") {
+                        Picker("Refine.View", selection: Binding(get: { draft.view }, set: { view in
+                            state.selectionEditDraft?.view = view
+                            state.updateSelectionEditPreview()
+                        })) {
+                            ForEach(["Overlay", "Matte", "White", "Black"], id: \.self) { view in
+                                Text(LocalizedStringKey("Refine." + view)).tag(view)
+                            }
+                        }
+                    }
                     OptionSlider(value: refineValue(\.feather), range: 0...100, label: "Select.Feather", valueText: "\(Int(draft.feather)) px")
                     OptionSlider(value: refineValue(\.contrast), label: "Adjust.Contrast", valueText: "\(Int(draft.contrast * 100))%")
                     OptionSlider(value: refineValue(\.shift), range: -100...100, label: "LayerFilter.Offset", valueText: "\(Int(draft.shift)) px")
@@ -360,6 +370,11 @@ struct ToolOptionsBar: View {
                     state.closeSelectionEditDraft()
                 }
                 .accessibilityIdentifier("selectionEditCancel")
+                if draft.refining, let layer = state.activeLayer, layer.mask == nil, !state.composition.isLocked(layer) {
+                    GlassIconButton(symbol: "rectangle.inset.filled", label: "Mask.AddFromSelection") {
+                        state.applyRefinedMask()
+                    }.disabled(draft.size <= 0)
+                }
                 GlassIconButton(symbol: "checkmark", label: "Select.Apply", isOn: true) {
                     state.applySelectionEditDraft()
                 }

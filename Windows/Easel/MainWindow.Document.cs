@@ -831,6 +831,80 @@ public sealed partial class MainWindow
         }
     }
 
+    async Task RefinePanel()
+    {
+        if (doc is not int current || !HasSelection) return;
+        var layer = SelectedRow;
+        var list = new StackPanel { Spacing = 6, Width = 360 };
+        var preview = new Image { Height = 190, Stretch = Stretch.Uniform };
+        list.Children.Add(preview);
+        var views = new[] { "Overlay", "Matte", "Black", "White" };
+        var view = new ComboBox { ItemsSource = views.Select(x => Loc.T("Refine." + x)).ToArray(), SelectedIndex = 0,
+            HorizontalAlignment = HorizontalAlignment.Stretch };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(view, Loc.T("Refine.View"));
+        list.Children.Add(view);
+        Slider Control(string key, int min, double initial)
+        {
+            var slider = new Slider { Header = Loc.T(key), Minimum = min, Maximum = 100, Value = initial, StepFrequency = 1 };
+            list.Children.Add(slider);
+            return slider;
+        }
+        var size = Control("Select.Radius", 1, radius);
+        var feather = Control("Select.Feather", 0, 0);
+        var contrast = Control("Adjust.Contrast", 0, 0);
+        var shift = Control("LayerFilter.Offset", -100, 0);
+        var dialog = new ContentDialog { Title = Loc.T("Select.RefineEdge"),
+            Content = new ScrollViewer { Content = list, MaxHeight = 520 }, XamlRoot = Root.XamlRoot,
+            PrimaryButtonText = Loc.T("Select.Apply"), CloseButtonText = Loc.T("Common.Cancel") };
+        if (layer is { IsGroup: false, Masked: false, Locked: false, GroupLocked: false })
+            dialog.SecondaryButtonText = Loc.T("Mask.AddFromSelection");
+        JsonObject Values() => new() { ["radius"] = size.Value, ["feather"] = feather.Value,
+            ["contrast"] = contrast.Value / 100, ["shift"] = shift.Value };
+        int generation = 0;
+        bool closed = false;
+        async Task RefreshPreview()
+        {
+            int ticket = ++generation;
+            await Task.Delay(120);
+            if (closed || generation != ticket || current != doc || view.SelectedIndex < 0) return;
+            var args = Values();
+            args["doc"] = current;
+            args["view"] = views[view.SelectedIndex];
+            try
+            {
+                var result = await engine.Call("refinePreview", args);
+                if (closed || ticket != generation || result.Payload == null) return;
+                using var stream = new MemoryStream(result.Payload).AsRandomAccessStream();
+                var image = new BitmapImage();
+                await image.SetSourceAsync(stream);
+                if (!closed && ticket == generation) preview.Source = image;
+            }
+            catch (Exception error)
+            {
+                if (!closed && ticket == generation) dialog.Title = error.Message;
+            }
+        }
+        foreach (var slider in new[] { size, feather, contrast, shift })
+            slider.ValueChanged += (_, _) => { _ = RefreshPreview(); };
+        view.SelectionChanged += (_, _) => { _ = RefreshPreview(); };
+        _ = RefreshPreview();
+        var answer = await dialog.ShowAsync();
+        closed = true;
+        if (current != doc || answer == ContentDialogResult.None) return;
+        radius = size.Value;
+        var options = Values();
+        if (answer == ContentDialogResult.Secondary && Selected == layer?.Id)
+        {
+            options["action"] = "refineMask";
+            await Edit("layers", options, all: true);
+        }
+        else if (answer == ContentDialogResult.Primary)
+        {
+            options["shape"] = "refine";
+            await SelectArea(options);
+        }
+    }
+
     async Task ChannelPanel()
     {
         if (doc is not int current || Info is not { } info) return;

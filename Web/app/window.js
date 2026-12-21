@@ -1121,6 +1121,64 @@ export class EaselWindow {
     });
   }
 
+  refinePanel() {
+    const doc = this.doc, row = this.selectedRow();
+    const controls = [["radius", "Select.Radius", 1, 4], ["feather", "Select.Feather", 0, 0],
+      ["contrast", "Adjust.Contrast", 0, 0], ["shift", "LayerFilter.Offset", -100, 0]];
+    const canMask = row && !row.masked && !row.locked && !row.groupLocked && row.type !== "group";
+    const backdrop = this.sheet(`
+      <div class="ds-sheet" role="dialog" aria-labelledby="refine-title">
+        <div class="ds-sheet__body app__refine">
+          <h2 class="ds-sheet__title" id="refine-title">${escapeHTML(t("Select.RefineEdge"))}</h2>
+          <img alt="${escapeHTML(t("Select.RefineEdge"))}">
+          <select class="ds-text-input" aria-label="${escapeHTML(t("Refine.View"))}">
+            ${["Overlay", "Matte", "Black", "White"].map(view => `<option value="${view}">${escapeHTML(t("Refine." + view))}</option>`).join("")}
+          </select>
+          ${controls.map(([key, label, min, value]) => `
+            <label>${escapeHTML(t(label))}
+              <span class="ds-slider"><input type="range" name="${key}" min="${min}" max="100" value="${value}"><output class="ds-numeric">${value}</output></span>
+            </label>`).join("")}
+          ${canMask ? `<button class="ds-button" data-mask>${escapeHTML(t("Mask.AddFromSelection"))}</button>` : ""}
+        </div>
+        <div class="ds-sheet__buttons">
+          <button class="ds-button" data-cancel>${escapeHTML(t("Common.Cancel"))}</button>
+          <button class="ds-button ds-button--primary" data-apply>${escapeHTML(t("Select.Apply"))}</button>
+        </div>
+      </div>`);
+    const image = backdrop.querySelector("img");
+    const values = () => Object.fromEntries(controls.map(([key]) => [key, backdrop.querySelector(`[name="${key}"]`).valueAsNumber / (key === "contrast" ? 100 : 1)]));
+    let timer, generation = 0;
+    const preview = () => {
+      const ticket = ++generation;
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        if (!backdrop.isConnected || doc !== this.doc) return;
+        try {
+          const { payload } = await this.engine.call("refinePreview", { doc, ...values(), view: backdrop.querySelector("select").value });
+          if (!backdrop.isConnected || ticket !== generation) return;
+          const url = URL.createObjectURL(new Blob([payload], { type: "image/png" }));
+          image.addEventListener("load", () => URL.revokeObjectURL(url), { once: true });
+          image.src = url;
+        } catch (error) {
+          if (backdrop.isConnected && ticket === generation) this.alert(error.message);
+        }
+      }, 100);
+    };
+    backdrop.addEventListener("input", ({ target }) => {
+      if (target.type === "range") target.nextElementSibling.value = target.value;
+      preview();
+    });
+    backdrop.querySelector("[data-apply]").onclick = () => {
+      dismissSheet(backdrop);
+      if (doc === this.doc) this.selectArea({ shape: "refine", ...values() });
+    };
+    if (canMask) backdrop.querySelector("[data-mask]").onclick = () => {
+      dismissSheet(backdrop);
+      if (doc === this.doc && row.id === this.selected) this.edit("layers", { action: "refineMask", ...values() });
+    };
+    preview();
+  }
+
   async channelPanel(mode = "replace") {
     const doc = this.doc;
     if (doc === null) return;
