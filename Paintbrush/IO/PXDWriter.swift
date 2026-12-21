@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
 /// Every file the edits leave alone is copied through as it was — in a ZIP,
 /// byte for byte — and in the layer table only the settings Easel knows are
 /// touched: name, place, size, angle, opacity, visibility, lock, clipping,
-/// blend mode, mask, order and grouping. Layers Easel did not read, such as text and shapes,
+/// blend mode, mask, order and grouping. Layers Easel did not read
 /// keep their rows and stay where they were among the layers around them.
 /// Painted layers whose pixels changed are saved again in the format they
 /// came in; placed pictures and new layers are saved as PNG pictures. An
@@ -313,6 +313,7 @@ private struct Patch {
         /// taking only the stand-in's name, visibility, lock, opacity and
         /// blend mode.
         var keepsGroup = false
+        var isShape = false
     }
 
     mutating func apply() throws {
@@ -403,13 +404,14 @@ private struct Patch {
             if let mask = layer.mask, mask.isEnabled, Self.revealsAll(mask) { layer.mask = nil }
         }
 
+        let isShape = PXDShape.supports(layer)
         var identifier = layer.id.uuidString
-        if let source = layer.pixelmator, !source.isPreview, structure.layers.contains(source.identifier),
+        if let source = layer.pixelmator, !source.isPreview, (structure.shapes[source.identifier] != nil) == isShape, structure.layers.contains(source.identifier),
            structure.adjustments[source.identifier] == nil, !claimed.contains(source.identifier) {
             identifier = source.identifier
         }
         claimed.insert(identifier)
-        let row = structure.row(identifier).flatMap { $0.type == PXDFormat.pixelLayer ? $0 : nil }
+        let row = structure.row(identifier).flatMap { $0.type == (isShape ? PXDFormat.shapeLayer : PXDFormat.pixelLayer) ? $0 : nil }
         let source = row != nil ? layer.pixelmator : nil
 
         var image = layer.image
@@ -437,7 +439,7 @@ private struct Patch {
         let maskChanged = source?.mask !== mask?.image || source?.maskIdentifier == nil
         return Planned(
             layer: layer, identifier: identifier, row: row, image: image, imageChanged: imageChanged,
-            mask: mask, maskChanged: maskChanged, transform: transform
+            mask: mask, maskChanged: maskChanged, transform: transform, isShape: isShape
         )
     }
 
@@ -635,7 +637,7 @@ private struct Patch {
 
     private mutating func write(_ plan: Planned) throws {
         let isNew = plan.row == nil
-        let rowID = plan.row?.id ?? (plan.layer.isAdjustment ? insertAdjustments(plan.identifier) : insertLayer(plan.identifier))
+        let rowID = plan.row?.id ?? (plan.layer.isAdjustment ? insertAdjustments(plan.identifier) : insertLayer(plan.identifier, shape: plan.isShape))
         let info = isNew ? PXDFormat.Info(values: database.info(for: rowID)) : structure.info[rowID] ?? PXDFormat.Info(values: [:])
         let layer = plan.layer
         if plan.keepsGroup {
@@ -670,7 +672,11 @@ private struct Patch {
         // Pixels: a painted layer's buffer saved again as it was; anything
         // else as a PNG picture.
         let image = plan.image.cgImage
-        if plan.imageChanged {
+        if plan.isShape, let path = layer.vector?.paths.first {
+            let original = structure.shapes[plan.identifier]
+            let values = try PXDShape.encode(path, size: plan.image.size, original: original, info: info)
+            for (key, data) in values { set(key, data, rowID: rowID, old: info[key]) }
+        } else if plan.imageChanged {
             let bitmapPath = PXDFormat.bitmapPath(plan.identifier)
             if !isNew, let old = parts.data(bitmapPath), let template = PXDFormat.BitmapBuffer(old),
                let buffer = PXDWriter.bitmapBuffer(image, like: template, timestamp: timestamp) {
@@ -687,7 +693,7 @@ private struct Patch {
         let imageSize = CGSize(width: image.width, height: image.height)
         var size = CGPoint(x: imageSize.width / backing, y: imageSize.height / backing)
         var scale = CGPoint(x: plan.transform.scaleX, y: plan.transform.scaleY)
-        if !plan.imageChanged, let kept = info.size, kept.x > 0, kept.y > 0 {
+        if (!plan.imageChanged || (plan.isShape && plan.image.size == structure.shapes[plan.identifier]?.size)), let kept = info.size, kept.x > 0, kept.y > 0 {
             size = kept
             scale = CGPoint(
                 x: plan.transform.scaleX * imageSize.width / (kept.x * backing),
@@ -762,9 +768,10 @@ private struct Patch {
         return moved
     }
 
-    private mutating func insertLayer(_ identifier: String) -> Int64 {
-        let rowID = insertRow(identifier, parent: nil, index: 0, type: PXDFormat.pixelLayer)
-        var info = baseInfo(like: PXDFormat.pixelLayer)
+    private mutating func insertLayer(_ identifier: String, shape: Bool) -> Int64 {
+        let type = shape ? PXDFormat.shapeLayer : PXDFormat.pixelLayer
+        let rowID = insertRow(identifier, parent: nil, index: 0, type: type)
+        var info = baseInfo(like: type)
         info["flags"] = Value.makeUInt64(0x41)
         // Placeholders until the layer's own settings are written.
         info["opacity"] = Value.makePercent(100)

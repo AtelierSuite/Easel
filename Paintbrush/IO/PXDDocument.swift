@@ -12,6 +12,7 @@ package enum PXDFormat {
     /// `document_layers.type`.
     package static let pixelLayer = 1
     package static let textLayer = 2
+    package static let shapeLayer = 3
     package static let groupLayer = 4
     package static let adjustmentsLayer = 6
 
@@ -534,8 +535,7 @@ package enum PXDFormat {
         /// Top first under each parent, keyed by the parent's identifier, ""
         /// for the top level.
         package var children: [String: [LayerRow]]
-        /// Layers Easel reads: pixel layers with pixels it knows, and colour
-        /// adjustments layers that amount to one filter of Easel's.
+        package var shapes: [String: PXDShape] = [:]
         package var layers: Set<String> = []
         /// Those colour adjustments layers' filters.
         package var adjustments: [String: LayerFilter] = [:]
@@ -562,6 +562,11 @@ package enum PXDFormat {
 
             for row in rows where row.type == pixelLayer && info[row.id]?.isMask == false {
                 if PXDFormat.hasPixels(row.identifier, file: file) { layers.insert(row.identifier) }
+            }
+            for row in rows where row.type == shapeLayer {
+                guard let values = info[row.id], !values.isMask, let shape = PXDShape(values) else { continue }
+                shapes[row.identifier] = shape
+                layers.insert(row.identifier)
             }
             for row in rows where row.type == adjustmentsLayer && info[row.id]?.isMask == false {
                 guard let values = info[row.id]?.values, let json = values[PXDAdjustments.key],

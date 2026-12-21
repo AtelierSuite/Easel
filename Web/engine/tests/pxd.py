@@ -1,3 +1,5 @@
+import base64
+import json
 import sqlite3
 import struct
 import sys
@@ -24,6 +26,25 @@ with tempfile.NamedTemporaryFile() as file:
         ("size", value(b"PTSz", struct.pack(">dd", 40, 30))),
         ("flags", value(b"UI64", struct.pack("<Q", 65))),
     ])
+    if "--shape" in sys.argv:
+        def record(**fields):
+            return {"version": 1, "versionSpecifiContainer": fields}
+
+        path = "3.2.0".encode("utf-16-le") + b"".join(
+            op + struct.pack(">dd", x, y) for op, x, y in [(b"M", 0, 0), (b"L", 20, 0), (b"L", 0, 10)]
+        ) + b"E"
+        storage = record(bezierPath=record(dataFromCGPath=base64.b64encode(path).decode()))
+        item = record(compositingMode=0, backingStorage=storage)
+        wrapper = record(type="base", shapePathUnkeyedContainer=[item])
+        shape = record(pathCodableWrappers=[wrapper], geometry=[1, {"S": [20, 10]}])
+        fill = [1, {"E": 1, "fT": 0, "c": [1, {"c": [1, 0, 0, 1]}]}]
+        db.execute("INSERT INTO document_layers VALUES (2, 'shape', NULL, 1, 3)")
+        db.executemany("INSERT INTO layer_info VALUES (2, ?, ?)", [
+            ("position", value(b"PTPt", struct.pack(">dd", 20, 15))),
+            ("size", value(b"PTSz", struct.pack(">dd", 20, 10))),
+            ("shape-shapeData", json.dumps(shape).encode()),
+            ("styles-data", json.dumps([1, {"f": [fill]}]).encode()),
+        ])
     db.commit()
     db.close()
     sys.stdout.buffer.write(file.read())

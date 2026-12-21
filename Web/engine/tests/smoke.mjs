@@ -516,6 +516,24 @@ await test("Pixelmator Pro package and single file", () => {
   }
 });
 
+await test("Pixelmator paths stay editable after recolouring and moving a node", () => {
+  const database = execFileSync("python3", [web + "engine/tests/pxd.py", "--shape"]);
+  const bytes = zip([{ path: "metadata.info", bytes: database }]);
+  const { doc, rows } = call({ op: "open", name: "triangle.pxd" }, bytes).response;
+  const layer = rows.find(row => row.type === "vector").id;
+  const paths = call({ op: "paths", doc, layer }).response.paths;
+  near([paths[0].nodes[0].x, paths[0].nodes[0].y], [10, 20], 0.001);
+  near(pixel(call({ op: "render", doc }).payload, 40, 12, 16), [255, 0, 0, 255]);
+  paths[0].nodes[2].x = 20;
+  paths[0].fill = [0, 1, 0, 1];
+  call({ op: "vector", doc, layer, action: "set", paths });
+  const patched = call({ op: "export", doc, format: "pxd", snapshot: true }).payload;
+  const copy = call({ op: "open", name: "copy.pxd" }, patched).response;
+  const saved = call({ op: "paths", doc: copy.doc, layer: copy.rows.find(row => row.type === "vector").id }).response.paths;
+  near([saved[0].nodes[2].x, saved[0].nodes[2].y], [20, 10], 0.001);
+  near(pixel(call({ op: "render", doc: copy.doc }).payload, 40, 20, 16), [0, 255, 0, 255]);
+});
+
 await test("editing adjustment settings, filter colours and shadow size", () => {
   const { doc, rows } = call({ op: "new", width: 32, height: 32 }).response;
   const layer = rows[0].id;

@@ -55,6 +55,32 @@ struct PXDWriterTests {
         return database.info(for: row.id)
     }
 
+    @Test func newShapeStaysEditableAndPreservesOtherRows() throws {
+        let original = try document()
+        var picture = try PXDReader.composition(from: original)
+        let path = VectorPath(nodes: [
+            VectorNode(point: .zero),
+            VectorNode(point: CGPoint(x: 4, y: 0)),
+            VectorNode(point: CGPoint(x: 0, y: 4)),
+        ], isClosed: true, fill: .white, fillGradient: .fading(.white), gradientAngle: 0, strokeWidth: 0)
+        picture.layers.append(.vector([path], name: "Triangle"))
+        let first = try PXDWriter.fileWrapper(for: picture, original: original)
+        let row = try #require(try rows(first).first { $0.type == 3 })
+        var copy = try PXDReader.composition(from: first)
+        let index = try #require(copy.layers.firstIndex { $0.name == "Triangle" })
+        let vector = try #require(copy.layers[index].vector)
+        #expect(vector.paths.first?.nodes == picture.layers.last?.vector?.paths.first?.nodes)
+        #expect(vector.paths.first?.fillGradient == path.fillGradient)
+        copy.layers[index].opacity = 0.25
+        let saved = try PXDWriter.fileWrapper(for: copy, original: first)
+        let before = try info(first, row.identifier)
+        let after = try info(saved, row.identifier)
+        #expect(before["shape-shapeData"] == after["shape-shapeData"])
+        #expect(before["styles-data"] == after["styles-data"])
+        let text = try info(original, "TEXT")
+        #expect(try info(saved, "TEXT") == text)
+    }
+
     @Test func unchangedDocumentsAreLeftAsTheyWere() throws {
         let original = try document()
         let composition = try PXDReader.composition(from: original)
