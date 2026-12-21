@@ -294,14 +294,17 @@ package enum PSDWriter {
             ?? layer.adjustment.flatMap(PSDAdjustments.blocks(for:))
         var blocks = adjustment?.blocks ?? []
         let preserved = original?.blocks(for: layer) ?? []
-        if !preserved.contains(where: { ["vmsk", "vsms", "SoCo", "GdFl"].contains($0.key) }),
-           let shape = PSDVectorMask.shape(layer, canvas: canvasSize) { blocks += shape }
         // Styles go as Photoshop's own effects, so the pixels go without them.
         // Photoshop keeps one of a kind, as Easel does when it draws.
         let tile = layer.effects.first { $0.kind == .patternOverlay }.flatMap { PSDPatterns.tile(for: $0, swatches: swatches) }
         let keptEffects = adjustment == nil ? original?.effectBlocks(for: layer) : nil
         let effects = adjustment == nil && keptEffects == nil ? PSDEffects.block(for: layer.effects) { _ in tile } : nil
         let writesEffects = effects != nil || keptEffects != nil
+        let originalShape = preserved.contains { ["vmsk", "vsms", "SoCo", "GdFl"].contains($0.key) }
+        let shapeBlocks = !originalShape && (writesEffects || !layer.hasActiveEffects)
+            ? PSDVectorMask.shape(layer, canvas: canvasSize) : nil
+        if let shapeBlocks { blocks += shapeBlocks }
+        let shape = layer.vector != nil && (originalShape || shapeBlocks != nil)
         if let keptEffects { blocks += raw(keptEffects) }
         if let effects { blocks.append(("lfx2", effects)) }
         if effects != nil, let overlay = layer.effects.first(where: { $0.kind == .patternOverlay }) {
@@ -371,7 +374,12 @@ package enum PSDWriter {
         let pixels = adjustment == nil && entry == nil ? Self.pixels(of: CompositionRenderer.render(layers: [plain], size: frame.size), in: space) : nil
         let rect = entry?.rect ?? pixels.map { opaqueBounds($0).offsetBy(dx: frame.minX, dy: frame.minY) } ?? .zero
         // A mask over an adjustment covers the canvas; otherwise the pixels.
-        let maskRect = adjustment == nil ? rect : CGRect(origin: .zero, size: canvasSize)
+        let maskRect: CGRect
+        if shape && layer.mask != nil {
+            maskRect = layer.bounds.integral.intersection(frame)
+        } else {
+            maskRect = adjustment == nil ? rect : CGRect(origin: .zero, size: canvasSize)
+        }
 
         var channels: [(id: Int, data: [UInt8])] = []
         if let entry {
@@ -425,8 +433,6 @@ package enum PSDWriter {
         header.ascii(blendKey(layer.blendMode))
         header.uint8(Int((min(max(opacity, 0), 1) * 255).rounded()))
         header.uint8(layer.isClipped ? 1 : 0)
-        let shape = layer.vector != nil && (blocks.contains { $0.key == "vmsk" || $0.key == "vsms" }
-            || preserved.contains { ["vmsk", "vsms", "SoCo", "GdFl"].contains($0.key) })
         // Bits 3 and 4 identify the stored pixels as a preview of the shape.
         header.uint8((layer.isVisible ? 0 : 2) | (shape ? 0x18 : 0))
         header.uint8(0)

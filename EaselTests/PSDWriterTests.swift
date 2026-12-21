@@ -7,6 +7,41 @@ import Testing
 
 @Suite("Saving Photoshop documents")
 struct PSDWriterTests {
+    @Test(arguments: [false, true], [false, true])
+    func maskedShapeAndEffects(large: Bool, enabled: Bool) throws {
+        let canvas = CGSize(width: 96, height: 64)
+        let nodes = [(24, 12), (72, 12), (72, 52), (24, 52)].map { VectorNode(point: CGPoint(x: $0.0, y: $0.1)) }
+        let path = VectorPath(nodes: nodes, isClosed: true, fill: .white, fillGradient: .fading(.white),
+                              gradientAngle: 0, stroke: .black, strokeWidth: 2)
+        var layer = Layer.vector([path], name: "Masked")
+        let visible = Selection(shape: .rectangle(CGRect(x: 0, y: 0, width: 48, height: 64)))
+        layer.mask = .revealing(visible, of: layer, canvasSize: canvas)
+        layer.mask?.isEnabled = enabled
+        layer.effects = [LayerEffect(kind: .dropShadow)]
+        let picture = Composition(size: canvas, layers: [layer])
+        var opened = try PSDReader.composition(from: PSDWriter.data(for: picture, large: large))
+        var content = try #require(opened.layers.first?.vector)
+        #expect(content.paths.first?.fillGradient == path.fillGradient)
+        #expect(content.paths.first?.strokeWidth == 2)
+        #expect(opened.layers[0].effects.first?.kind == .dropShadow)
+        #expect(opened.layers[0].mask?.isEnabled == enabled)
+        opened.layers[0].effects = []
+        opened.layers[0].mask?.isEnabled = true
+        content.paths[0].nodes[0].point.x -= 16
+        content.paths[0].nodes[3].point.x -= 16
+        opened.layers[0].setVector(content)
+        let second = try PSDReader.composition(from: PSDWriter.data(for: opened, large: !large))
+        let saved = try #require(second.layers.first)
+        #expect(saved.mask?.image.size == saved.image.size)
+        let mask = try #require(saved.mask)
+        for x in [42, 46, 49, 52] {
+            let point = saved.localPoint(CGPoint(x: x, y: 32))
+            let alpha = TestImages.pixel(mask.image.cgImage, x: Int(point.x), y: Int(point.y)).alpha
+            #expect(alpha == (x < 48 ? 255 : 0))
+        }
+        #expect(saved.vector?.paths.first?.fillGradient != nil)
+    }
+
     @Test(arguments: VectorStrokeStyle.Alignment.allCases, [false, true])
     func editablePhotoshopStrokes(alignment: VectorStrokeStyle.Alignment, large: Bool) throws {
         let size = CGSize(width: 64, height: 64)

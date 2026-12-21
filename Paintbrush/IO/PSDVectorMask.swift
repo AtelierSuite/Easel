@@ -8,7 +8,7 @@ package enum PSDVectorMask {
         guard let paths = layer.vector?.paths, paths.count == 1, let path = paths.first,
               path.isClosed || (path.fill == nil && path.extraContours == nil),
               path.fill != nil || path.stroke != nil, path.fillPattern == nil, path.paints == nil, path.text == nil,
-              layer.filters.isEmpty, layer.mask == nil, layer.effects.isEmpty else { return nil }
+              layer.filters.isEmpty else { return nil }
         let fill: (String, [UInt8])
         if let gradient = path.fillGradient, path.fill != nil {
             guard let data = gradientBlock(gradient, path: path, layer: layer) else { return nil }

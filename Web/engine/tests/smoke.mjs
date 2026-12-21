@@ -1814,6 +1814,37 @@ await test("multi-layer placement is one undo step and respects locks", () => {
   call({ op: "close", doc });
 });
 
+await test("Photoshop vector masks remain independent of painted masks after moving nodes", () => {
+  const start = call({ op: "new", width: 96, height: 64, fill: [0, 0, 0, 0] }).response;
+  let doc = start.doc;
+  const path = { closed: true, fill: [1, 0, 0, 1], stroke: null, strokeWidth: 0,
+    nodes: [[24,12],[72,12],[72,52],[24,52]].map(([x,y]) => ({ x, y, in: null, out: null, smooth: false })) };
+  let layer = call({ op: "vector", doc, action: "add", paths: [path] }).response.added;
+  call({ op: "select", doc, shape: "rectangle", rect: [0, 0, 48, 64] });
+  call({ op: "layers", doc, layer, action: "addMask" });
+  for (const format of ["psd", "psb"]) {
+    const file = Buffer.from(call({ op: "export", doc, format, snapshot: true }).payload);
+    assert.ok(file.includes("8BIMvmsk"));
+    call({ op: "close", doc });
+    const copy = call({ op: "open", name: "mask." + format }, file).response;
+    doc = copy.doc;
+    const row = copy.rows.find(r => r.type === "vector");
+    assert.ok(row.masked && row.maskEnabled);
+    layer = row.id;
+    const image = call({ op: "render", doc }).payload;
+    near(pixel(image, 96, 46, 32), [255, 0, 0, 255]);
+    near(pixel(image, 96, 50, 32), [0, 0, 0, 0]);
+    call({ op: "layers", doc, layer, action: "enableMask", enabled: false });
+    near(pixel(call({ op: "render", doc }).payload, 96, 50, 32), [255, 0, 0, 255]);
+    call({ op: "layers", doc, layer, action: "enableMask", enabled: true });
+    const paths = call({ op: "paths", doc, layer }).response.paths;
+    near([paths[0].nodes[0].x], [format === "psd" ? 24 : 8], 0.001);
+    paths[0].nodes[0].x = paths[0].nodes[3].x = 8;
+    call({ op: "vector", doc, layer, action: "set", paths });
+  }
+  call({ op: "close", doc });
+});
+
 await test("Photoshop strokes preserve open lines and outlined gradients as editable shapes", () => {
   for (const closed of [true, false]) {
     const { doc } = call({ op: "new", width: 48, height: 48, fill: [0, 0, 0, 0] }).response;

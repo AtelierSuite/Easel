@@ -449,7 +449,8 @@ package enum PSDReader {
                 isVisible: !record.isHidden
             )
             func editableShape() -> VectorPath? {
-                guard format.depth == 8, format.mode == .rgb, record.mask == nil, record.realMask == nil,
+                guard format.depth == 8, format.mode == .rgb,
+                      record.mask == nil || (planes[-2] != nil && planes[-3] == nil && record.extras.maskParameters == nil),
                       record.blocks["SoLd"] == nil, record.blocks["SoLE"] == nil else { return nil }
                 let mask = record.blocks["vmsk"] ?? record.blocks["vsms"]
                 let style = record.extras.blocks.first { $0.key == "vstk" }
@@ -469,6 +470,14 @@ package enum PSDReader {
                 layer.vector = shape.vector
                 layer.image = shape.image
                 layer.transform = shape.transform
+                if let mask = record.mask {
+                    var frame = LayerRecord()
+                    frame.left = Int(shape.bounds.minX.rounded())
+                    frame.top = Int(shape.bounds.minY.rounded())
+                    frame.right = frame.left + shape.image.width
+                    frame.bottom = frame.top + shape.image.height
+                    layer.mask = makeMask(mask, plane: planes[-2], layer: frame)
+                }
             } else {
                 layer.mask = userMask(record, planes: planes, frame: record, canvas: canvas, samples: samples, depth: format.depth)
             }
