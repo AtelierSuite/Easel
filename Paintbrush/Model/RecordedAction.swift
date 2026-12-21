@@ -117,6 +117,13 @@ package struct RecordedAction: Equatable, Codable, Sendable {
         case adjustment(LayerFilter.Kind)
     }
 
+    private struct Peer: Codable, Equatable, Sendable {
+        let offset: Int
+        let adjustment: Bool
+        let sameGroup: Bool
+    }
+
+    private var peers: [UUID: Peer]?
     private var steps: [Step] = []
     private var origin: UUID?
     private var created: [UUID] {
@@ -131,6 +138,34 @@ package struct RecordedAction: Equatable, Codable, Sendable {
     }
 
     package init() {}
+
+    package init(recording root: UUID, in document: Composition) {
+        guard let index = document.index(of: root) else { return }
+        origin = root
+        var layers: [UUID: Peer] = [:]
+        for (i, layer) in document.layers.enumerated() where i != index {
+            layers[layer.id] = Peer(offset: i - index, adjustment: layer.isAdjustment,
+                                    sameGroup: document.layers[index].groupID == layer.groupID)
+        }
+        peers = layers
+    }
+
+    package func finished() -> RecordedAction {
+        var used = Set<UUID>()
+        for step in steps {
+            switch step {
+            case .focus(let id?): used.insert(id)
+            case .create(_, let parent, _): used.insert(parent)
+            default: break
+            }
+        }
+        var copy = self
+        copy.peers = peers?.filter { used.contains($0.key) }
+        if copy.peers?.isEmpty == true { copy.peers = nil }
+        return copy
+    }
+
+    package var acceptsFlatImages: Bool { editsLayers && peers == nil }
 
     package var editsLayers: Bool {
         steps.contains {
@@ -154,7 +189,7 @@ package struct RecordedAction: Equatable, Codable, Sendable {
 
     package func tracks(_ id: UUID, root: UUID?) -> Bool {
         guard let root else { return false }
-        return id == root || created.contains(id)
+        return id == root || peers?[id] != nil || created.contains(id)
     }
 
     package mutating func create(_ kind: Creation, id: UUID, above parent: UUID?, root: UUID?) {
@@ -186,15 +221,24 @@ package struct RecordedAction: Equatable, Codable, Sendable {
 
     package mutating func record(from before: Composition, to after: Composition, root: UUID) {
         guard before.size == after.size else { return }
-        for id in [root] + created {
-            if let old = before[id], let new = after[id], old != new {
+        let additions = created
+        let tracked = Set(additions)
+        var updated: [UUID: Layer] = [:]
+        for layer in after.layers { updated[layer.id] = layer }
+        for old in before.layers {
+            let id = old.id
+            guard id == root || peers?[id] != nil || tracked.contains(id) else { continue }
+            if let new = updated[id], old != new {
                 var changes = RecordedAction()
                 changes.record(from: old, to: new)
                 if !changes.steps.isEmpty {
                     focus(id == root ? nil : id)
                     for step in changes.steps { append(step) }
                 }
-            } else if let old = before.group(id), let new = after.group(id),
+            }
+        }
+        for id in additions {
+            if let old = before.group(id), let new = after.group(id),
                       old.opacity != new.opacity || old.blendMode != new.blendMode || old.isVisible != new.isVisible || old.name != new.name {
                 append(.folder(id, new.name, new.opacity, new.blendMode, new.isVisible))
             }
@@ -240,7 +284,7 @@ package struct RecordedAction: Equatable, Codable, Sendable {
     }
 
     package func png(from data: Data) throws -> Data {
-        guard editsLayers, !ImageCodec.isReadSmaller(data) else { throw ImageCodec.Failure.unwritable }
+        guard acceptsFlatImages, !ImageCodec.isReadSmaller(data) else { throw ImageCodec.Failure.unwritable }
         let image = try ImageCodec.decode(data)
         var document = Composition(image: image, name: "")
         guard fits(document.size, targets: 1) else { throw ImageCodec.Failure.unwritable }
@@ -328,8 +372,8 @@ package struct RecordedAction: Equatable, Codable, Sendable {
             Double(images) * Double(targets) * size.width * size.height <= 268435456
     }
 
-    private func replay(on root: UUID, in document: inout Composition) {
-        var targets: [UUID: UUID] = [:]
+    private func replay(on root: UUID, peers resolved: [UUID: UUID] = [:], in document: inout Composition) {
+        var targets = resolved
         if let origin { targets[origin] = root }
         var active: UUID? = root
         var edits = RecordedAction()
@@ -387,7 +431,7 @@ package struct RecordedAction: Equatable, Codable, Sendable {
                 }
             case .remove(let id):
                 flush()
-                guard let target = targets[id], target != root, document[target] != nil else { continue }
+                guard resolved[id] == nil, let target = targets[id], target != root, document[target] != nil else { continue }
                 document[target] = nil
             default: edits.steps.append(step)
             }
@@ -397,14 +441,45 @@ package struct RecordedAction: Equatable, Codable, Sendable {
 
     func play(on id: UUID, batch: Bool, in document: inout Composition, selection: inout Selection?) {
         let outputs = Set(created)
+        let inputs = document.layers.filter { (!batch && peers == nil) || !outputs.contains($0.id) }
         let source = outputs.contains(id) ? origin : id
-        let targets = document.layers.compactMap { layer -> UUID? in
-            guard !layer.isAdjustment, !document.isLocked(layer) else { return nil }
-            if batch {
-                guard layer.id != source, !outputs.contains(layer.id), layer.isVisible,
-                      document.ancestors(of: layer.groupID).allSatisfy(\.isVisible) else { return nil }
-            } else if layer.id != id { return nil }
-            return layer.id
+        var reserved = Set<UUID>()
+        if batch {
+            if let source { reserved.insert(source) }
+            if let peers {
+                reserved.formUnion(peers.keys)
+                if let origin { reserved.insert(origin) }
+            }
+        }
+        func eligible(_ layer: Layer) -> Bool {
+            !reserved.contains(layer.id) && !document.isLocked(layer)
+                && (!batch || (layer.isVisible && document.ancestors(of: layer.groupID).allSatisfy(\.isVisible)))
+        }
+        var targets: [(UUID, [UUID: UUID])] = []
+        // Resolve the whole stack before a replay can insert or reorder its layers.
+        for (index, layer) in inputs.enumerated() where batch || layer.id == id {
+            guard !layer.isAdjustment, eligible(layer) else { continue }
+            var resolved: [UUID: UUID] = [:]
+            if let peers {
+                for (key, peer) in peers {
+                    let other: Layer
+                    if layer.id == origin {
+                        guard let original = document[key] else { break }
+                        other = original
+                    } else {
+                        let (position, overflow) = index.addingReportingOverflow(peer.offset)
+                        guard !overflow, inputs.indices.contains(position) else { break }
+                        other = inputs[position]
+                        guard (layer.groupID == other.groupID) == peer.sameGroup else { break }
+                    }
+                    guard other.id != layer.id, other.isAdjustment == peer.adjustment, eligible(other) else { break }
+                    resolved[key] = other.id
+                }
+                guard resolved.count == peers.count, Set(resolved.values).count == peers.count else { continue }
+                reserved.insert(layer.id)
+                reserved.formUnion(resolved.values)
+            }
+            targets.append((layer.id, resolved))
         }
         guard !targets.isEmpty, fits(document.size, targets: targets.count) else { return }
         for step in steps {
@@ -419,7 +494,7 @@ package struct RecordedAction: Equatable, Codable, Sendable {
             }
         }
         if editsLayers {
-            for target in targets { replay(on: target, in: &document) }
+            for (target, resolved) in targets { replay(on: target, peers: resolved, in: &document) }
         }
     }
 }

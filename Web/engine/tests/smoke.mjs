@@ -2252,6 +2252,53 @@ await test("recorded brush symmetry, selection and erasing survive archive and b
   for (const id of [doc, copy.doc, larger.doc, saved.doc]) call({ op: "close", doc: id });
 });
 
+await test("Actions replay existing layer pairs atomically and avoid overlapping batch targets", () => {
+  let { doc, rows } = call({ op: "new", width: 12, height: 10 }).response;
+  const step = (action, layer) => call({ op: "layers", doc, action, layer }).response;
+  const update = (id, data) => call({ op: "update", doc, id, ...data }).response;
+  const root = rows[0].id;
+  const peer = step("duplicate", root).added;
+  const a = step("duplicate", peer).added;
+  const b = step("duplicate", a).added;
+  const c = step("duplicate", b).added;
+  const d = step("duplicate", c).added;
+  const end = step("duplicate", d).added;
+  step("recordAction", root);
+  update(root, { opacity: 0.6 });
+  update(peer, { opacity: 0.25 });
+  call({ op: "fill", doc, layer: peer, x: 1, y: 1, color: [1, 0, 0, 1] });
+  const stopped = step("stopAction", peer);
+  assert.equal(stopped.actionSteps, 3);
+  assert.equal(stopped.actionEditsLayers, false);
+  const input = call({ op: "export", doc, format: "png", snapshot: true }).payload;
+  assert.equal(engine.call({ op: "actionImage", doc }, input).response.ok, false);
+  const archive = call({ op: "export", doc, format: "easel", snapshot: true }).payload;
+  call({ op: "close", doc });
+  doc = call({ op: "open", name: "pairs.easel" }, archive).response.doc;
+  const values = state => [a, b, c, d, end].map(id => state.rows.find(row => row.id === id).opacity);
+  update(b, { locked: true });
+  assert.deepEqual(values(step("playAction", a)), [1, 1, 1, 1, 1]);
+  update(b, { locked: false });
+  assert.deepEqual(values(step("playAction", end)), [1, 1, 1, 1, 1]);
+  assert.deepEqual(values(step("playAction", a)), [0.6, 0.25, 1, 1, 1]);
+  assert.deepEqual(values(call({ op: "undo", doc }).response), [1, 1, 1, 1, 1]);
+  assert.deepEqual(values(step("batchAction", peer)), [0.6, 0.25, 0.6, 0.25, 1]);
+  assert.deepEqual(values(call({ op: "undo", doc }).response), [1, 1, 1, 1, 1]);
+  update(b, { visible: false });
+  assert.deepEqual(values(step("batchAction", root)), [1, 1, 0.6, 0.25, 1]);
+  call({ op: "undo", doc });
+  update(b, { visible: true });
+  step("recordAction", root);
+  const duplicate = step("duplicate", peer).added;
+  update(duplicate, { opacity: 0.45 });
+  update(peer, { opacity: 0.35 });
+  step("stopAction", duplicate);
+  const created = step("batchAction", duplicate);
+  assert.equal(created.rows.filter(row => row.opacity === 0.45).length, 3);
+  assert.deepEqual(values(created), [1, 0.35, 1, 0.35, 1]);
+  call({ op: "close", doc });
+});
+
 await test("actions rebuild folders, duplicates and painted layers on each destination", () => {
   const { doc, rows } = call({ op: "new", width: 12, height: 10 }).response;
   const root = rows[0].id;

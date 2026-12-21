@@ -36,12 +36,16 @@ final class EditorState {
             if tool == .eraser { tool = previous }
         }
     }
-    var recordingLayer: Layer.ID?
+    var recordingLayer: Layer.ID? {
+        didSet {
+            if let recordingLayer { actionDraft = RecordedAction(recording: recordingLayer, in: composition) }
+        }
+    }
     var actionDraft = RecordedAction()
 
     func finishAction(save: Bool) {
         recordingLayer = nil
-        if save, actionDraft.count > 0 { update { $0.recordedAction = actionDraft } }
+        if save, actionDraft.count > 0 { update { $0.recordedAction = actionDraft.finished() } }
         actionDraft = RecordedAction()
     }
 

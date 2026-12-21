@@ -6,6 +6,43 @@ import Testing
 @MainActor
 @Suite("History")
 struct HistoryTests {
+    @Test func replayExistingLayersInAnotherDocument() throws {
+        var source = Composition.blank(size: CGSize(width: 16, height: 12))
+        let lower = source.layers[0].id
+        let rootID = source.duplicate(lower)
+        let root = try #require(rootID)
+        let upperID = source.duplicate(root)
+        let upper = try #require(upperID)
+        let state = EditorState()
+        state.attach(to: source) { _ in }
+        state.recordingLayer = root
+        state.update { picture in
+            picture[lower]?.opacity = 0.2
+            picture[root]?.opacity = 0.4
+            picture[upper]?.opacity = 0.6
+        }
+        state.finishAction(save: true)
+        let saved = try CompositionArchive.composition(fromZip: CompositionArchive.zipped(state.composition))
+        let action = try #require(saved.recordedAction)
+        #expect(action.count == 3)
+        #expect(!action.acceptsFlatImages)
+        var target = Composition.blank(size: CGSize(width: 24, height: 18))
+        let bottom = target.layers[0].id
+        let centerID = target.duplicate(bottom)
+        let center = try #require(centerID)
+        let topID = target.duplicate(center)
+        let top = try #require(topID)
+        target.recordedAction = action
+        target.playAction(on: bottom, batch: false)
+        #expect(target.layers.allSatisfy { $0.opacity == 1 })
+        target[top]?.isLocked = true
+        target.playAction(on: center, batch: false)
+        #expect(target.layers.allSatisfy { $0.opacity == 1 })
+        target[top]?.isLocked = false
+        target.playAction(on: center, batch: false)
+        #expect(target.layers.map(\.opacity) == [0.2, 0.4, 0.6])
+    }
+
     @Test(arguments: [true, false])
     func recordedLayerOrderIsRelative(drag: Bool) throws {
         var document = Composition.blank(size: CGSize(width: 16, height: 16))

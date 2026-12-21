@@ -13,6 +13,12 @@ Drawing and painting app with layers, brushes, and Apple Pencil support, for iPh
 
 A canvas can measure up to 30,000 pixels on either side and contain up to 67,108,864 pixels in total. For example, both 30,000 × 2,000 and 8,192 × 8,192 fit. A single full-size RGBA buffer uses up to 256 MiB. Layers, undo history and export can require additional memory.
 
+## Actions on several layers
+
+Start recording on a layer, make edits to it and other layers, then stop. Easel saves the action with the document. When you play it on another layer, Easel finds the other targets by their positions above or below the starting layer. For example, recording changes on one layer and the layer immediately above it lets you repeat those changes on another pair. Replaying on the original starting layer uses the original layer identities.
+
+Batch playback works from the bottom up. It skips the original set, hidden or locked layers, and incomplete sets. Each destination layer participates at most once in that batch. Actions that need several existing layers are unavailable for flat PNG and JPEG file batches. An action can still create new layers when processing a flat file.
+
 ## Generative Fill and Generative Expand
 
 These optional commands use a model you run with the [AUTOMATIC1111 API](https://github.com/AUTOMATIC1111/stable-diffusion-webui/wiki/API). Start WebUI with `--api` on port 7860, load an inpainting model and choose PNG output. Easel includes no model weights.

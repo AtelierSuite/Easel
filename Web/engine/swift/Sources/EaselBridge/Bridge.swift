@@ -254,7 +254,7 @@ final class Bridge {
                 guard let id = (request["layer"] as? String).flatMap(UUID.init(uuidString:)),
                       let picture = documents[key], let layer = picture[id], !picture.isLocked(layer), !layer.isAdjustment
                 else { throw Failure(message: String(localized: "Error.LayerLocked")) }
-                recordings[key] = (id, RecordedAction())
+                recordings[key] = (id, RecordedAction(recording: id, in: picture))
                 return describe(key)
             case "playAction", "batchAction":
                 guard recordings[key] == nil, let layer = (request["layer"] as? String).flatMap(UUID.init(uuidString:)) else { return describe(key) }
@@ -274,7 +274,7 @@ final class Bridge {
                 return describe(key)
             case "stopAction":
                 guard let draft = recordings.removeValue(forKey: key)?.draft, draft.count > 0 else { return describe(key) }
-                return try edit(request) { $0.recordedAction = draft }
+                return try edit(request) { $0.recordedAction = draft.finished() }
             default: break
             }
             let selection = selections[key]
@@ -676,7 +676,7 @@ final class Bridge {
         let history = histories[documentID] ?? History()
         result["canExportPXD"] = pixelmatorSources[documentID] != nil && !composition.needsCopyBeforeEditing && composition.channels.isEmpty && composition.slices.isEmpty && composition.recordedAction == nil
         result["canEnlarge"] = composition.canEnlarge
-        result["actionEditsLayers"] = composition.recordedAction?.editsLayers ?? false
+        result["actionEditsLayers"] = composition.recordedAction?.acceptsFlatImages ?? false
         result["recordingAction"] = recordings[documentID] != nil
         result["actionSteps"] = recordings[documentID]?.draft.count ?? composition.recordedAction?.count ?? 0
         result["checkpoints"] = checkpoints[documentID]?.keys.sorted() ?? []

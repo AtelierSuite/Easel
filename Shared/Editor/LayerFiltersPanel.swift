@@ -203,7 +203,7 @@ struct LayerFiltersPanel: View {
             Button("Action.Play") { state.playAction(on: layer.id, batch: false) }
                 .disabled(state.composition.recordedAction == nil || state.composition.isLocked(layer) || layer.isAdjustment)
             Button("Action.Files") { choosingFiles = true }
-                .disabled(processing || state.composition.recordedAction?.editsLayers != true)
+                .disabled(processing || state.composition.recordedAction?.acceptsFlatImages != true)
             Button("Action.Batch") { state.playAction(on: layer.id, batch: true) }
                 .disabled(state.composition.recordedAction == nil || state.composition.layers.count < 2)
         }
