@@ -261,7 +261,7 @@ final class Bridge {
             let documentID = try id(request)
             let size = try CGSize(width: dimension(request["width"] as? Double ?? 0), height: dimension(request["height"] as? Double ?? 0))
             let result = try edit(request) { composition in
-                if request["canvas"] as? Bool == true { composition.resizeCanvas(to: size) } else { composition.resizeImage(to: size) }
+                if request["canvas"] as? Bool == true { composition.resizeCanvas(to: size, extend: request["extend"] as? Bool == true) } else { composition.resizeImage(to: size) }
             }
             selections[documentID] = nil
             return describe(documentID).merging(result) { mine, _ in mine }

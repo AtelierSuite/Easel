@@ -8,6 +8,7 @@ struct CanvasSizePanel: View {
 
     @State private var width = 0
     @State private var height = 0
+    @State private var extend = false
     @State private var keepsProportions = true
     @State private var mode: Composition.CanvasResize = .anchor
     @State private var anchor = CGPoint(x: 0.5, y: 0.5)
@@ -68,6 +69,9 @@ struct CanvasSizePanel: View {
 
             if mode.usesAnchor {
                 Section("ImageSize.Anchor") {
+                    if mode == .anchor && (newSize.width > original.width || newSize.height > original.height) {
+                        Toggle("Canvas.Extend", isOn: $extend)
+                    }
                     AnchorPicker(anchor: $anchor)
                         .frame(maxWidth: .infinity)
                 }
@@ -89,7 +93,7 @@ struct CanvasSizePanel: View {
             cancel: { state.presentedPanel = nil },
             confirm: {
                 if newSize != original {
-                    state.resizeCanvas(to: newSize, mode: mode, anchor: anchor)
+                    state.resizeCanvas(to: newSize, mode: mode, anchor: anchor, extend: extend)
                 }
                 state.presentedPanel = nil
             },

@@ -787,6 +787,16 @@ await test("Photoshop exports solid shape nodes and converts supported filters t
   for (const id of [doc, copy.doc]) call({ op: "close", doc: id });
 });
 
+await test("extending the canvas keeps original layers and fills the border", () => {
+  const { doc, rows } = call({ op: "new", width: 10, height: 10, fill: [1, 0, 0, 1] }).response;
+  const result = call({ op: "resize", doc, canvas: true, extend: true, width: 16, height: 14 }).response;
+  assert.equal(result.rows.length, 2);
+  near(pixel(call({ op: "render", doc }).payload, 16, 0, 0), [255, 0, 0, 255]);
+  call({ op: "update", doc, id: rows[0].id, visible: false });
+  assert.equal(pixel(call({ op: "render", doc }).payload, 16, 8, 7)[3], 0);
+  call({ op: "close", doc });
+});
+
 for (const path of process.argv.slice(2)) {
   await test(`opens ${basename(path)}`, async () => {
     const bytes = new Uint8Array(await readFile(path));

@@ -284,13 +284,15 @@ public sealed partial class MainWindow
         var stack = new StackPanel { Spacing = 12, MinWidth = 280 };
         stack.Children.Add(width);
         stack.Children.Add(height);
+        var extend = new CheckBox { Content = Loc.T("Canvas.Extend") };
+        if (resizeCanvas) stack.Children.Add(extend);
         var dialog = new ContentDialog
         {
             Title = Loc.T(resizeCanvas ? "Panel.ImageSize.Title" : "Windows.ImageSize"), Content = stack, PrimaryButtonText = Loc.T("Common.OK"), CloseButtonText = Loc.T("Common.Cancel"),
             DefaultButton = ContentDialogButton.Primary, XamlRoot = Root.XamlRoot,
         };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary || !double.IsFinite(width.Value) || !double.IsFinite(height.Value)) return;
-        await Edit("resize", new JsonObject { ["canvas"] = resizeCanvas, ["width"] = width.Value, ["height"] = height.Value }, all: true);
+        await Edit("resize", new JsonObject { ["canvas"] = resizeCanvas, ["extend"] = extend.IsChecked == true, ["width"] = width.Value, ["height"] = height.Value }, all: true);
     }
 
     public async Task ImportImage()

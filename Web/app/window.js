@@ -200,6 +200,8 @@ export class EaselWindow {
             { label: t("Edit.Paste"), shortcut: shortcut("V"), disabled: !has(), action: () => self.panel.paste() },
             { label: t("Menu.ImportImage"), disabled: !has(), action: () => self.panel.importFile() },
             { separator: true },
+            { label: t("Canvas.Resample"), disabled: !has(), action: () => self.newImage("resize") },
+            { label: t("Panel.ImageSize.Title"), disabled: !has(), action: () => self.newImage("canvas") },
             { label: t("Panel.History.Title"), disabled: !has(), submenu: Array.from({ length: self.info?.historyCount ?? 0 }, (_, index) => ({
               label: index ? "#" + index : t("History.Opened"), checked: index === self.info.historyIndex,
               action: () => self.edit("history", { index }, { all: true }),
@@ -512,7 +514,7 @@ export class EaselWindow {
     this.showStart();
   }
 
-  newImage() {
+  newImage(mode = "new") {
     const backdrop = this.sheet(`
       <form class="ds-sheet" role="dialog" aria-labelledby="new-title">
         <div class="ds-sheet__body">
@@ -535,6 +537,19 @@ export class EaselWindow {
         </div>
       </form>`);
     const form = backdrop.querySelector("form");
+    if (mode !== "new") {
+      form.querySelector("#new-title").textContent = t(mode === "canvas" ? "Panel.ImageSize.Title" : "Canvas.Resample");
+      form.querySelector("#new-width").value = this.info.width;
+      form.querySelector("#new-height").value = this.info.height;
+      form.querySelector("[type=submit]").textContent = t("Common.OK");
+      const control = form.querySelector("[data-fill]").closest(".ds-form__control");
+      const label = control.previousElementSibling;
+      if (mode === "canvas") {
+        label.textContent = t("Canvas.Extend");
+        label.htmlFor = "extend";
+        control.innerHTML = '<input type="checkbox" id="extend">';
+      } else { label.remove(); control.remove(); }
+    }
     let fill = "white";
     form.addEventListener("click", (event) => {
       const segment = event.target.closest("[data-fill]");
@@ -547,6 +562,7 @@ export class EaselWindow {
       const width = Number(form.querySelector("#new-width").value);
       const height = Number(form.querySelector("#new-height").value);
       dismissSheet(backdrop);
+      if (mode !== "new") return this.edit("resize", { width, height, canvas: mode === "canvas", extend: Boolean(form.querySelector("#extend")?.checked) }, { all: true });
       this.load(() => this.engine.call("new", { width, height, fill: fill === "white" ? [1, 1, 1, 1] : [0, 0, 0, 0] }), t("Export.DefaultName"));
     });
     form.querySelector("#new-width").select();

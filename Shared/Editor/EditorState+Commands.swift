@@ -381,10 +381,13 @@ extension EditorState {
         afterCanvasChange()
     }
 
-    func resizeCanvas(to size: CGSize, mode: Composition.CanvasResize, anchor: CGPoint) {
+    func resizeCanvas(to size: CGSize, mode: Composition.CanvasResize, anchor: CGPoint, extend: Bool = false) {
         let old = read().size
         let before = (read(), selection)
-        update { $0.resize(to: size, mode: mode, anchor: anchor) }
+        update { composition in
+            if extend && mode == .anchor { composition.resizeCanvas(to: size, anchor: anchor, extend: true) }
+            else { composition.resize(to: size, mode: mode, anchor: anchor) }
+        }
         // The selection follows the picture.
         selection = selection.map {
             $0.applying(Self.canvasMapping(from: old, to: size, mode: mode, anchor: anchor), canvasSize: size)

@@ -390,10 +390,32 @@ package struct Composition: Equatable, Sendable {
 
     /// Grows or shrinks the canvas around the picture without scaling it.
     /// `anchor` is the unit point of the old canvas that stays put.
-    package mutating func resizeCanvas(to newSize: CGSize, anchor: CGPoint = CGPoint(x: 0.5, y: 0.5)) {
+    package mutating func resizeCanvas(to newSize: CGSize, anchor: CGPoint = CGPoint(x: 0.5, y: 0.5), extend: Bool = false) {
+        let expands = newSize.width > size.width || newSize.height > size.height
+        let source = extend && expands ? Bitmap.pixels(of: CompositionRenderer.render(self)) : nil
         let dx = (newSize.width - size.width) * anchor.x
         let dy = (newSize.height - size.height) * anchor.y
         transformCanvas(to: newSize, by: CGAffineTransform(translationX: dx, y: dy))
+        guard let source, newSize.width <= Double(Bitmap.maximumDimension), newSize.height <= Double(Bitmap.maximumDimension) else { return }
+        let w = Int(newSize.width), h = Int(newSize.height)
+        func mirror(_ coordinate: Int, _ side: Int) -> Int {
+            let index = abs(coordinate < 0 ? coordinate + 1 : coordinate) % (side * 2)
+            return min(index, side * 2 - 1 - index)
+        }
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        let left = Int(dx.rounded()), top = Int(dy.rounded())
+        for y in 0..<h {
+            let sy = mirror(y - top, source.height)
+            let inside = (0..<source.height).contains(y - top)
+            for x in 0..<w {
+                if inside && (0..<source.width).contains(x - left) { continue }
+                let from = (sy * source.width + mirror(x - left, source.width)) * 4
+                let to = (y * w + x) * 4
+                for c in 0..<4 { bytes[to + c] = source.bytes[from + c] }
+            }
+        }
+        guard let image = PixelBuffer(width: w, height: h, bytes: bytes).makeImage() else { return }
+        layers.insert(Layer(name: String(localized: "Canvas.Extend"), image: LayerImage(image), canvasSize: size), at: 0)
     }
 
     /// Keeps only `rect` of the canvas.
