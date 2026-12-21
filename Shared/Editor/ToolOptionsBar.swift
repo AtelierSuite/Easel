@@ -1379,6 +1379,10 @@ private struct PathOperationsMenu: View {
 
     var body: some View {
         GlassMenuButton(symbol: "square.dashed.inset.filled", label: "Vector.PathOperations") {
+            Button("Vector.AddFill") { state.updateVectorStyle { $0.addPaint(state.color, width: nil) } }
+            Button("Vector.AddStroke") { state.updateVectorStyle { $0.addPaint(state.color, width: max(1, $0.strokeWidth / 2)) } }
+            Button("Vector.RemovePaint") { state.updateVectorStyle { $0.removePaint() } }
+                .disabled(state.styledVectorPath?.paints?.isEmpty != false)
             Button("Vector.OffsetPath", systemImage: "square.on.square.dashed") {
                 let size = state.composition.size
                 offsetText = "\(Int(max(4, (max(size.width, size.height) / 200).rounded())))"

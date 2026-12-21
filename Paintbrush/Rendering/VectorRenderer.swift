@@ -23,7 +23,7 @@ package enum VectorRenderer {
     package static func draw(_ content: VectorContent, in context: CGContext) {
         context.setLineJoin(.round)
         context.setLineCap(.round)
-        for path in content.paths where !path.nodes.isEmpty {
+        for path in content.paths.flatMap(\.appearances) where !path.nodes.isEmpty {
             let cgPath = path.cgPath
             if let pattern = path.fillPattern, path.fill != nil, path.isClosed {
                 context.saveGState()

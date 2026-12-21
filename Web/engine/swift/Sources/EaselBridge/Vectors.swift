@@ -169,6 +169,12 @@ enum Vectors {
 
     /// One path's look as the request sets it: only the keys it names change.
     private static func restyle(_ path: inout VectorPath, with request: [String: Any], scale: Double, color: RGBAColor) {
+        switch request["appearance"] as? String {
+        case "fill": path.addPaint(color, width: nil)
+        case "stroke": path.addPaint(color, width: max(0.5, min(500, request["width"] as? Double ?? 2)) / scale)
+        case "remove": path.removePaint()
+        default: break
+        }
         if let width = request["strokeWidth"] as? Double {
             path.strokeWidth = max(0.5, width / scale)
             path.stroke = color

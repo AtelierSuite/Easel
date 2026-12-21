@@ -364,6 +364,14 @@ await test("paths take gradients, patterns, stroke styles and text, grow, outlin
   const both = [square(5, 5, 30), square(20, 20, 30)].map((nodes) => ({ nodes, closed: true, fill: [1, 0, 0, 1], stroke: [0, 0, 0, 1], strokeWidth: 2 }));
   const layer = call({ op: "vector", doc, action: "add", paths: both }).response.added;
   const paths = () => call({ op: "paths", doc, layer }).response.paths;
+  const paint = (appearance) => call({ op: "vector", doc, layer, action: "style", path: 0, color: [0, 0, 1, 1], appearance, width: 1 });
+  paint("fill");
+  paint("stroke");
+  near(pixel(call({ op: "render", doc }).payload, 60, 12, 12), [0, 0, 255, 255]);
+  assert.match(new TextDecoder().decode(call({ op: "export", doc, format: "svg" }).payload), /#0000ff/i);
+  paint("remove");
+  paint("remove");
+  near(pixel(call({ op: "render", doc }).payload, 60, 12, 12), [255, 0, 0, 255]);
   call({ op: "vector", doc, layer, action: "style", path: 0, gradient: "radial", angle: 30 });
   assert.equal(paths()[0].gradient.kind, "radial");
   assert.equal(paths()[0].gradient.angle, 30);

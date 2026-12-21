@@ -53,6 +53,49 @@ package struct VectorPath: Codable, Equatable, Sendable, Identifiable {
     package var text: PathText?
     /// The shape it was drawn as, while its settings can still be changed.
     package var liveShape: LiveShape?
+    package struct Paint: Codable, Equatable, Sendable {
+        package var color: RGBAColor
+        package var width: Double?
+    }
+    package var paints: [Paint]?
+
+    package mutating func addPaint(_ color: RGBAColor, width: Double?) {
+        guard width != nil || isClosed else { return }
+        if paints == nil { paints = [] }
+        paints?.append(Paint(color: color, width: width))
+    }
+
+    package mutating func removePaint() {
+        _ = paints?.popLast()
+        if paints?.isEmpty == true { paints = nil }
+    }
+
+    package var appearances: [VectorPath] {
+        guard let paints, !paints.isEmpty else { return [self] }
+        var base = self
+        base.paints = nil
+        base.text = nil
+        base.stroke = nil
+        var result = [base]
+        base.fill = nil
+        base.fillGradient = nil
+        base.fillPattern = nil
+        for paint in paints where paint.width == nil {
+            base.fill = paint.color
+            result.append(base)
+        }
+        base.fill = nil
+        base.stroke = stroke
+        result.append(base)
+        for paint in paints {
+            guard let width = paint.width else { continue }
+            base.stroke = paint.color
+            base.strokeWidth = width
+            result.append(base)
+        }
+        result[result.count - 1].text = text
+        return result
+    }
 
     package init(
         id: UUID = UUID(),
@@ -123,6 +166,7 @@ package struct VectorPath: Codable, Equatable, Sendable, Identifiable {
 
     package var bounds: CGRect {
         guard !nodes.isEmpty else { return .null }
+        if paints?.isEmpty == false { return appearances.reduce(CGRect.null) { $0.union($1.bounds) } }
         let box = cgPath.boundingBoxOfPath
         var reach = 1.0
         let style = strokeStyleOrDefault

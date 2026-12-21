@@ -133,7 +133,7 @@ package enum SVGWriter {
         var content: String
         if let vector = layer.vector {
             guard vector.paths.allSatisfy(\.isExpressibleAsVector) else { return nil }
-            content = vector.paths.map { paths(for: $0, defs: &defs) }.joined()
+            content = vector.paths.flatMap(\.appearances).map { paths(for: $0, defs: &defs) }.joined()
         } else if let text = layer.text {
             content = textElements(text)
         } else if layer.adjustment == nil {

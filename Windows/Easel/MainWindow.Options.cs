@@ -184,6 +184,9 @@ public sealed partial class MainWindow
         {
             foreach (var op in new[] { "unite", "subtract", "intersect", "exclude" })
                 Command("Vector." + Capital(op), () => _ = Edit("vector", new JsonObject { ["action"] = "combine", ["operation"] = op }));
+            foreach (var (label, paint) in new[] { ("Vector.AddFill", "fill"), ("Vector.AddStroke", "stroke"), ("Vector.RemovePaint", "remove") })
+                Command(label, () => _ = Edit("vector", new JsonObject { ["action"] = "style", ["appearance"] = paint, ["color"] = ColorArray(color), ["width"] = lineWidth,
+                    ["path"] = pickedNode?.Parent?.Parent is JsonObject selectedPath ? paths.IndexOf(selectedPath) : null }));
             var distance = 6.0;
             Number("Vector.OffsetPath.Distance", -8192, 8192, distance, x => distance = x);
             Command("Vector.OffsetPath", () => _ = Edit("vector", new JsonObject { ["action"] = "offset", ["distance"] = distance }));

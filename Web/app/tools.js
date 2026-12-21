@@ -1953,6 +1953,9 @@ class NodesTool {
         return openMenu(this.strokeStyleItems(), button);
       case "pathOperations":
         return openMenu([
+          { label: t("Vector.AddFill"), action: () => this.restyle({ appearance: "fill" }) },
+          { label: t("Vector.AddStroke"), action: () => this.restyle({ appearance: "stroke", width: Math.max(1, this.styled.strokeWidth / 2) }) },
+          { label: t("Vector.RemovePaint"), action: () => this.restyle({ appearance: "remove" }) },
           { label: t("Vector.OffsetPath"), action: () => this.askOffset() },
           { label: t("Vector.OutlineStroke"), disabled: !this.styled.stroke, action: () => this.operate({ action: "outline" }) },
         ], button);

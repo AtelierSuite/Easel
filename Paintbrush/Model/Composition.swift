@@ -360,6 +360,11 @@ package struct Composition: Equatable, Sendable {
                 let scaled = VectorContent(paths: vector.paths.map { path in
                     var path = path.mappingNodes { $0.mapped(scaling) }
                     path.strokeWidth *= (scaleX + scaleY) / 2
+                    path.paints = path.paints?.map { paint in
+                        var copy = paint
+                        copy.width = paint.width.map { $0 * (scaleX + scaleY) / 2 }
+                        return copy
+                    }
                     return path
                 }, patternOrigin: vector.patternOrigin?.applying(scaling))
                 let center = layers[index].transform.position
