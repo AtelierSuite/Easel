@@ -221,14 +221,27 @@ struct ToolOptionsBar: View {
         return Group {
             placementButtons
             GlassGroup(scrollsHorizontally: true) {
+                if state.activeGroupID == nil {
+                    GlassMenuButton(symbol: "square.stack", label: "Panel.Layers.Title") {
+                        ForEach(state.composition.layers.reversed()) { layer in
+                            Toggle(layer.name, isOn: Binding(
+                                get: { layer.id == state.activeLayerID || state.movePeers.contains(layer.id) },
+                                set: { value in
+                                    if value { state.movePeers.insert(layer.id) } else { state.movePeers.remove(layer.id) }
+                                }
+                            )).disabled(layer.id == state.activeLayerID || state.composition.isLocked(layer))
+                        }
+                        Button("Select.Deselect") { state.movePeers.removeAll() }
+                    }
+                }
                 GlassMenuButton(symbol: "align.horizontal.center", label: "Align.Title") {
-                    Section(state.activeGroupID == nil ? "Align.ToCanvas" : "Align.ToEachOther") {
+                    Section(state.arrangedLayerIDs.count < 2 ? "Align.ToCanvas" : "Align.ToEachOther") {
                         ForEach(AlignEdge.allCases) { edge in
                             Button(edge.label, systemImage: edge.symbolName) { state.align(edge) }
                                 .accessibilityIdentifier("align.\(edge.rawValue)")
                         }
                     }
-                    if state.activeGroupID != nil {
+                    if state.arrangedLayerIDs.count > 2 {
                         Section {
                             Button("Align.DistributeAcross", systemImage: "distribute.horizontal.center") {
                                 state.distribute(horizontally: true)

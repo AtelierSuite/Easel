@@ -425,7 +425,11 @@ class MoveTool {
   options() {
     const row = this.tools.window.selectedRow();
     if (!row) return "";
-    return this.placementOptions(row) + action("align", "Align.Title");
+    if (this.anchor !== row.id) {
+      this.anchor = row.id;
+      this.peers = new Set();
+    }
+    return this.placementOptions(row) + action("align", "Align.Title") + (row.kind === "layer" ? action("peers", "Panel.Layers.Title") : "");
   }
 
   /** Flipping, turning, scaling, fitting and resetting, which Transform's 2D mode shows too. */
@@ -448,8 +452,16 @@ class MoveTool {
   bind(element) {
     this.bindPlacement(element);
     bindActions(element, (name, button) => {
+      if (name === "peers") {
+        const others = this.tools.window.info.rows.filter((row) => row.kind === "layer" && row.id !== this.anchor);
+        return openMenu([
+          ...others.map(({ id, name, locked, groupLocked }) => ({ label: name, checked: this.peers.has(id), disabled: locked || groupLocked,
+            action: () => this.peers.has(id) ? this.peers.delete(id) : this.peers.add(id) })),
+          { label: t("Select.Deselect"), action: () => this.peers.clear() },
+        ], button);
+      }
       if (name !== "align") return this.place({ action: name });
-      const group = this.tools.window.selectedRow()?.kind === "group";
+      const group = this.tools.window.selectedRow()?.kind === "group" || this.peers?.size > 0;
       openMenu([
         { header: t(group ? "Align.ToEachOther" : "Align.ToCanvas") },
         ...ALIGN_EDGES.map(([edge, label]) => ({ label: t(label), action: () => this.place({ action: "align", edge }) })),
@@ -470,8 +482,8 @@ class MoveTool {
   place(request) {
     const window = this.tools.window, row = window.selectedRow();
     if (!row) return;
-    const target = row.kind === "group" ? { group: row.id } : {};
-    return window.edit("place", { ...target, ...request }, { all: row.kind === "group" });
+    const target = row.kind === "group" ? { group: row.id } : { peers: [...(this.peers ?? [])] };
+    return window.edit("place", { ...target, ...request }, { all: row.kind === "group" || this.peers?.size > 0 });
   }
 
   begin(point) {
@@ -496,7 +508,7 @@ class MoveTool {
       if (response.layer && response.layer !== window.selected) window.select(response.layer);
       return;
     }
-    window.edit("move", { dx: Math.round(end.x - start.x), dy: Math.round(end.y - start.y) });
+    this.place({ action: "translate", dx: Math.round(end.x - start.x), dy: Math.round(end.y - start.y) });
   }
 
   cancel() {

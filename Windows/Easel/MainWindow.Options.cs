@@ -11,6 +11,9 @@ namespace Easel;
 
 public sealed partial class MainWindow
 {
+    readonly HashSet<string> movePeers = new();
+    JsonArray MovePeers() => new(movePeers.Select(id => (JsonNode?)id).ToArray());
+
     string selectionKind = "rectangle", selectionMode = "replace", shape = "rectangle", cropMode = "frame", aspect = "free";
     string retouch = "mosaic", tone = "dodge", push = "liquify", gradient = "linear", pattern = "none";
     double tolerance = .1, radius = 4, angle, patternScale = 1, lineWidth = 8, sides = 6, cornerRadius = 24;
@@ -95,11 +98,23 @@ public sealed partial class MainWindow
         }
         if (tool is "move" or "transform")
         {
+            if (tool == "move" && SelectedRow is { IsGroup: false })
+            {
+                Add(new TextBlock { Text = Loc.T("Panel.Layers.Title") });
+                foreach (var row in Rows.Where(r => !r.IsGroup && r.Id != Selected && !r.Locked && !r.GroupLocked))
+                {
+                    var peer = new CheckBox { Content = row.Name, IsChecked = movePeers.Contains(row.Id) };
+                    peer.Click += (_, _) => { if (peer.IsChecked == true) movePeers.Add(row.Id); else movePeers.Remove(row.Id); };
+                    Add(peer);
+                }
+                Command("Select.Deselect", movePeers.Clear);
+            }
             double degrees = 0;
             Number("Options.Rotation", -360, 360, degrees, x => degrees = x);
             void Place(string action, string? edge = null, bool horizontal = true)
             {
                 var data = GroupArgument();
+                if (tool == "move") data["peers"] = MovePeers();
                 data["action"] = action;
                 data["value"] = degrees;
                 data["edge"] = edge;
@@ -110,7 +125,7 @@ public sealed partial class MainWindow
             Command("Options.FitToCanvas", () => Place("fit"));
             foreach (var edge in new[] { "left", "centerX", "right", "top", "centerY", "bottom" })
                 Command("Align." + Capital(edge), () => Place("align", edge));
-            if (SelectedRow?.IsGroup == true)
+            if (SelectedRow?.IsGroup == true || movePeers.Count > 1)
             {
                 Command("Align.DistributeAcross", () => Place("distribute"));
                 Command("Align.DistributeDown", () => Place("distribute", horizontal: false));

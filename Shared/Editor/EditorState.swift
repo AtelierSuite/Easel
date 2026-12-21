@@ -36,9 +36,11 @@ final class EditorState {
             if tool == .eraser { tool = previous }
         }
     }
+    var movePeers = Set<Layer.ID>()
     var activeLayerID: Layer.ID? {
         didSet {
             if activeLayerID != oldValue {
+                movePeers.removeAll()
                 isEditingMask = false
                 isEditingFilterMask = false
                 activeGroupID = nil
@@ -974,6 +976,10 @@ final class EditorState {
                 return
             }
             guard let layer = activeLayer, !composition.isLocked(layer) else { return }
+            if !movePeers.isEmpty {
+                groupMoveOrigin = (point, arrangedLayerIDs.compactMap { id in composition[id].map { (id, $0.transform) } })
+                return
+            }
             moveOrigin = MoveOrigin(layerID: layer.id, start: point, transform: layer.transform)
         case .select:
             heldSelectionMode = SelectionMode(modifiers: modifiers)

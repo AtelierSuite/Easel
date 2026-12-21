@@ -610,6 +610,7 @@ public sealed partial class MainWindow
     public void Select(string id, bool mask = false)
     {
         if (Selected == id) return;
+        movePeers.Clear();
         Selected = id;
         filterTarget = null;
         maskTarget = mask ? id : null;

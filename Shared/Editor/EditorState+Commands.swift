@@ -132,18 +132,25 @@ extension EditorState {
 
     func updateTransform(_ change: (inout LayerTransform) -> Void) {
         guard !isActiveLayerLocked else { return }
-        updateActiveLayer { change(&$0.transform) }
+        if tool == .move, !movePeers.isEmpty, activeGroupID == nil {
+            let ids = arrangedLayerIDs
+            update { composition in
+                for id in ids {
+                    if let index = composition.index(of: id) { change(&composition.layers[index].transform) }
+                }
+            }
+        } else { updateActiveLayer { change(&$0.transform) } }
     }
 
     /// Back to the layer's own size, in the middle of the canvas.
     /// The layers aligning and distributing move: a picked group's, or the
     /// active layer.
-    private var arrangedLayerIDs: [Layer.ID] {
+    var arrangedLayerIDs: [Layer.ID] {
         if let groupID = activeGroupID {
             return read().layers(in: groupID).filter { !read().isLocked($0) }.map(\.id)
         }
         guard let layer = activeLayer, !read().isLocked(layer) else { return [] }
-        return [layer.id]
+        return [layer.id] + read().layers.filter { $0.id != layer.id && movePeers.contains($0.id) && !read().isLocked($0) }.map(\.id)
     }
 
     /// Lines the active layer up with the canvas's edge or middle, or a

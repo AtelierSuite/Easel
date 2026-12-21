@@ -748,6 +748,19 @@ await test("artboards export at three sizes with safe distinct filenames", () =>
   call({ op: "close", doc });
 });
 
+await test("multi-layer placement is one undo step and respects locks", () => {
+  const { doc, rows } = call({ op: "new", width: 32, height: 24 }).response;
+  const layer = rows[0].id;
+  const add = () => call({ op: "layers", doc, layer, action: "add" }).response.added;
+  const peer = add(), locked = add();
+  call({ op: "update", doc, id: locked, locked: true });
+  const place = () => call({ op: "place", doc, layer, action: "scale", peers: [peer, locked, peer], value: 2 }).response.rows;
+  const result = place();
+  for (const row of result) assert.equal(row.scale, row.id === locked ? 1 : 2);
+  assert.ok(call({ op: "undo", doc }).response.rows.every(row => row.scale === 1));
+  call({ op: "close", doc });
+});
+
 for (const path of process.argv.slice(2)) {
   await test(`opens ${basename(path)}`, async () => {
     const bytes = new Uint8Array(await readFile(path));

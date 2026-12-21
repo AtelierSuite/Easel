@@ -151,6 +151,7 @@ public sealed partial class MainWindow
         if (tool == "move")
         {
             data["action"] = "translate";
+            data["peers"] = MovePeers();
             if (SelectedRow?.IsGroup == true) data["group"] = Selected;
             data["dx"] = Math.Round(end.X - start.X);
             data["dy"] = Math.Round(end.Y - start.Y);

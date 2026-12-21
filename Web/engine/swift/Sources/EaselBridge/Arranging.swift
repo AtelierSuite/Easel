@@ -24,7 +24,8 @@ enum Arranging {
                 throw Bridge.Failure(message: String(localized: "Error.NoLayer"))
             }
             if composition.isLocked(layer) { throw Bridge.Failure(message: String(localized: "Error.LayerLocked")) }
-            ids = [id]
+            let peers = Set((request["peers"] as? [String] ?? []).compactMap(UUID.init(uuidString:)))
+            ids = [id] + composition.layers.filter { $0.id != id && peers.contains($0.id) && !composition.isLocked($0) }.map(\.id)
         }
         guard !ids.isEmpty else { return }
         let size = composition.size
