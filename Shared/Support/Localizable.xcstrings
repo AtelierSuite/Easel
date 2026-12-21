@@ -844,6 +844,41 @@
         }
       }
     },
+    "Canvas.SuperResolution" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Super Resolution (2×)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "超解像（2倍）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "초해상도 (2배)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "超级分辨率（2 倍）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "超解析度（2 倍）"
+          }
+        }
+      }
+    },
     "Adjust.Brightness" : {
       "extractionState" : "manual",
       "localizations" : {

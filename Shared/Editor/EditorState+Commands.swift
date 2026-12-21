@@ -399,6 +399,22 @@ extension EditorState {
         afterCanvasChange()
     }
 
+    func enlargeImage() {
+        let source = read(), previous = selection
+        guard source.canEnlarge, !isBusy else { return }
+        enqueue({ Result { try source.enlarged() } }, apply: { [weak self] outcome in
+            guard let self, self.read() == source else { return }
+            switch outcome {
+            case .success(let result):
+                self.write(result)
+                self.selection = previous?.applying(CGAffineTransform(scaleX: 2, y: 2), canvasSize: result.size)
+                self.noteCanvasChange(from: source, selection: previous)
+                self.afterCanvasChange()
+            case .failure(let error): self.errorMessage = error.localizedDescription
+            }
+        })
+    }
+
     func resizeCanvas(to size: CGSize, mode: Composition.CanvasResize, anchor: CGPoint, extend: Bool = false) {
         let old = read().size
         let before = (read(), selection)

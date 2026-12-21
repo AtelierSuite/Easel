@@ -97,6 +97,7 @@ public sealed partial class MainWindow
             case "fillFromSurroundings": _ = Edit("withSelection", new JsonObject { ["action"] = "surroundings" }); break;
             case "definePattern": _ = Edit("withSelection", new JsonObject { ["action"] = "definePattern" }, all: true); break;
             case "cropToSelection": _ = Edit("withSelection", new JsonObject { ["action"] = "crop" }, all: true); break;
+            case "enlarge": _ = Edit("enlarge", new JsonObject(), all: true); break;
             case "imageSize": _ = ImageSize(); break;
             case "rotateLeft": _ = Edit("turnCanvas", new JsonObject { ["clockwise"] = false }, all: true); break;
             case "rotateRight": _ = Edit("turnCanvas", new JsonObject { ["clockwise"] = true }, all: true); break;

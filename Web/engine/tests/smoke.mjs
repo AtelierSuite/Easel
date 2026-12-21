@@ -842,6 +842,21 @@ await test("extending the canvas keeps original layers and fills the border", ()
   call({ op: "close", doc });
 });
 
+await test("2x super resolution preserves opacity and stays undoable", () => {
+  const { doc, canEnlarge } = call({ op: "new", width: 32, height: 16, fill: [1, 0, 0, 0.5] }).response;
+  assert.ok(canEnlarge);
+  const result = call({ op: "enlarge", doc }).response;
+  assert.equal(result.width, 64);
+  assert.equal(result.height, 32);
+  near(pixel(call({ op: "render", doc }).payload, 64, 0, 0), [255, 0, 0, 128]);
+  assert.equal(call({ op: "undo", doc }).response.width, 32);
+  call({ op: "close", doc });
+  const large = call({ op: "new", width: 4097, height: 1 }).response;
+  assert.equal(large.canEnlarge, false);
+  assert.equal(engine.call({ op: "enlarge", doc: large.doc }).response.ok, false);
+  call({ op: "close", doc: large.doc });
+});
+
 await test("recorded moves and opacity replay after reopening and on a separate image", () => {
   const { doc, rows } = call({ op: "new", width: 16, height: 16 }).response;
   const layer = rows[0].id;

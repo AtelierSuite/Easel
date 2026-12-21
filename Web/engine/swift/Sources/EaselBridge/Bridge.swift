@@ -280,6 +280,12 @@ final class Bridge {
             selections[documentID] = selection
             return describe(documentID).merging(result) { mine, _ in mine }
 
+        case "enlarge":
+            let documentID = try id(request)
+            _ = try edit(request) { $0 = try $0.enlarged() }
+            selections[documentID] = nil
+            return describe(documentID)
+
         case "resize":
             let documentID = try id(request)
             let size = try CGSize(width: dimension(request["width"] as? Double ?? 0), height: dimension(request["height"] as? Double ?? 0))
@@ -518,7 +524,7 @@ final class Bridge {
             let label: String = switch request["op"] as? String {
             case "stroke", "gradient", "fill", "clear", "withSelection": "History.EditPixels"
             case "place", "move", "transform": "History.Move"
-            case "resize", "turnCanvas", "crop": "History.Canvas"
+            case "enlarge", "resize", "turnCanvas", "crop": "History.Canvas"
             case "shape", "vector": "History.Shape"
             case "text": "History.Text"
             case "layers":
@@ -554,6 +560,7 @@ final class Bridge {
         var result = describe(composition)
         let history = histories[documentID] ?? History()
         result["canExportPXD"] = pixelmatorSources[documentID] != nil && !composition.needsCopyBeforeEditing && composition.channels.isEmpty && composition.slices.isEmpty && composition.recordedAction == nil
+        result["canEnlarge"] = composition.canEnlarge
         result["recordingAction"] = recordings[documentID] != nil
         result["actionSteps"] = recordings[documentID]?.draft.count ?? composition.recordedAction?.count ?? 0
         result["checkpoints"] = checkpoints[documentID]?.keys.sorted() ?? []

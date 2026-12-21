@@ -200,6 +200,7 @@ export class EaselWindow {
             { label: t("Edit.Paste"), shortcut: shortcut("V"), disabled: !has(), action: () => self.panel.paste() },
             { label: t("Menu.ImportImage"), disabled: !has(), action: () => self.panel.importFile() },
             { separator: true },
+            { label: t("Canvas.SuperResolution"), disabled: !self.info?.canEnlarge, action: () => self.edit("enlarge", {}, { all: true }) },
             { label: t("Canvas.Resample"), disabled: !has(), action: () => self.newImage("resize") },
             { label: t("Panel.ImageSize.Title"), disabled: !has(), action: () => self.newImage("canvas") },
             { label: t("Panel.History.Title"), disabled: !has(), submenu: Array.from({ length: self.info?.historyCount ?? 0 }, (_, index) => ({

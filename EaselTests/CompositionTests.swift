@@ -5,6 +5,29 @@ import Testing
 
 @Suite("Composition")
 struct CompositionTests {
+    @Test func learnedUpscaleKeepsLayerPositionsMasksAndPremultipliedEdges() throws {
+        let size = CGSize(width: 12, height: 8)
+        var document = Composition.blank(size: size)
+        let image = Bitmap.render(size: size) { context in
+            context.setFillColor(RGBAColor.white.cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: 6, height: 8))
+        }
+        document.layers[0].image = LayerImage(image)
+        document.layers[0].transform.position = CGPoint(x: 4, y: 6)
+        document.layers[0].mask = .revealingAll(size: size)
+        let result = try document.enlarged()
+        #expect(result.size == CGSize(width: 24, height: 16))
+        #expect(result.layers[0].transform.position == CGPoint(x: 8, y: 12))
+        #expect(result.layers[0].transform.scaleX == 1)
+        #expect(result.layers[0].mask?.image.size == result.size)
+        let pixels = try #require(Bitmap.pixels(of: result.layers[0].image.cgImage))
+        #expect(pixels.width == 24)
+        #expect(pixels.color(x: 1, y: 5).alpha == 255)
+        #expect(pixels.color(x: 21, y: 5).alpha == 0)
+        #expect(stride(from: 0, to: pixels.bytes.count, by: 4).allSatisfy { pixels.bytes[$0] <= pixels.bytes[$0 + 3] })
+        #expect(!Composition(size: CGSize(width: 4097, height: 1), layers: document.layers).canEnlarge)
+    }
+
     @Test func blankDocumentIsOneUntouchedTransparentLayer() {
         let composition = Composition.blank(size: CGSize(width: 10, height: 6))
         #expect(composition.layers.count == 1)

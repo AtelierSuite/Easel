@@ -155,6 +155,7 @@ public sealed partial class MainWindow : Window
             Command("Select.All", "selectAll", "Ctrl+A", Ctrl, VirtualKey.A));
 
         var image = Bar("Menu.Image",
+            LayerCommand("Canvas.SuperResolution", "enlarge"),
             Command("Windows.ImageSize", "imageSize"), Item(Loc.T("Panel.ImageSize.Title"), () => _ = ImageSize(true)),
             Item(Loc.T("Windows.Histogram"), () => _ = Histogram()), Line(),
             Command("Canvas.RotateLeft", "rotateLeft"), Command("Canvas.RotateRight", "rotateRight"),
@@ -428,6 +429,7 @@ public sealed partial class MainWindow : Window
         UndoButton.IsEnabled = undoItem.IsEnabled = canUndo;
         RedoButton.IsEnabled = redoItem.IsEnabled = canRedo;
         var row = SelectedRow;
+        layerCommands["enlarge"].IsEnabled = Info is { } canvasInfo && canvasInfo.TryGetProperty("canEnlarge", out var canEnlarge) && canEnlarge.GetBoolean();
         layerCommands["relink"].IsEnabled = CurrentLayer is { ValueKind: System.Text.Json.JsonValueKind.Object } selected &&
             selected.TryGetProperty("missingLink", out var link) && link.ValueKind == System.Text.Json.JsonValueKind.String;
         layerCommands["deleteLayer"].IsEnabled = CanDelete(row);

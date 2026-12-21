@@ -38,6 +38,10 @@ struct CanvasSizePanel: View {
                 }
                 .accessibilityIdentifier("imageHeight")
                 Toggle("ImageSize.KeepProportions", isOn: $keepsProportions)
+                Button("Canvas.SuperResolution", systemImage: "sparkles") {
+                    state.enlargeImage()
+                    state.presentedPanel = nil
+                }.disabled(!state.composition.canEnlarge || state.isBusy)
                 HStack {
                     ForEach([50, 100, 200], id: \.self) { percent in
                         Button(percent.formatted(.percent)) {
