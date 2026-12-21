@@ -75,6 +75,8 @@ public sealed partial class MainWindow
         dirty = edited;
         filterTarget = maskTarget = null;
         cloneSource = null;
+        ResetCrop();
+        pattern = "none";
         thumbnailCache.Clear();
         Info = info;
         Selected = selected ?? Rows.LastOrDefault(r => !r.IsGroup)?.Id;

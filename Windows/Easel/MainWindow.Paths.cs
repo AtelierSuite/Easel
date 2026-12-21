@@ -14,8 +14,10 @@ public sealed partial class MainWindow
     JsonObject? pickedNode;
     string? pickedControl;
     int handleVersion;
-    bool distort;
-    bool pendingDistortion;
+    static readonly string[] modes = ["free", "distort", "warp", "cylinder"];
+    int transformMode;
+    bool distort => transformMode != 0;
+    bool pendingDistortion, closingPath;
     TextBlock? nodeHint;
 
     void PathOptions()
@@ -46,11 +48,11 @@ public sealed partial class MainWindow
         }
         if (tool == "transform")
         {
-            var mode = new ComboBox { ItemsSource = new[] { Loc.T("Transform.Free"), Loc.T("Transform.Distort") }, SelectedIndex = distort ? 1 : 0 };
+            var mode = new ComboBox { ItemsSource = modes.Select(m => Loc.T("Transform." + Capital(m))).ToArray(), SelectedIndex = transformMode };
             mode.SelectionChanged += (_, _) =>
             {
                 if (mode.SelectedIndex < 0) return;
-                distort = mode.SelectedIndex == 1;
+                transformMode = mode.SelectedIndex;
                 RefreshHandles();
                 ShowToolOptions();
             };
@@ -69,12 +71,14 @@ public sealed partial class MainWindow
     async void RefreshHandles()
     {
         var version = ++handleVersion;
+        canvas.Preview();
         pendingDistortion = false;
         if (nodeHint != null) nodeHint.Visibility = SelectedRow?.Type == "vector" ? Microsoft.UI.Xaml.Visibility.Collapsed : Microsoft.UI.Xaml.Visibility.Visible;
         paths = new();
         placement = pickedNode = null;
         canvas.SetOverlay(null);
         if (doc == null) return;
+        if (tool == "crop") { canvas.SetOverlay(DrawCrop); return; }
         if (tool == "pen")
         {
             paths.Add(new JsonObject { ["nodes"] = new JsonArray() });
@@ -85,7 +89,7 @@ public sealed partial class MainWindow
             row.Type == "adjustment" || (tool == "nodes" && row.Type != "vector")) return;
         try
         {
-            var request = new JsonObject { ["doc"] = doc, ["layer"] = row.Id, ["action"] = "handles", ["mode"] = distort ? "distort" : "free" };
+            var request = new JsonObject { ["doc"] = doc, ["layer"] = row.Id, ["action"] = "handles", ["mode"] = modes[transformMode] };
             var result = await engine.Call(tool == "nodes" ? "paths" : "transform", request);
             if (version != handleVersion) return;
             var data = JsonNode.Parse(result.Response.GetRawText())!;
@@ -95,7 +99,7 @@ public sealed partial class MainWindow
                 placement = data["placement"]!.AsObject();
                 var points = data["points"]!.AsArray();
                 var corners = new JsonArray();
-                for (int i = 0; i < 8; i += 2) corners.Add(Node((double)points[i]!, (double)points[i + 1]!));
+                for (int i = 0; i < points.Count; i += 2) corners.Add(Node((double)points[i]!, (double)points[i + 1]!));
                 paths.Add(new JsonObject { ["nodes"] = corners, ["closed"] = true });
             }
             canvas.SetOverlay(DrawHandles);
@@ -117,6 +121,18 @@ public sealed partial class MainWindow
         {
             var nodes = path["nodes"]!.AsArray();
             if (nodes.Count == 0) continue;
+            if (tool == "transform" && nodes.Count == 16)
+            {
+                for (int i = 0; i < nodes.Count; i++)
+                {
+                    var point = At(nodes[i]!);
+                    if (i % 4 > 0) session.DrawLine(At(nodes[i - 1]!), point, blue, 1);
+                    if (i >= 4) session.DrawLine(At(nodes[i - 4]!), point, blue, 1);
+                    session.FillCircle(point, 5, Colors.White);
+                    session.DrawCircle(point, 5, blue, 1);
+                }
+                continue;
+            }
             using var builder = new Microsoft.Graphics.Canvas.Geometry.CanvasPathBuilder(session);
             builder.BeginFigure(At(nodes[0]!));
             for (int i = 1; i < nodes.Count + (path["closed"]?.GetValue<bool>() == true ? 1 : 0); i++)
@@ -166,7 +182,8 @@ public sealed partial class MainWindow
         if (tool == "pen" && paths.Count > 0)
         {
             var nodes = paths[0]!["nodes"]!.AsArray();
-            if (nodes.Count >= 3 && pickedNode == nodes[0]) { FinishPath(true); return; }
+            closingPath = nodes.Count >= 3 && pickedNode == nodes[0];
+            if (closingPath) return;
             pickedNode = Node(point.X, point.Y);
             nodes.Add(pickedNode);
         }
@@ -222,6 +239,7 @@ public sealed partial class MainWindow
 
     void EndPath(CanvasPoint start, CanvasPoint end, bool moved)
     {
+        if (tool == "pen" && closingPath) { closingPath = false; FinishPath(true); return; }
         if (!moved && tool == "nodes" && pickedNode == null) _ = Move(start, end, false);
         if (!moved || paths.Count == 0) return;
         if (pickedNode == null)
@@ -240,9 +258,14 @@ public sealed partial class MainWindow
     {
         if (!pendingDistortion || paths.Count == 0) return;
         pendingDistortion = false;
+        _ = Edit("transform", Distortion());
+    }
+
+    JsonObject Distortion()
+    {
         var points = new JsonArray();
         foreach (var n in paths[0]!["nodes"]!.AsArray().OfType<JsonObject>()) { points.Add(X(n)); points.Add(Y(n)); }
-        _ = Edit("transform", new JsonObject { ["action"] = "apply", ["mode"] = "distort", ["points"] = points });
+        return new JsonObject { ["action"] = "apply", ["mode"] = modes[transformMode], ["points"] = points };
     }
 
     void FinishPath(bool closed)
@@ -254,7 +277,7 @@ public sealed partial class MainWindow
         path["stroke"] = closed ? null : ColorArray(color);
         path["strokeWidth"] = 4;
         pickedNode = null;
-        _ = Edit("vector", new JsonObject { ["action"] = "add", ["paths"] = paths.DeepClone() }, all: true);
+        _ = Edit("vector", new JsonObject { ["action"] = "add", ["append"] = appendPath && SelectedRow?.Type == "vector", ["paths"] = paths.DeepClone() }, all: true);
     }
 
     void CommitNodes() => _ = Edit("vector", new JsonObject { ["action"] = "set", ["paths"] = paths.DeepClone() }, all: true);

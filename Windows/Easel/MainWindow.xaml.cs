@@ -357,6 +357,13 @@ public sealed partial class MainWindow : Window
         if (FocusManager.GetFocusedElement(Root.XamlRoot) is TextBox or NumberBox or ComboBox) return;
         var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         if (ctrl || Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down)) return;
+        if (tool == "crop" && e.Key is VirtualKey.Escape or VirtualKey.Enter)
+        {
+            if (e.Key == VirtualKey.Enter) ApplyCrop();
+            else ResetCrop();
+            e.Handled = true;
+            return;
+        }
         if (e.Key == VirtualKey.Escape && tool is "pen" or "nodes" or "transform")
         {
             RefreshHandles();
