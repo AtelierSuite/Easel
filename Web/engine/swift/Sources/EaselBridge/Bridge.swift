@@ -25,6 +25,13 @@ final class Bridge {
         var errorDescription: String? { message }
     }
 
+    private func dimension(_ value: Double) throws -> Double {
+        guard value.isFinite, (1...Double(Bitmap.maximumDimension)).contains(value) else {
+            throw Failure(message: "Expected a canvas dimension between 1 and \(Bitmap.maximumDimension) pixels")
+        }
+        return value.rounded()
+    }
+
     func handle(_ request: Data, payload: Data?) -> (Data, Data?) {
         do {
             guard let object = try JSONSerialization.jsonObject(with: request) as? [String: Any],
@@ -59,9 +66,9 @@ final class Bridge {
             return add(composition)
 
         case "new":
-            let width = max(1, min(request["width"] as? Double ?? 2048, Double(Bitmap.maximumDimension)))
-            let height = max(1, min(request["height"] as? Double ?? 1536, Double(Bitmap.maximumDimension)))
-            let fill = (request["fill"] as? [Double]).map { RGBAColor(red: $0[0], green: $0[1], blue: $0[2], alpha: $0[3]) } ?? .white
+            let width = try dimension(request["width"] as? Double ?? 2048)
+            let height = try dimension(request["height"] as? Double ?? 1536)
+            let fill = (request["fill"] as? [Double]).flatMap { $0.count == 4 ? RGBAColor(red: $0[0], green: $0[1], blue: $0[2], alpha: $0[3]) : nil } ?? RGBAColor.white
             return add(Composition.blank(size: CGSize(width: width, height: height), fill: fill))
 
         case "sample":
@@ -247,11 +254,7 @@ final class Bridge {
 
         case "resize":
             let documentID = try id(request)
-            let limit = Double(Bitmap.maximumDimension)
-            let size = CGSize(
-                width: max(1, min((request["width"] as? Double ?? 0).rounded(), limit)),
-                height: max(1, min((request["height"] as? Double ?? 0).rounded(), limit))
-            )
+            let size = try CGSize(width: dimension(request["width"] as? Double ?? 0), height: dimension(request["height"] as? Double ?? 0))
             let result = try edit(request) { composition in
                 if request["canvas"] as? Bool == true { composition.resizeCanvas(to: size) } else { composition.resizeImage(to: size) }
             }

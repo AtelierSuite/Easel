@@ -662,6 +662,13 @@ await test("filter masks stay separate and previews leave no edits", () => {
   assert.equal(change("deleteMask", { filterMask: true }).rows[0].masked, true);
 });
 
+{
+  assert.equal(engine.call({ op: "new", width: 8193, height: 1 }).response.ok, false);
+  const { doc } = call({ op: "new", width: 8192, height: 1 }).response;
+  assert.equal(engine.call({ op: "resize", doc, width: 1, height: 30000 }).response.ok, false);
+  call({ op: "close", doc });
+}
+
 for (const path of process.argv.slice(2)) {
   await test(`opens ${basename(path)}`, async () => {
     const bytes = new Uint8Array(await readFile(path));

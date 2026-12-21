@@ -611,7 +611,7 @@ export class EaselWindow {
     const doc = this.doc, handle = this.original;
     const directory = handle?.kind === "directory" && /\.easel$/i.test(handle.name);
     const format = directory || /\.easel\.zip$/i.test(handle?.name) ? "easel" : handle?.name.match(/\.(psd|psb)$/i)?.[1].toLowerCase();
-    if (!format || this.info.losses.length || this.info.rows.some((row) => row.type === "smart" && format !== "easel")) return this.export("easel");
+    if (!format || this.info.losses.length || (this.info.hasSmartObjects && format !== "easel")) return this.export("easel");
     try {
       if (await handle.requestPermission({ mode: "readwrite" }) !== "granted") return;
       const timestamp = directory ? null : (await handle.getFile()).lastModified;
