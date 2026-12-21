@@ -6,10 +6,6 @@ package struct RecordedStroke: Codable, Equatable, Sendable {
         case pixels, mask, filterMask, liquify, smudge
     }
 
-    private enum Clip: Codable, Equatable, Sendable {
-        case rectangle(CGRect), ellipse(CGRect), lasso([CGPoint]), mask(Data)
-    }
-
     private let canvas: CGSize
     private let paths: [[StrokePoint]]
     private let settings: BrushSettings
@@ -17,8 +13,7 @@ package struct RecordedStroke: Codable, Equatable, Sendable {
     private let target: Target
     private let hides: Bool
     private let mixes: Bool
-    private let inverted: Bool
-    private var clip: Clip?
+    private let clip: RecordedSelection?
 
     package init?(_ strokes: [Stroke], canvas: CGSize, target: Target = .pixels, hides: Bool = false) {
         guard let first = strokes.first, !first.points.isEmpty else { return nil }
@@ -29,16 +24,7 @@ package struct RecordedStroke: Codable, Equatable, Sendable {
         kind = first.kind
         mixes = first.pickup != nil
         paths = strokes.map(\.points)
-        inverted = first.clip?.isInverted ?? false
-        switch first.clip?.shape {
-        case .rectangle(let rect): clip = .rectangle(rect)
-        case .ellipse(let rect): clip = .ellipse(rect)
-        case .lasso(let points): clip = .lasso(points)
-        case .mask(let mask):
-            guard mask.width == Int(canvas.width), mask.height == Int(canvas.height) else { return nil }
-            clip = .mask(Data(mask.bytes))
-        case nil: break
-        }
+        clip = first.clip.map(RecordedSelection.init)
     }
 
     func apply(to layer: inout Layer, canvas size: CGSize) {
@@ -50,20 +36,8 @@ package struct RecordedStroke: Codable, Equatable, Sendable {
         else { return }
         let sx = size.width / canvas.width, sy = size.height / canvas.height
         let scale = CGAffineTransform(scaleX: sx, y: sy)
-        var selection: Selection?
-        if let clip {
-            let shape: Selection.Shape
-            switch clip {
-            case .rectangle(let rect): shape = .rectangle(rect)
-            case .ellipse(let rect): shape = .ellipse(rect)
-            case .lasso(let points): shape = .lasso(points)
-            case .mask(let data):
-                guard let mask = SelectionMask(bytes: Array(data), width: Int(canvas.width), height: Int(canvas.height)) else { return }
-                shape = .mask(mask)
-            }
-            selection = Selection(shape: shape, isInverted: inverted)
-            if size != canvas { selection = selection?.applying(scale, canvasSize: size) }
-        }
+        let selection = clip?.selection(from: canvas, to: size)
+        guard clip == nil || selection != nil else { return }
         var brush = settings
         brush.size = min(BrushSettings.sizeRange.upperBound, max(1, settings.size * min(sx, sy)))
         var operation = kind

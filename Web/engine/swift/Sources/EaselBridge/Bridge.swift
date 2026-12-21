@@ -581,6 +581,10 @@ final class Bridge {
         documents[documentID] = composition
         if undoable && composition != before {
             if let id = recordings[documentID]?.layer, before.size == composition.size, let old = before[id], let new = composition[id] {
+                if (request["layer"] as? String).flatMap(UUID.init(uuidString:)) == id,
+                   let fill = Painting.recordedFill(request, in: before) {
+                    recordings[documentID]?.draft.record(fill, canvas: before.size, selection: selections[documentID])
+                }
                 recordings[documentID]?.draft.record(from: old, to: new)
             }
             let label: String = switch request["op"] as? String {

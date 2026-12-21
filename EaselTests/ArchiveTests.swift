@@ -92,6 +92,27 @@ struct ArchiveTests {
         #expect(result.style(in: NSRange(location: 3, length: 1)).isPlain)
     }
 
+    @Test func replayFillAndGradientOnDifferentCanvasSizes() throws {
+        let size = CGSize(width: 20, height: 20)
+        var action = RecordedAction()
+        action.record(.bucket(CGPoint(x: 1, y: 1), tolerance: 0, .black, nil), canvas: size, selection: nil)
+        let rect = Selection(shape: .rectangle(CGRect(x: 5, y: 0, width: 10, height: 20)))
+        action.record(.fill(.white, nil), canvas: size, selection: rect)
+        action.record(.gradient(.fading(.white), .zero, CGPoint(x: 20, y: 0), opacity: 1, target: .mask),
+                      canvas: size, selection: nil)
+        var document = Composition.blank(size: CGSize(width: 40, height: 20), fill: .white)
+        document.layers[0].mask = .revealingAll(size: document.size)
+        document.recordedAction = action
+        var copy = try CompositionArchive.composition(fromZip: CompositionArchive.zipped(document))
+        copy.playAction(on: copy.layers[0].id, batch: false)
+        let layer = copy.layers[0]
+        #expect(TestImages.pixel(layer.image.cgImage, x: 8, y: 8).red == 0)
+        #expect(TestImages.pixel(layer.image.cgImage, x: 22, y: 8).red == 255)
+        let mask = try #require(layer.mask?.image.cgImage)
+        #expect(TestImages.pixel(mask, x: 2, y: 8).alpha < 40)
+        #expect(TestImages.pixel(mask, x: 37, y: 8).alpha > 215)
+    }
+
     @Test func recordedBrushClipsToSelectionAndReplaysOnMasks() throws {
         let size = CGSize(width: 32, height: 16)
         var document = Composition.blank(size: size, fill: .white)

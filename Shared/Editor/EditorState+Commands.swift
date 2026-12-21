@@ -287,6 +287,7 @@ extension EditorState {
             errorMessage = blocker
             return
         }
+        if recordingLayer == layerID { actionDraft.record(.clear, canvas: composition.size, selection: selection) }
         editPixels(of: layerID) { image, size in
             Painter.clear(selection, in: image)
         }
@@ -300,6 +301,7 @@ extension EditorState {
             errorMessage = blocker
             return
         }
+        if recordingLayer == layerID { actionDraft.record(.heal, canvas: composition.size, selection: selection) }
         editPixels(of: layerID) { image, _ in
             Healer.fill(image, selection: selection)
         }
@@ -312,6 +314,10 @@ extension EditorState {
             return
         }
         let color = color
+        if recordingLayer == layerID {
+            let tile = fillsWithPattern ? currentFillPattern.carryingTile(from: composition.patterns) : nil
+            actionDraft.record(.fill(color, tile), canvas: composition.size, selection: selection)
+        }
         if fillsWithPattern {
             let pattern = currentFillPattern
             let swatches = composition.patterns

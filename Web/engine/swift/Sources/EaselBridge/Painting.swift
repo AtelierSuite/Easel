@@ -196,6 +196,45 @@ enum Painting {
         return nil
     }
 
+    private static func gradientValue(_ request: [String: Any], onMask: Bool) -> PaintGradient {
+        let flat = request["stops"] as? [Double] ?? []
+        let stops = stride(from: 0, to: flat.count - 4, by: 5).map {
+            PaintGradient.Stop(location: flat[$0], color: RGBAColor(red: flat[$0 + 1], green: flat[$0 + 2], blue: flat[$0 + 3], alpha: flat[$0 + 4]))
+        }
+        let kind = PaintGradient.Kind(rawValue: request["gradient"] as? String ?? "") ?? .linear
+        if onMask { return .fading(.white, kind: kind) }
+        return stops.count >= 2 ? PaintGradient(kind: kind, stops: stops) : PaintGradient.fading(color(request["color"]), kind: kind)
+    }
+
+    static func recordedFill(_ request: [String: Any], in composition: Composition) -> RecordedFill.Operation? {
+        let color = color(request["color"])
+        func tile() -> PatternChoice? {
+            pattern(request, color: color)?.carryingTile(from: composition.patterns)
+        }
+        switch request["op"] as? String {
+        case "clear": return .clear
+        case "fill":
+            let seed = CGPoint(x: request["x"] as? Double ?? 0, y: request["y"] as? Double ?? 0)
+            let tolerance = min(max(request["tolerance"] as? Double ?? 0.1, 0), 1)
+            return .bucket(seed, tolerance: tolerance, color, tile())
+        case "gradient":
+            guard let line = request["line"] as? [Double], line.count == 4 else { return nil }
+            let target: RecordedStroke.Target = request["filterMask"] as? Bool == true ? .filterMask
+                : editsMask(request, in: composition) ? .mask : .pixels
+            let gradient = gradientValue(request, onMask: target != .pixels)
+            let opacity = min(max(request["opacity"] as? Double ?? 1, 0), 1)
+            return .gradient(gradient, CGPoint(x: line[0], y: line[1]), CGPoint(x: line[2], y: line[3]), opacity: opacity, target: target)
+        case "withSelection":
+            switch request["action"] as? String {
+            case "stroke": return .border(color, max(1, request["width"] as? Double ?? 2))
+            case "fill": return .fill(color, tile())
+            case "surroundings": return .heal
+            default: return nil
+            }
+        default: return nil
+        }
+    }
+
     static func gradient(_ request: [String: Any], in composition: inout Composition, selection: Selection?) throws {
         let onMask = editsMask(request, in: composition)
         let layerID = try paintableLayer(request, in: composition, onMask: onMask)
@@ -203,22 +242,17 @@ enum Painting {
         guard line.count == 4 else { return }
         if onMask {
             // On a mask, a gradient fades the layer out from where it starts.
-            let kind = PaintGradient.Kind(rawValue: request["gradient"] as? String ?? "") ?? .linear
+            let gradient = gradientValue(request, onMask: true)
             let opacity = min(max(request["opacity"] as? Double ?? 1, 0), 1)
             editMask(of: layerID, in: &composition, hides: true) { size in
                 Painter.gradient(
-                    PaintGradient.fading(.white, kind: kind), from: CGPoint(x: line[0], y: line[1]), to: CGPoint(x: line[2], y: line[3]),
+                    gradient, from: CGPoint(x: line[0], y: line[1]), to: CGPoint(x: line[2], y: line[3]),
                     opacity: opacity, clip: selection, onto: Bitmap.solid(size: size, color: .clear)
                 )
             }
             return
         }
-        let flat = request["stops"] as? [Double] ?? []
-        let stops = stride(from: 0, to: flat.count - 4, by: 5).map {
-            PaintGradient.Stop(location: flat[$0], color: RGBAColor(red: flat[$0 + 1], green: flat[$0 + 2], blue: flat[$0 + 3], alpha: flat[$0 + 4]))
-        }
-        let kind = PaintGradient.Kind(rawValue: request["gradient"] as? String ?? "") ?? .linear
-        let gradient = stops.count >= 2 ? PaintGradient(kind: kind, stops: stops) : PaintGradient.fading(color(request["color"]), kind: kind)
+        let gradient = gradientValue(request, onMask: false)
         let opacity = min(max(request["opacity"] as? Double ?? 1, 0), 1)
         editPixels(of: layerID, in: &composition) { image in
             Painter.gradient(

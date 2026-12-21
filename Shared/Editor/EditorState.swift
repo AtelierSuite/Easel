@@ -1752,6 +1752,10 @@ final class EditorState {
         let color = color
         let tolerance = fillTolerance
         let selection = selection
+        if recordingLayer == layerID {
+            let tile = fillsWithPattern ? currentFillPattern.carryingTile(from: composition.patterns) : nil
+            actionDraft.record(.bucket(point, tolerance: tolerance, color, tile), canvas: composition.size, selection: selection)
+        }
         if fillsWithPattern {
             let pattern = currentFillPattern
             let swatches = composition.patterns
@@ -1775,6 +1779,10 @@ final class EditorState {
             : PaintGradient(kind: gradientKind, stops: gradientStopsShown)
         let opacity = gradientOpacity
         let selection = selection
+        if recordingLayer == layerID {
+            let target: RecordedStroke.Target = onFilterMask ? .filterMask : onMask ? .mask : .pixels
+            actionDraft.record(.gradient(gradient, start, end, opacity: opacity, target: target), canvas: composition.size, selection: selection)
+        }
         if onMask {
             editMask(of: layerID, hides: true, filters: onFilterMask) { size in
                 Painter.gradient(

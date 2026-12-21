@@ -1260,6 +1260,51 @@ await test("type actions replay changed fields on whole characters and keep the 
   call({ op: "close", doc });
 });
 
+await test("recorded flood fill follows the new image boundary and skips locked layers", () => {
+  const { doc, rows } = call({ op: "new", width: 32, height: 24 }).response;
+  const layer = rows[0].id;
+  const run = action => call({ op: "layers", doc, layer, action }).response;
+  const other = run("duplicate").added;
+  call({ op: "stroke", doc, layer: other, points: [16, 0, 1, 16, 24, 1], size: 4, color: [0, 0, 0, 1] });
+  const locked = run("duplicate").added;
+  call({ op: "update", doc, id: locked, locked: true });
+  run("recordAction");
+  call({ op: "fill", doc, layer, x: 3, y: 4, color: [1, 0, 0, 1] });
+  run("stopAction");
+  run("batchAction");
+  const at = id => call({ op: "thumbnail", doc, layer: id, size: 32 }).payload;
+  near(pixel(at(locked), 32, 4, 8), [255, 255, 255, 255]);
+  const target = at(other);
+  near(pixel(target, 32, 4, 8), [255, 0, 0, 255]);
+  near(pixel(target, 32, 26, 8), [255, 255, 255, 255]);
+  call({ op: "close", doc });
+});
+
+await test("recorded fills and selection edits match the source after reopening", () => {
+  const { doc, rows } = call({ op: "new", width: 40, height: 32 }).response;
+  const layer = rows[0].id;
+  const input = call({ op: "export", doc, format: "png", snapshot: true }).payload;
+  call({ op: "layers", doc, layer, action: "recordAction" });
+  call({ op: "fill", doc, layer, x: 2, y: 1, color: [0, 0, 1, 1] });
+  call({ op: "select", doc, shape: "rectangle", rect: [4, 4, 24, 24] });
+  call({ op: "gradient", doc, layer, line: [4, 4, 28, 4], stops: [0, 1, 0, 0, 1, 1, 0, 1, 0, 1] });
+  call({ op: "withSelection", doc, layer, action: "stroke", color: [0, 0, 0, 1], width: 2 });
+  call({ op: "select", doc, shape: "rectangle", rect: [8, 8, 12, 12] });
+  call({ op: "withSelection", doc, layer, action: "fill", color: [1, 1, 0, 1] });
+  call({ op: "select", doc, shape: "rectangle", rect: [10, 10, 4, 4] });
+  call({ op: "clear", doc, layer });
+  assert.equal(call({ op: "layers", doc, layer, action: "stopAction" }).response.actionSteps, 5);
+  const source = call({ op: "render", doc }).payload;
+  near(pixel(source, 40, 1, 1), [0, 0, 255, 255]);
+  near(pixel(source, 40, 16, 16), [255, 255, 0, 255]);
+  assert.equal(pixel(source, 40, 12, 12)[3], 0);
+  const copy = call({ op: "open", name: "fills.easel" }, call({ op: "export", doc, format: "easel" }).payload).response;
+  const png = call({ op: "actionImage", doc: copy.doc }, input).payload;
+  const result = call({ op: "open", name: "batch.png" }, png).response;
+  assert.deepEqual(call({ op: "render", doc: result.doc }).payload, source);
+  for (const id of [doc, copy.doc, result.doc]) call({ op: "close", doc: id });
+});
+
 await test("recorded brush symmetry, selection and erasing survive archive and batch resizing", () => {
   const { doc, rows } = call({ op: "new", width: 32, height: 32 }).response;
   const layer = rows[0].id;

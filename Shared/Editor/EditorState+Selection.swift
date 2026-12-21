@@ -90,6 +90,7 @@ extension EditorState {
         }
         guard let selection, let layerID = activeLayerID else { return }
         let color = color
+        if recordingLayer == layerID { actionDraft.record(.border(color, width), canvas: composition.size, selection: selection) }
         editPixels(of: layerID) { image, size in
             let band = selection.edgeBand(width: width, canvasSize: size)
             guard let line = SelectionMask(bytes: band, width: image.width, height: image.height) else { return nil }

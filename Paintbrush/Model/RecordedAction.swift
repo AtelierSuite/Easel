@@ -4,6 +4,7 @@ import Foundation
 package struct RecordedAction: Equatable, Codable, Sendable {
     private enum Step: Equatable, Codable, Sendable {
         case brush(RecordedStroke)
+        case paint(RecordedFill)
         case opacity(Double)
         case fill(Double)
         case blend(LayerBlendMode)
@@ -104,6 +105,10 @@ package struct RecordedAction: Equatable, Codable, Sendable {
     package var count: Int { steps.count }
     package init() {}
 
+    package mutating func record(_ operation: RecordedFill.Operation, canvas: CGSize, selection: Selection?) {
+        append(.paint(RecordedFill(operation: operation, canvas: canvas, clip: selection.map(RecordedSelection.init))))
+    }
+
     package mutating func record(_ stroke: RecordedStroke) {
         append(.brush(stroke))
     }
@@ -159,6 +164,8 @@ package struct RecordedAction: Equatable, Codable, Sendable {
         var changedType = false
         for step in steps {
             switch step {
+            case .paint(let fill):
+                fill.apply(to: &result, canvas: canvas ?? layer.image.size)
             case .brush(let stroke):
                 stroke.apply(to: &result, canvas: canvas ?? layer.image.size)
             case .typography(let change):
