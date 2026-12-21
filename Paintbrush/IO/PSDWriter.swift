@@ -20,7 +20,9 @@ package enum PSDWriter {
         out.ascii("8BPS")
         out.uint16(large ? 2 : 1)
         out.zeros(6)
-        out.uint16(4)
+        guard composition.channels.count <= 52,
+              composition.channels.allSatisfy({ $0.samples.count == width * height }) else { throw ImageCodec.Failure.unwritable }
+        out.uint16(4 + composition.channels.count)
         out.uint32(height)
         out.uint32(width)
         out.uint16(8)
@@ -49,6 +51,15 @@ package enum PSDWriter {
             if icc.count % 2 != 0 { resources.zeros(1) }
         }
         resources.bytes(PSDDocumentInfo.resources(for: composition))
+        if !composition.channels.isEmpty {
+            var names = PSDBinaryWriter()
+            for channel in composition.channels { names.unicodeString(channel.name) }
+            resources.ascii("8BIM")
+            resources.uint16(1045)
+            resources.uint16(0)
+            resources.uint32(names.data.count)
+            resources.bytes(names.data)
+        }
         // And what the file it came from had besides.
         for resource in composition.photoshop?.resources ?? [] {
             resources.ascii("8BIM")
@@ -66,7 +77,7 @@ package enum PSDWriter {
         // Layers.
         var info = PSDBinaryWriter(isLarge: large)
         let records = Self.records(for: composition, space: space, large: large)
-        info.int16(records.count)
+        info.int16(composition.channels.isEmpty ? records.count : -records.count)
         for record in records { info.bytes(record.header) }
         for record in records { info.bytes(record.channels) }
         if info.data.count % 2 != 0 { info.zeros(1) }
@@ -120,7 +131,7 @@ package enum PSDWriter {
         guard let pixels = Self.pixels(of: merged, in: space) else { throw ImageCodec.Failure.unwritable }
         let planes = Self.planes(pixels, rect: CGRect(x: 0, y: 0, width: width, height: height))
         out.uint16(1)
-        let packed = planes.map { Self.packRows($0, width: width, height: height) }
+        let packed = (planes + composition.channels.map { Array($0.samples) }).map { Self.packRows($0, width: width, height: height) }
         for plane in packed { for row in plane { out.rowLength(row.count) } }
         for plane in packed { for row in plane { out.bytes(row) } }
         return Data(out.data)

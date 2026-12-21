@@ -676,6 +676,13 @@ await test("saved channels survive archive, resize, delete and undo", () => {
   const bytes = call({ op: "export", doc, format: "easel" }).payload;
   const copy = call({ op: "open", name: "selection.easel.zip" }, bytes).response;
   assert.deepEqual(copy.channels, [channel]);
+  for (const format of ["psd", "psb"]) {
+    const file = call({ op: "export", doc, format }).payload;
+    const reopened = call({ op: "open", name: "channels." + format }, file).response;
+    assert.equal(reopened.channels[0].name, channel.name);
+    assert.ok(call({ op: "select", doc: reopened.doc, shape: "channel", id: reopened.channels[0].id }).response.selection);
+    call({ op: "close", doc: reopened.doc });
+  }
   call({ op: "resize", doc: copy.doc, width: 64, height: 48 });
   assert.ok(call({ op: "select", doc: copy.doc, shape: "channel", id: channel.id }).response.selection);
   assert.deepEqual(call({ op: "layers", doc, action: "deleteChannel", id: channel.id }).response.channels, []);

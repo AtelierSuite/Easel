@@ -83,11 +83,12 @@ package enum PSDReader {
         losses.formUnion(extras.losses)
         guard reader.seek(to: layerSectionEnd) else { throw Failure.damaged }
 
+        var savedChannels: [SavedChannel] = []
         if layers.isEmpty {
             guard trustsMergedPicture || recordCount == 0 else { throw Failure.unsupported }
             // No layers: the merged picture after the layer section.
             let merged = try readMerged(&reader, width: width, height: height, channels: channelCount,
-                                        format: format, isLarge: isLarge)
+                                        format: format, isLarge: isLarge, savedChannels: &savedChannels)
                 ?? fallbackImage(data)
             guard let merged else { throw Failure.damaged }
             var composition = Composition(image: merged, name: String(localized: "Layer.DefaultName.Background"))
@@ -101,6 +102,27 @@ package enum PSDReader {
             return composition
         }
         var composition = Composition(size: canvas, layers: layers, groups: groups)
+        if mode == .rgb, depth == 8, extras.mergedAlpha, (5...56).contains(channelCount),
+           let names = resources.kept.first(where: { $0.id == 1045 }),
+           !resources.kept.contains(where: { [1007, 1077].contains($0.id) }),
+           width <= Bitmap.maximumDimension, height <= Bitmap.maximumDimension,
+           width * height <= 64_000_000 / channelCount {
+            var namesReader = BigEndianReader(names.data)
+            var labels: [String] = []
+            while labels.count < channelCount - 4, let count = try? namesReader.uint32(), count <= 65536,
+                  let bytes = try? namesReader.bytes(Int(count) * 2),
+                  let label = String(data: Data(bytes), encoding: .utf16BigEndian) {
+                labels.append(label.trimmingCharacters(in: .controlCharacters))
+            }
+            if labels.count == channelCount - 4, namesReader.remaining == 0,
+               (try? readMerged(&reader, width: width, height: height, channels: channelCount, format: format,
+                                isLarge: isLarge, savedChannels: &savedChannels)) != nil,
+               savedChannels.count == labels.count {
+                for index in labels.indices { savedChannels[index].name = labels[index] }
+                composition.channels = savedChannels
+                losses.remove(.extraChannels)
+            }
+        }
         composition.patterns = patterns
         composition.resolution = resources.resolution
         composition.guides = resources.guides
@@ -119,7 +141,7 @@ package enum PSDReader {
             }
         }
         composition.photoshop = PhotoshopDocumentExtras(
-            resources: resources.kept, blocks: extras.globalBlocks, patternBlocks: extras.patternBlocks,
+            resources: resources.kept.filter { composition.channels.isEmpty || ![1006, 1045, 1053].contains($0.id) }, blocks: extras.globalBlocks, patternBlocks: extras.patternBlocks,
             colorProfile: mode == .rgb ? resources.colorProfile : nil, losses: losses, comps: keptComps
         )
         composition.normalizeGroups()
@@ -152,6 +174,7 @@ package enum PSDReader {
 
     /// What layer records say beyond the layers themselves.
     private struct LayerExtras {
+        var mergedAlpha = false
         /// Each layer's `cmls` settings, for its layer comps.
         var compSettings: [UUID: PSDDescriptor] = [:]
         /// Groups that are artboards.
@@ -232,7 +255,8 @@ package enum PSDReader {
         else { return ([], [], [], 0, LayerExtras()) }
         // Negative: the first alpha channel is the merged result's
         // transparency. The count is what matters.
-        let count = abs(Int(try reader.int16()))
+        let signedCount = Int(try reader.int16())
+        let count = abs(signedCount)
         // Layers that cannot be scaled down are bounded by the canvas cap,
         // before any is decoded.
         guard count == 0 || fitsBitmap(width: Int(canvas.width), height: Int(canvas.height)) else { throw Failure.unsupported }
@@ -260,6 +284,7 @@ package enum PSDReader {
         var layers: [Layer] = []
         var groups: [LayerGroup] = []
         var extras = LayerExtras()
+        extras.mergedAlpha = signedCount < 0
         extras.globalBlocks = shared.kept
         extras.patternBlocks = shared.patternBlocks
         // Records run bottom first: a group's divider, its layers, then the
@@ -742,7 +767,8 @@ package enum PSDReader {
 
     /// The merged picture stored after the layers, for files without them.
     private static func readMerged(
-        _ reader: inout BigEndianReader, width: Int, height: Int, channels: Int, format: PixelFormat, isLarge: Bool
+        _ reader: inout BigEndianReader, width: Int, height: Int, channels: Int, format: PixelFormat, isLarge: Bool,
+        savedChannels: inout [SavedChannel]
     ) throws -> CGImage? {
         guard width <= Bitmap.maximumDimension, height <= Bitmap.maximumDimension, reader.remaining >= 2 else { return nil }
         let compression = try reader.uint16()
@@ -774,6 +800,11 @@ package enum PSDReader {
         // The extra channel after the colours, if any, is transparency.
         let colours = format.mode == .cmyk ? 4 : format.mode == .rgb ? 3 : 1
         if channels > colours { planes[-1] = planes[colours] }
+        if channels > colours + 1 {
+            savedChannels = ((colours + 1)..<channels).compactMap { index in
+                planes[index].map { SavedChannel(name: "", samples: Data($0)) }
+            }
+        }
         return makeImage(planes, width: width, height: height, format: format)
     }
 
