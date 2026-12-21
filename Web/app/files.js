@@ -23,7 +23,12 @@ const DOCUMENT_TYPES = {
 };
 
 /** The longest side the engine keeps a picture at, as `Bitmap.maximumDimension`. */
-const MAX_SIDE = 8192;
+export const MAX_SIDE = 30000;
+export const MAX_PIXELS = 67108864;
+
+function oversized({ width, height }) {
+  return Math.max(width, height) > MAX_SIDE || width * height > MAX_PIXELS;
+}
 
 const ENGINE_READS = new Set(["dng", "pdf", "ai", "psd", "psb", "pxd", "easel", "zip", "png", "jpg", "jpeg", "gif"]);
 
@@ -154,7 +159,7 @@ export async function bytesForEngine(file) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     // A picture larger than the engine keeps is shrunk by the browser, rather than decoded whole in the engine's memory.
     const size = pictureSize(bytes);
-    if (size && Math.max(size.width, size.height) > MAX_SIDE) return decodePicture(file, size);
+    if (size && oversized(size)) return decodePicture(file, size);
     return bytes;
   }
   return decodePicture(file);
@@ -187,7 +192,10 @@ export function pictureSize(bytes) {
 
 /** The size a picture is decoded at: no side past what the engine keeps. */
 function fitted({ width, height }) {
-  const scale = Math.min(1, MAX_SIDE / Math.max(width, height));
+  let scale = Math.min(1, MAX_SIDE / Math.max(width, height), Math.sqrt(MAX_PIXELS / width / height));
+  if (Math.ceil(width * scale) * Math.ceil(height * scale) > MAX_PIXELS) {
+    scale = Math.min((Math.ceil(width * scale) - 1) / width, (Math.ceil(height * scale) - 1) / height);
+  }
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
 
@@ -234,12 +242,12 @@ export async function decodePicture(blob, size = null) {
   try {
     const options = { premultiplyAlpha: "none", colorSpaceConversion: "default" };
     let bitmap;
-    if (size && Math.max(size.width, size.height) > MAX_SIDE) {
+    if (size && oversized(size)) {
       const target = fitted(size);
       bitmap = await createImageBitmap(blob, { ...options, resizeWidth: target.width, resizeHeight: target.height, resizeQuality: "high" });
     } else {
       bitmap = await createImageBitmap(blob, options);
-      if (Math.max(bitmap.width, bitmap.height) > MAX_SIDE) {
+      if (oversized(bitmap)) {
         const target = fitted(bitmap);
         const whole = bitmap;
         bitmap = await createImageBitmap(whole, { ...options, resizeWidth: target.width, resizeHeight: target.height, resizeQuality: "high" });

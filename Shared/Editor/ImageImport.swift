@@ -59,11 +59,10 @@ enum ImageImport {
         guard let raw = CIRAWFilter(imageData: source.data, identifierHint: nil) else { return nil }
         let size = raw.nativeSize
         guard size.width > 0, size.height > 0 else { return nil }
-        raw.scaleFactor = Float(min(1, Double(Bitmap.maximumDimension) / max(size.width, size.height)))
+        raw.scaleFactor = Float(Bitmap.fittingScale(size))
         raw.exposure = min(5, max(-5, source.exposure))
         if let temperature = source.temperature { raw.neutralTemperature = min(50000, max(2000, temperature)) }
-        guard let output = raw.outputImage, output.extent.width <= Double(Bitmap.maximumDimension),
-              output.extent.height <= Double(Bitmap.maximumDimension),
+        guard let output = raw.outputImage, Bitmap.fits(output.extent.size),
               let image = ImageProcessing.context.createCGImage(output, from: output.extent) else { return nil }
         var settings = source
         settings.temperature = raw.neutralTemperature

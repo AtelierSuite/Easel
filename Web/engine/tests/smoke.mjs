@@ -984,12 +984,24 @@ await test("filter masks stay separate and previews leave no edits", () => {
   assert.equal(change("deleteMask", { filterMask: true }).rows[0].masked, true);
 });
 
-{
-  assert.equal(engine.call({ op: "new", width: 8193, height: 1 }).response.ok, false);
-  const { doc } = call({ op: "new", width: 8192, height: 1 }).response;
-  assert.equal(engine.call({ op: "resize", doc, width: 1, height: 30000 }).response.ok, false);
+await test("Wide canvases keep their full span and reject oversized areas without editing", () => {
+  for (const [width, height] of [[30001, 1], [1, 30001], [8193, 8192], [30000, 30000]]) {
+    assert.equal(engine.call({ op: "new", width, height }).response.ok, false);
+  }
+  const { doc } = call({ op: "new", width: 30000, height: 3, fill: [1, 0, 0, 1] }).response;
+  assert.equal(engine.call({ op: "resize", doc, width: 30000, height: 3000, canvas: true, extend: true }).response.ok, false);
+  near(pixel(call({ op: "render", doc }).payload, 30000, 29999, 2), [255, 0, 0, 255]);
+  for (const format of ["png", "easel", "psd", "psb"]) {
+    const file = call({ op: "export", doc, format, snapshot: true }).payload;
+    const copy = call({ op: "open", name: "wide." + format }, file).response;
+    assert.deepEqual([copy.width, copy.height], [30000, 3]);
+    near(pixel(call({ op: "render", doc: copy.doc }).payload, copy.width, 29999, 2), [255, 0, 0, 255]);
+    call({ op: "close", doc: copy.doc });
+  }
+  const tall = call({ op: "resize", doc, width: 2, height: 30000 }).response;
+  assert.deepEqual([tall.width, tall.height], [2, 30000]);
   call({ op: "close", doc });
-}
+});
 
 await test("mixed family, spacing and scripts survive archive and Photoshop exchange", () => {
   const { doc, rows } = call({ op: "new", width: 300, height: 120 }).response;
@@ -1923,7 +1935,7 @@ await test("2x super resolution preserves opacity and stays undoable", () => {
   near(pixel(call({ op: "render", doc }).payload, 64, 0, 0), [255, 0, 0, 128]);
   assert.equal(call({ op: "undo", doc }).response.width, 32);
   call({ op: "close", doc });
-  const large = call({ op: "new", width: 4097, height: 1 }).response;
+  const large = call({ op: "new", width: 15001, height: 1 }).response;
   assert.equal(large.canEnlarge, false);
   assert.equal(engine.call({ op: "enlarge", doc: large.doc }).response.ok, false);
   call({ op: "close", doc: large.doc });

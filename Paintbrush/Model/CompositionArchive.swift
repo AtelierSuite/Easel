@@ -308,6 +308,7 @@ package enum CompositionArchive {
         from manifest: Manifest, original: LayerImage?, read: (String) -> Data?
     ) throws -> Composition {
         guard manifest.version <= currentVersion else { throw Failure.newerVersion }
+        guard Bitmap.fits(CGSize(width: manifest.width, height: manifest.height)) else { throw Failure.missingManifest }
         func readMask(_ maskFile: String, samples: String?) throws -> LayerImage {
             guard let data = read(maskFile) else { throw Failure.missingLayer(maskFile) }
             let pixels = try ImageCodec.decode(data)

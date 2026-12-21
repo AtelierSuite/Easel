@@ -33,6 +33,7 @@ package enum PXDReader {
         let database = try PXDFormat.Database(data: metadata)
 
         let canvas = database.documentSize() ?? previewSize(files) ?? Composition.defaultSize
+        guard Bitmap.fits(canvas) else { throw Failure.notPixelmator }
         let structure = PXDFormat.Structure(database: database) { files[$0] }
 
         var layers: [Layer] = []
@@ -152,7 +153,7 @@ package enum PXDReader {
             let a = onCanvas(warp.a), b = onCanvas(warp.b), d = onCanvas(warp.d)
             // The contents laid out flat, upright, `d` at the top left.
             var size = CGSize(width: hypot(b.x - a.x, b.y - a.y), height: hypot(d.x - a.x, d.y - a.y))
-            let shrink = min(1, Double(Bitmap.maximumDimension) / max(size.width, size.height, 1))
+            let shrink = Bitmap.fittingScale(size)
             size = CGSize(width: max(1, (size.width * shrink).rounded()), height: max(1, (size.height * shrink).rounded()))
             let c = CGPoint(x: b.x + d.x - a.x, y: b.y + d.y - a.y)
             guard let flatToCanvas = MeshWarp.affine(
@@ -188,7 +189,7 @@ package enum PXDReader {
                 x: xs.min() ?? 0, y: ys.min() ?? 0, width: (xs.max() ?? 0) - (xs.min() ?? 0), height: (ys.max() ?? 0) - (ys.min() ?? 0)
             ).integral
             guard reach.width >= 1, reach.height >= 1 else { return nil }
-            let fit = min(1, Double(Bitmap.maximumDimension) / max(reach.width, reach.height))
+            let fit = Bitmap.fittingScale(reach.size)
             // Easel's flat contents run down from the top; Pixelmator's up from `a`.
             let bent = LayerImage(MeshWarp.renderWithoutSeams(
                 flat,

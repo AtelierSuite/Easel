@@ -276,6 +276,7 @@ package struct Composition: Equatable, Sendable {
     /// Changes the canvas, carrying layers and their placement with it.
     private mutating func transformCanvas(to newSize: CGSize, by transform: CGAffineTransform, rotation: Double = 0,
                                           flipX: Bool = false, flipY: Bool = false) {
+        guard Bitmap.fits(newSize) else { return }
         let placement = PrecisionPlacement(source: size, frame: CGRect(origin: .zero, size: newSize), transform: transform)
         channels = channels.map { channel in
             if let placement, let native = channel.moved(by: placement) { return native }
@@ -410,6 +411,7 @@ package struct Composition: Equatable, Sendable {
     /// Grows or shrinks the canvas around the picture without scaling it.
     /// `anchor` is the unit point of the old canvas that stays put.
     package mutating func resizeCanvas(to newSize: CGSize, anchor: CGPoint = CGPoint(x: 0.5, y: 0.5), extend: Bool = false) {
+        guard Bitmap.fits(newSize) else { return }
         let expands = newSize.width > size.width || newSize.height > size.height
         let source = extend && expands ? Bitmap.pixels(of: CompositionRenderer.render(self)) : nil
         let native = source.flatMap { pixels -> (PrecisionRaster, [[UInt8]])? in
@@ -419,7 +421,7 @@ package struct Composition: Equatable, Sendable {
         let dx = (newSize.width - size.width) * anchor.x
         let dy = (newSize.height - size.height) * anchor.y
         transformCanvas(to: newSize, by: CGAffineTransform(translationX: dx, y: dy))
-        guard let source, newSize.width <= Double(Bitmap.maximumDimension), newSize.height <= Double(Bitmap.maximumDimension) else { return }
+        guard let source else { return }
         let w = Int(newSize.width), h = Int(newSize.height)
         func mirror(_ coordinate: Int, _ side: Int) -> Int {
             let index = abs(coordinate < 0 ? coordinate + 1 : coordinate) % (side * 2)
@@ -489,7 +491,7 @@ package struct Composition: Equatable, Sendable {
             height: max(distance(quad[0], quad[3]), distance(quad[1], quad[2])).rounded()
         )
         guard newSize.width >= 2, newSize.height >= 2,
-              newSize.width <= Double(Bitmap.maximumDimension), newSize.height <= Double(Bitmap.maximumDimension)
+              Bitmap.fits(newSize)
         else { return }
         let oldSize = size
         guard let placement = PrecisionPlacement(source: oldSize, frame: CGRect(origin: .zero, size: newSize), quad: quad) else { return }

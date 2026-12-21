@@ -13488,6 +13488,41 @@
         }
       }
     },
+    "ImageSize.Limits" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use 1–30,000 pixels per side and up to 67,108,864 pixels in total."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "各辺を1〜30,000ピクセル、総画素数を67,108,864ピクセル以下にしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "한 변은 1~30,000픽셀, 전체는 67,108,864픽셀 이하로 설정하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每边应为 1 至 30,000 像素，总像素数不超过 67,108,864。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每邊應為 1 至 30,000 像素，總像素數不得超過 67,108,864。"
+          }
+        }
+      }
+    },
     "ImageSize.Original %lld %lld" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -40138,31 +40173,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A size over 8192 pixels, which Easel scales down"
+            "value" : "An image larger than 30,000 pixels per side or 67,108,864 pixels in total, which Easel scales down"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "8192ピクセルを超えるサイズ（Easelでは縮小されます）"
+            "value" : "一辺が30,000ピクセルまたは総画素数が67,108,864ピクセルを超える画像（Easelでは縮小されます）"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "8192픽셀을 초과하는 크기(Easel에서는 축소됨)"
+            "value" : "한 변이 30,000픽셀 또는 전체가 67,108,864픽셀을 초과하는 이미지(Easel에서 축소됨)"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "超过 8192 像素的尺寸（Easel 会缩小）"
+            "value" : "任一边超过 30,000 像素或总像素超过 67,108,864 的图像（Easel 会缩小）"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "超過 8192 像素的尺寸（Easel 會縮小）"
+            "value" : "任一邊超過 30,000 像素或總像素超過 67,108,864 的影像（Easel 會縮小）"
           }
         }
       }

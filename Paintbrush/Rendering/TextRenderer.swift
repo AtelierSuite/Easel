@@ -105,10 +105,8 @@ package enum TextRenderer {
         let backgroundPadding = text.background.map { $0.padding * text.fontSize } ?? 0
         // The box fills the image, so the slack for italics is inside it.
         let padding = ceil((text.background == nil ? text.fontSize * 0.15 : 0) + outlineWidth + backgroundPadding)
-        let size = CGSize(
-            width: min(ceil(bounds.width) + padding * 2, CGFloat(Bitmap.maximumDimension)),
-            height: min(ceil(bounds.height) + padding * 2, CGFloat(Bitmap.maximumDimension))
-        )
+        let size = Bitmap.boundedLayerSize(CGSize(width: ceil(bounds.width) + padding * 2,
+                                                  height: ceil(bounds.height) + padding * 2))
         return (string, size, padding, outlineWidth)
     }
 

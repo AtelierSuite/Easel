@@ -1,12 +1,17 @@
 # Easel
 
-Drawing and painting app with layers, brushes, and Apple Pencil support, for iPhone, iPad, Mac and the web.
+Drawing and painting app with layers, brushes, and Apple Pencil support, for iPhone, iPad, Mac, Windows and the web.
 
 - `Easel`: the iPhone and iPad app.
 - `EaselMac`: Easel for Mac, a native AppKit document app.
 - `Shared`: the editor, panels and document handling both apps use.
 - `Paintbrush`: the drawing engine (model, rendering, Photoshop and Pixelmator Pro files), a framework shared by the apps and their extensions.
 - `Web`: Easel for the web, the offline web app at [easel.atelier.ktgk.app](https://easel.atelier.ktgk.app), with Paintbrush compiled to WebAssembly. See [Web/README.md](Web/README.md) and [Web/PLAN.md](Web/PLAN.md).
+- `Windows`: the native WinUI editor using the shared drawing engine.
+
+## Canvas size
+
+A canvas can measure up to 30,000 pixels on either side and contain up to 67,108,864 pixels in total. For example, both 30,000 × 2,000 and 8,192 × 8,192 fit. A single full-size RGBA buffer uses up to 256 MiB. Layers, undo history and export can require additional memory.
 
 ## Generative Fill and Generative Expand
 

@@ -8,13 +8,40 @@ package enum Bitmap {
     package static let colorSpace = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
     package static let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
 
-    /// The largest side a canvas may have. Past this a single layer runs to
-    /// hundreds of megabytes, more than the device will lend an editor.
-    package static let maximumDimension = 8192
+    package static let maximumDimension = 30_000
+    package static let maximumPixels = 67_108_864
+
+    package static func fits(width: Int, height: Int) -> Bool {
+        (1...maximumDimension).contains(width) && (1...maximumDimension).contains(height) && width <= maximumPixels / height
+    }
+
+    package static func fits(_ size: CGSize) -> Bool {
+        (1...Double(maximumDimension)).contains(size.width) && (1...Double(maximumDimension)).contains(size.height)
+            && fits(width: Int(ceil(size.width)), height: Int(ceil(size.height)))
+    }
+
+    package static func fittingScale(_ size: CGSize) -> Double {
+        guard size.width > 0, size.height > 0 else { return 0 }
+        let edge = Double(maximumDimension) / max(size.width, size.height)
+        var factor = min(1, edge, sqrt(Double(maximumPixels) / size.width / size.height))
+        if ceil(size.width * factor) * ceil(size.height * factor) > Double(maximumPixels) {
+            factor = min(factor, (ceil(size.width * factor) - 1) / size.width,
+                         (ceil(size.height * factor) - 1) / size.height).nextDown
+        }
+        return factor
+    }
+
+    package static func boundedLayerSize(_ size: CGSize) -> CGSize {
+        let width = min(max(size.width, 1), Double(maximumDimension))
+        let height = min(max(size.height, 1), Double(maximumDimension))
+        if width * height <= Double(maximumPixels) { return CGSize(width: width, height: height) }
+        let side = sqrt(Double(maximumPixels))
+        return CGSize(width: min(width, side), height: min(height, side))
+    }
 
     /// A cleared context, flipped so y runs down.
     package static func context(width: Int, height: Int) -> CGContext? {
-        guard width > 0, height > 0 else { return nil }
+        guard fits(width: width, height: height) else { return nil }
         guard let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
             space: colorSpace, bitmapInfo: bitmapInfo

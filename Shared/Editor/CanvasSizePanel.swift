@@ -55,6 +55,7 @@ struct CanvasSizePanel: View {
                 }
             } footer: {
                 Text("ImageSize.Original \(Int(original.width)) \(Int(original.height))")
+                if !isValid { Text("ImageSize.Limits") }
             }
 
             Section {
@@ -115,7 +116,7 @@ struct CanvasSizePanel: View {
     }
 
     private var isValid: Bool {
-        (1...Bitmap.maximumDimension).contains(width) && (1...Bitmap.maximumDimension).contains(height)
+        Bitmap.fits(width: width, height: height)
     }
 
     private static func label(for mode: Composition.CanvasResize) -> LocalizedStringKey {

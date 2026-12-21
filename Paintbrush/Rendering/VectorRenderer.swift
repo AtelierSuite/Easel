@@ -11,10 +11,7 @@ package enum VectorRenderer {
             return (content, Bitmap.empty, .zero)
         }
         let rect = bounds.integral
-        let size = CGSize(
-            width: min(max(rect.width, 1), Double(Bitmap.maximumDimension)),
-            height: min(max(rect.height, 1), Double(Bitmap.maximumDimension))
-        )
+        let size = Bitmap.boundedLayerSize(rect.size)
         let moved = content.offset(by: CGPoint(x: -rect.minX, y: -rect.minY))
         let image = Bitmap.render(size: size) { draw(moved, in: $0) }
         return (moved, image, rect.origin)

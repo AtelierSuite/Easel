@@ -31,7 +31,8 @@ struct PrecisionPlacement {
         guard let left = Int32(exactly: floor(snap(bounds.minX))), let top = Int32(exactly: floor(snap(bounds.minY))),
               let right = Int32(exactly: ceil(snap(bounds.maxX))), let bottom = Int32(exactly: ceil(snap(bounds.maxY))) else { return nil }
         let w = Int64(right) - Int64(left), h = Int64(bottom) - Int64(top)
-        guard (1...Int64(Bitmap.maximumDimension)).contains(w), (1...Int64(Bitmap.maximumDimension)).contains(h) else { return nil }
+        guard (1...Int64(Bitmap.maximumDimension)).contains(w), (1...Int64(Bitmap.maximumDimension)).contains(h),
+              w * h <= Int64(Bitmap.maximumPixels) else { return nil }
         width = Int(w)
         height = Int(h)
         rect = CGRect(x: Int(left), y: Int(top), width: width, height: height)

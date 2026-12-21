@@ -48,7 +48,7 @@ package struct GenerativeEdit: Sendable {
             guard bytes.contains(where: { $0 != 0 }) else { throw Failure.invalid }
             coverage = bytes
         } else {
-            guard (1...Bitmap.maximumDimension).contains(width), (1...Bitmap.maximumDimension).contains(height),
+            guard Bitmap.fits(width: width, height: height),
                   width >= Int(source.size.width), height >= Int(source.size.height),
                   (0...1).contains(anchor.x), (0...1).contains(anchor.y) else { throw Failure.invalid }
             canvas = CGSize(width: width, height: height)

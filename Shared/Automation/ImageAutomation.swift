@@ -45,8 +45,8 @@ enum ImageAutomation {
                 target = CGSize(width: width, height: height)
             }
         }
-        let limit = Double(Bitmap.maximumDimension)
-        let size = CGSize(width: min(max(target.width, 1), limit), height: min(max(target.height, 1), limit))
+        let scale = Bitmap.fittingScale(target)
+        let size = CGSize(width: max(1, (target.width * scale).rounded()), height: max(1, (target.height * scale).rounded()))
         return Bitmap.render(size: size) { context in
             Bitmap.draw(image, in: CGRect(origin: .zero, size: size), context: context)
         }

@@ -34,8 +34,7 @@ package struct RecordedStroke: Codable, Equatable, Sendable {
 
     func apply(to layer: inout Layer, canvas size: CGSize) {
         let limit = Double(Bitmap.maximumDimension)
-        guard (1...limit).contains(canvas.width), (1...limit).contains(canvas.height),
-              (1...limit).contains(size.width), (1...limit).contains(size.height),
+        guard Bitmap.fits(canvas), Bitmap.fits(size),
               !paths.isEmpty, paths.count <= 64, BrushSettings.sizeRange.contains(settings.size),
               paths.allSatisfy({ !$0.isEmpty && $0.allSatisfy { abs($0.location.x) <= limit * 4 && abs($0.location.y) <= limit * 4 } })
         else { return }

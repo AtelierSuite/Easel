@@ -7,7 +7,7 @@ internal sealed record ExportPreset(string Key, int Width, int Height, int Quali
     public static readonly ExportPreset[] Defaults =
     [
         new("Web", 1600, 1600, 80), new("Thumbnail", 400, 400, 75), new("Social", 1080, 1350, 90),
-        new("AppStore", 1320, 2868, 0), new("FullPNG", 8192, 8192, 0)
+        new("AppStore", 1320, 2868, 0), new("FullPNG", CanvasLimits.Side, CanvasLimits.Side, 0)
     ];
 
     public double Scale(double width, double height) => Math.Min(1, Math.Min(Width / width, Height / height));
@@ -26,8 +26,17 @@ internal sealed record ExportPreset(string Key, int Width, int Height, int Quali
         foreach (var p in items)
             if (p == null || !Guid.TryParseExact(p.Key, "N", out _) || !keys.Add(p.Key)
                 || string.IsNullOrWhiteSpace(p.Name) || p.Name.Length > 60
-                || p.Width is < 1 or > 8192 || p.Height is < 1 or > 8192
+                || p.Width is < 1 or > CanvasLimits.Side || p.Height is < 1 or > CanvasLimits.Side
                 || p.Quality != 0 && p.Quality is < 10 or > 100) throw new InvalidDataException();
         return items;
     }
+}
+
+internal static class CanvasLimits
+{
+    public const int Side = 30000;
+    public const int Pixels = 67108864;
+
+    public static bool Fits(double width, double height) =>
+        width is >= 1 and <= Side && height is >= 1 and <= Side && Math.Ceiling(width) * Math.Ceiling(height) <= Pixels;
 }

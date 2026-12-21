@@ -94,7 +94,7 @@ package enum BayerDNG {
         case 34893, 34895: distance = 4
         default: throw Failure.unsupported
         }
-        guard try rawDirectory(), (2...Bitmap.maximumDimension).contains(width), (2...Bitmap.maximumDimension).contains(height),
+        guard try rawDirectory(), width >= 2, height >= 2, Bitmap.fits(width: width, height: height),
               let first = depths.first, let depth = Int(exactly: first), floating ? [16, 24, 32].contains(depth) : (8...16).contains(depth),
               depths.count == planes, depths.allSatisfy({ $0 == first }), [1, 7, 8, 32946].contains(compression),
               try number(266, 1) == 1, try number(50711, 1) == 1, [1, 2].contains(layout),
@@ -112,7 +112,7 @@ package enum BayerDNG {
         let tiled = tags[324] != nil
         let blockWidth = tiled ? try number(322) : width
         let blockHeight = tiled ? try number(323) : min(height, try number(278, height))
-        guard (1...Bitmap.maximumDimension).contains(blockWidth), (1...Bitmap.maximumDimension).contains(blockHeight) else { throw Failure.unsupported }
+        guard Bitmap.fits(width: blockWidth, height: blockHeight) else { throw Failure.unsupported }
         let columns = (width - 1) / blockWidth + 1, rows = (height - 1) / blockHeight + 1
         let offsets = try values(tiled ? 324 : 273), lengths = try values(tiled ? 325 : 279)
         let blocksPerPlane = columns * rows

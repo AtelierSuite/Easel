@@ -4,7 +4,7 @@
 import { attachMenuBar, attachToolbarOverflow, openMenu } from "../design/menus.js";
 import { dismissSheet } from "../design/sheets.js";
 import { t, language } from "./i18n.js";
-import { zip, chooseFile, choosePackage, droppedDocument, bytesForEngine, decodePicture, isPicture, picturesInside, readHandle, saveFile, savePackage, writePackage } from "./files.js";
+import { MAX_SIDE, MAX_PIXELS, zip, chooseFile, choosePackage, droppedDocument, bytesForEngine, decodePicture, isPicture, picturesInside, readHandle, saveFile, savePackage, writePackage } from "./files.js";
 import * as storage from "./storage.js";
 import { Tools } from "./tools.js";
 import { GPUCanvas } from "./canvas.js";
@@ -525,9 +525,9 @@ export class EaselWindow {
           <h2 class="ds-sheet__title" id="new-title">${escapeHTML(t("Web.New.Title"))}</h2>
           <div class="ds-form app__new-form">
             <label class="ds-form__label" for="new-width">${escapeHTML(t("ImageSize.Width"))}</label>
-            <span class="ds-form__control"><input class="ds-text-input ds-numeric" id="new-width" type="number" min="1" max="8192" value="2048" required> ${escapeHTML(t("ImageSize.Pixels"))}</span>
+            <span class="ds-form__control"><input class="ds-text-input ds-numeric" id="new-width" type="number" min="1" max="${MAX_SIDE}" value="2048" required> ${escapeHTML(t("ImageSize.Pixels"))}</span>
             <label class="ds-form__label" for="new-height">${escapeHTML(t("ImageSize.Height"))}</label>
-            <span class="ds-form__control"><input class="ds-text-input ds-numeric" id="new-height" type="number" min="1" max="8192" value="1536" required> ${escapeHTML(t("ImageSize.Pixels"))}</span>
+            <span class="ds-form__control"><input class="ds-text-input ds-numeric" id="new-height" type="number" min="1" max="${MAX_SIDE}" value="1536" required> ${escapeHTML(t("ImageSize.Pixels"))}</span>
             <span class="ds-form__label">${escapeHTML(t("Web.New.Background"))}</span>
             <span class="ds-form__control"><span class="ds-segmented" role="radiogroup">
               <button type="button" class="ds-segmented__segment" role="radio" aria-checked="true" data-fill="white">${escapeHTML(t("Color.White"))}</button>
@@ -554,6 +554,14 @@ export class EaselWindow {
         control.innerHTML = '<input type="checkbox" id="extend">';
       } else { label.remove(); control.remove(); }
     }
+    const widthInput = form.querySelector("#new-width");
+    const heightInput = form.querySelector("#new-height");
+    const validate = () => {
+      const exceeds = widthInput.valueAsNumber * heightInput.valueAsNumber > MAX_PIXELS;
+      heightInput.setCustomValidity(exceeds ? "≤ " + MAX_PIXELS.toLocaleString() + " " + t("ImageSize.Pixels") : "");
+    };
+    form.addEventListener("input", validate);
+    validate();
     let fill = "white";
     form.addEventListener("click", (event) => {
       const segment = event.target.closest("[data-fill]");
@@ -651,7 +659,7 @@ export class EaselWindow {
   newExportPreset(save) {
     const field = (id, key, attributes) => `<label class="ds-form__label" for="${id}">${escapeHTML(t("ExportPreset." + key))}</label>
       <input id="${id}" class="ds-text-input" ${attributes}>`;
-    const side = `type="number" min="1" max="8192" placeholder="${escapeHTML(t("ExportPreset.Any"))}"`;
+    const side = `type="number" min="1" max="${MAX_SIDE}" placeholder="${escapeHTML(t("ExportPreset.Any"))}"`;
     const backdrop = this.sheet(`<form class="ds-sheet" role="dialog" aria-labelledby="preset-title">
       <div class="ds-sheet__body"><h2 id="preset-title" class="ds-sheet__title">${escapeHTML(t("ExportPreset.New"))}</h2>
       <div class="ds-form app__new-form">
@@ -672,7 +680,7 @@ export class EaselWindow {
       event.preventDefault();
       if (!title.value.trim()) { title.focus(); return; }
       const key = "custom-" + Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2, "0")).join("");
-      if (save([key, input("width").valueAsNumber || 8192, input("height").valueAsNumber || 8192,
+      if (save([key, input("width").valueAsNumber || MAX_SIDE, input("height").valueAsNumber || MAX_SIDE,
         quality.disabled ? 0 : quality.valueAsNumber, title.value.trim()])) dismissSheet(backdrop);
     };
   }
@@ -682,7 +690,7 @@ export class EaselWindow {
     if (doc == null || this.saving) return;
     const presets = [
       ["Web", 1600, 1600, 80], ["Thumbnail", 400, 400, 75], ["Social", 1080, 1350, 90],
-      ["AppStore", 1320, 2868, 0], ["FullPNG", 8192, 8192, 0],
+      ["AppStore", 1320, 2868, 0], ["FullPNG", MAX_SIDE, MAX_SIDE, 0],
     ];
     let selected = ["Web", "Thumbnail"];
     try {
@@ -690,7 +698,7 @@ export class EaselWindow {
       if (Array.isArray(previous)) selected = previous;
     } catch {}
     const storageKey = "easel.customExports";
-    const validSide = n => Number.isInteger(n) && n >= 1 && n <= 8192;
+    const validSide = n => Number.isInteger(n) && n >= 1 && n <= MAX_SIDE;
     let custom = [];
     try {
       const saved = JSON.parse(localStorage.getItem(storageKey));
@@ -723,7 +731,7 @@ export class EaselWindow {
     const addRow = ([key, w, h, q, title], checked) => {
       const row = document.createElement("p");
       const label = title ?? t("ExportPreset." + key);
-      const size = w === 8192 && h === 8192 ? "" : " " + w + " × " + h;
+      const size = w === MAX_SIDE && h === MAX_SIDE ? "" : " " + w + " × " + h;
       row.innerHTML = `<label><input type="checkbox" name="${key}" ${checked ? "checked" : ""}>
         ${escapeHTML(label)} · ${q ? "JPEG " + q + "%" : "PNG"}${size}</label>`;
       if (title) {
@@ -1210,8 +1218,8 @@ export class EaselWindow {
     if (doc === null || (!expand && !this.info.selection)) return;
     const host = "http://127.0.0.1:7860";
     const dimension = (key, label) => `<label>${escapeHTML(t(label))}
-      <input class="ds-text-input ds-numeric" type="number" name="${key}" min="${this.info[key]}" max="8192"
-        value="${Math.min(8192, Math.ceil(this.info[key] * 1.25))}" required></label>`;
+      <input class="ds-text-input ds-numeric" type="number" name="${key}" min="${this.info[key]}" max="${MAX_SIDE}"
+        value="${Math.min(MAX_SIDE, Math.ceil(this.info[key] * 1.25))}" required></label>`;
     const backdrop = this.sheet(`
       <form class="ds-sheet" role="dialog" aria-labelledby="generate-title">
         <div class="ds-sheet__body app__generation">

@@ -4,6 +4,7 @@ import Foundation
 enum SuperResolution {
     static func enlarge(_ source: LayerImage) throws -> LayerImage {
         guard source.width <= Bitmap.maximumDimension / 2, source.height <= Bitmap.maximumDimension / 2,
+              source.width * source.height <= Bitmap.maximumPixels / 4,
               let pixels = Bitmap.pixels(of: source.cgImage) else { throw ImageCodec.Failure.unwritable }
         let width = pixels.width, height = pixels.height
         let input = pixels.bytes
@@ -55,10 +56,11 @@ enum SuperResolution {
 extension Composition {
     package var canEnlarge: Bool {
         let side = Double(Bitmap.maximumDimension / 2)
-        guard size.width <= side, size.height <= side else { return false }
+        guard size.width <= side, size.height <= side, size.width * size.height <= Double(Bitmap.maximumPixels / 4) else { return false }
         var pixels = 0
         for layer in layers where layer.canResample {
-            guard layer.image.width <= Int(side), layer.image.height <= Int(side) else { return false }
+            guard layer.image.width <= Int(side), layer.image.height <= Int(side),
+                  layer.image.width * layer.image.height <= Bitmap.maximumPixels / 4 else { return false }
             let images = 1 + (layer.mask == nil ? 0 : 1) + (layer.filterMask == nil ? 0 : 1)
             pixels += layer.image.width * layer.image.height * images
             if pixels > 24_000_000 { return false }

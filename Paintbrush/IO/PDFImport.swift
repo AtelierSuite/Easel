@@ -58,7 +58,7 @@ package enum PDFImport {
             picture.size.width = max(picture.size.width, rect.maxX)
             picture.size.height = max(picture.size.height, rect.maxY)
             guard remainingPixels >= 0, rect.maxY <= Double(Bitmap.maximumDimension),
-                  picture.size.width * picture.size.height <= 96_000_000,
+                  Bitmap.fits(picture.size),
                   picture.layers.count + drawing.layers.count <= 512 else { throw unsupported }
             let title = "PDF \(index + 1)"
             var group = LayerGroup(name: title)
@@ -87,8 +87,7 @@ package enum PDFImport {
         let box = try file.resolve(page["/CropBox"] ?? page["/MediaBox"]).items.compactMap(\.number)
         guard box.count == 4, box.allSatisfy({ abs($0) <= 1000000 }) else { throw invalid }
         let size = CGSize(width: ceil(box[2] - box[0]), height: ceil(box[3] - box[1]))
-        let limit = Double(Bitmap.maximumDimension)
-        guard (1...limit).contains(size.width), (1...limit).contains(size.height) else { throw unsupported }
+        guard Bitmap.fits(size) else { throw unsupported }
         var drawing = Drawing(canvas: size, state: State(matrix: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: -box[0], ty: box[3])))
         drawing.pixelBudget = pixels
         drawing.operations = operations
@@ -759,7 +758,7 @@ extension PDFImport {
         mutating func flush() throws {
             guard !paths.isEmpty else { return }
             let bounds = VectorContent(paths: paths).bounds.integral
-            guard !bounds.isNull, bounds.width <= 8192, bounds.height <= 8192 else { throw unsupported }
+            guard !bounds.isNull, Bitmap.fits(bounds.integral.size) else { throw unsupported }
             pixelBudget -= bounds.width * bounds.height
             guard pixelBudget >= 0, layers.count < 512 else { throw unsupported }
             layers.append(.vector(paths, name: "PDF \(layers.count + 1)"))
@@ -952,7 +951,7 @@ extension PDFImport {
                 return
             }
             guard let width = header["/Width"]?.number, let height = header["/Height"]?.number,
-                  (1...8192).contains(width), (1...8192).contains(height) else { throw unsupported }
+                  Bitmap.fits(CGSize(width: width, height: height)) else { throw unsupported }
             try flush()
             let (info, rgb) = try file.stream(ref, limit: 3 * Int(width) * Int(height))
             guard info["/Subtype"]?.name == "/Image", info["/ColorSpace"]?.name == "/DeviceRGB",

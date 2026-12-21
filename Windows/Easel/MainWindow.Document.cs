@@ -257,10 +257,24 @@ public sealed partial class MainWindow
         if (folder != null) await ConfirmDiscard(() => Open(folder.Path));
     }
 
+    static void ValidateCanvas(ContentDialog dialog, StackPanel stack, NumberBox width, NumberBox height)
+    {
+        var warning = new TextBlock { Text = $"≤ {CanvasLimits.Pixels:N0} {Loc.T("ImageSize.Pixels")}" };
+        stack.Children.Add(warning);
+        void Validate()
+        {
+            dialog.IsPrimaryButtonEnabled = CanvasLimits.Fits(width.Value, height.Value);
+            warning.Visibility = dialog.IsPrimaryButtonEnabled ? Visibility.Collapsed : Visibility.Visible;
+        }
+        width.ValueChanged += (_, _) => Validate();
+        height.ValueChanged += (_, _) => Validate();
+        Validate();
+    }
+
     async Task NewImage()
     {
-        var width = new NumberBox { Header = Loc.T("ImageSize.Width"), Value = 2048, Minimum = 1, Maximum = 8192, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
-        var height = new NumberBox { Header = Loc.T("ImageSize.Height"), Value = 1536, Minimum = 1, Maximum = 8192, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
+        var width = new NumberBox { Header = Loc.T("ImageSize.Width"), Value = 2048, Minimum = 1, Maximum = CanvasLimits.Side, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
+        var height = new NumberBox { Header = Loc.T("ImageSize.Height"), Value = 1536, Minimum = 1, Maximum = CanvasLimits.Side, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
         var transparent = new CheckBox { Content = Loc.T("Web.New.Background") };
         var stack = new StackPanel { Spacing = 12, MinWidth = 280 };
         stack.Children.Add(width);
@@ -271,7 +285,8 @@ public sealed partial class MainWindow
             Title = Loc.T("Web.New.Title"), Content = stack, PrimaryButtonText = Loc.T("Web.New.Create"), CloseButtonText = Loc.T("Common.Cancel"),
             DefaultButton = ContentDialogButton.Primary, XamlRoot = Root.XamlRoot,
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary || !double.IsFinite(width.Value) || !double.IsFinite(height.Value)) return;
+        ValidateCanvas(dialog, stack, width, height);
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary || !CanvasLimits.Fits(width.Value, height.Value)) return;
         var fill = transparent.IsChecked == true ? new JsonArray(0, 0, 0, 0) : new JsonArray(1, 1, 1, 1);
         await ConfirmDiscard(() => Load(() => engine.Call("new", new JsonObject { ["width"] = width.Value, ["height"] = height.Value, ["fill"] = fill }), Loc.T("Export.DefaultName"), null));
     }
@@ -291,8 +306,8 @@ public sealed partial class MainWindow
         NumberBox Dimension(string key, string title)
         {
             var original = info.GetProperty(key).GetInt32();
-            var input = new NumberBox { Header = Loc.T(title), Minimum = original, Maximum = 8192,
-                Value = Math.Min(8192, Math.Ceiling(original * 1.25)), SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
+            var input = new NumberBox { Header = Loc.T(title), Minimum = original, Maximum = CanvasLimits.Side,
+                Value = Math.Min(CanvasLimits.Side, Math.Ceiling(original * 1.25)), SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
             if (expand) fields.Children.Add(input);
             return input;
         }
@@ -373,8 +388,8 @@ public sealed partial class MainWindow
     async Task ImageSize(bool resizeCanvas = false)
     {
         if (Info is not { } info) return;
-        var width = new NumberBox { Header = Loc.T("ImageSize.Width"), Value = info.GetProperty("width").GetDouble(), Minimum = 1, Maximum = 8192, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
-        var height = new NumberBox { Header = Loc.T("ImageSize.Height"), Value = info.GetProperty("height").GetDouble(), Minimum = 1, Maximum = 8192, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
+        var width = new NumberBox { Header = Loc.T("ImageSize.Width"), Value = info.GetProperty("width").GetDouble(), Minimum = 1, Maximum = CanvasLimits.Side, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
+        var height = new NumberBox { Header = Loc.T("ImageSize.Height"), Value = info.GetProperty("height").GetDouble(), Minimum = 1, Maximum = CanvasLimits.Side, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
         var stack = new StackPanel { Spacing = 12, MinWidth = 280 };
         stack.Children.Add(width);
         stack.Children.Add(height);
@@ -385,7 +400,8 @@ public sealed partial class MainWindow
             Title = Loc.T(resizeCanvas ? "Panel.ImageSize.Title" : "Windows.ImageSize"), Content = stack, PrimaryButtonText = Loc.T("Common.OK"), CloseButtonText = Loc.T("Common.Cancel"),
             DefaultButton = ContentDialogButton.Primary, XamlRoot = Root.XamlRoot,
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary || !double.IsFinite(width.Value) || !double.IsFinite(height.Value)) return;
+        ValidateCanvas(dialog, stack, width, height);
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary || !CanvasLimits.Fits(width.Value, height.Value)) return;
         await Edit("resize", new JsonObject { ["canvas"] = resizeCanvas, ["extend"] = extend.IsChecked == true, ["width"] = width.Value, ["height"] = height.Value }, all: true);
     }
 
@@ -476,7 +492,7 @@ public sealed partial class MainWindow
     async Task<ExportPreset?> NewExportPreset()
     {
         var name = new TextBox { Header = Loc.T("ExportPreset.Name"), MaxLength = 60 };
-        NumberBox Side(string key) => new() { Header = Loc.T(key), Minimum = 1, Maximum = 8192,
+        NumberBox Side(string key) => new() { Header = Loc.T(key), Minimum = 1, Maximum = CanvasLimits.Side,
             PlaceholderText = Loc.T("ExportPreset.Any"), Width = 150 };
         var width = Side("ExportPreset.MaxWidth");
         var height = Side("ExportPreset.MaxHeight");
@@ -489,7 +505,7 @@ public sealed partial class MainWindow
             CloseButtonText = Loc.T("Common.Cancel"), IsPrimaryButtonEnabled = false };
         name.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(name.Text);
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return null;
-        static int Limit(NumberBox box) => double.IsFinite(box.Value) ? (int)Math.Round(box.Value) : 8192;
+        static int Limit(NumberBox box) => double.IsFinite(box.Value) ? (int)Math.Round(box.Value) : CanvasLimits.Side;
         return new ExportPreset(Guid.NewGuid().ToString("N"), Limit(width), Limit(height),
             format.SelectedIndex == 0 ? (int)qualitySlider.Value : 0, name.Text.Trim());
     }
@@ -537,7 +553,7 @@ public sealed partial class MainWindow
         void AddRow(ExportPreset preset)
         {
             var format = preset.Quality == 0 ? "PNG" : $"JPEG {preset.Quality}%";
-            var size = preset.Width == 8192 && preset.Height == 8192 ? "" : $" {preset.Width} × {preset.Height}";
+            var size = preset.Width == CanvasLimits.Side && preset.Height == CanvasLimits.Side ? "" : $" {preset.Width} × {preset.Height}";
             var title = preset.Name ?? Loc.T("ExportPreset." + preset.Key);
             var check = new CheckBox { IsChecked = selected.Contains(preset.Key), MaxWidth = 245,
                 Content = new TextBlock { Text = title + " · " + format + size, TextWrapping = TextWrapping.Wrap } };

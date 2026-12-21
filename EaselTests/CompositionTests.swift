@@ -5,6 +5,32 @@ import Testing
 
 @Suite("Composition")
 struct CompositionTests {
+    @Test func panoramaLimitsAndRoundTrips() throws {
+        #expect(Bitmap.fits(width: 8192, height: 8192))
+        #expect(Bitmap.fits(width: 30000, height: 2236))
+        #expect(!Bitmap.fits(width: 30000, height: 2237))
+        #expect(!Bitmap.fits(width: 30001, height: 1))
+        #expect(!Bitmap.fits(width: Int.max, height: Int.max))
+        for size in [CGSize(width: 30000, height: 3), CGSize(width: 3, height: 30000)] {
+            var picture = Composition.blank(size: size, fill: .white)
+            picture.resizeCanvas(to: CGSize(width: 30000, height: 30000), extend: true)
+            #expect(picture.size == size)
+            let copy = try CompositionArchive.composition(fromZip: CompositionArchive.zipped(picture))
+            #expect(copy.size == size)
+            for large in [false, true] {
+                let restored = try PSDReader.composition(from: PSDWriter.data(for: copy, large: large))
+                #expect(restored.size == size)
+                let image = CompositionRenderer.render(restored)
+                #expect(TestImages.pixel(image, x: Int(size.width) - 1, y: Int(size.height) - 1).alpha == 255)
+            }
+        }
+        for width in stride(from: 8193, through: 34000, by: 109) {
+            let source = CGSize(width: width, height: 9200)
+            let scale = Bitmap.fittingScale(source)
+            #expect(Bitmap.fits(CGSize(width: ceil(source.width * scale), height: ceil(source.height * scale))))
+        }
+    }
+
     @Test func cleanMaskCopiesInteriorColorWithoutChangingAlphaOrCrossingHoles() throws {
         var document = Composition.blank(size: CGSize(width: 4, height: 1))
         let pixels = PixelBuffer(width: 4, height: 1, bytes: [255, 0, 0, 255, 0, 128, 0, 128, 0, 0, 0, 0, 0, 0, 255, 255])
@@ -46,7 +72,9 @@ struct CompositionTests {
         #expect(pixels.color(x: 1, y: 5).alpha == 255)
         #expect(pixels.color(x: 21, y: 5).alpha == 0)
         #expect(stride(from: 0, to: pixels.bytes.count, by: 4).allSatisfy { pixels.bytes[$0] <= pixels.bytes[$0 + 3] })
-        #expect(!Composition(size: CGSize(width: 4097, height: 1), layers: document.layers).canEnlarge)
+        #expect(Composition(size: CGSize(width: 15000, height: 1), layers: document.layers).canEnlarge)
+        #expect(!Composition(size: CGSize(width: 15001, height: 1), layers: document.layers).canEnlarge)
+        #expect(!Composition(size: CGSize(width: 4097, height: 4096), layers: document.layers).canEnlarge)
     }
 
     @Test func blankDocumentIsOneUntouchedTransparentLayer() {

@@ -590,7 +590,7 @@ package enum PSDWriter {
         let origin = CGPoint(x: own.minX.rounded(), y: own.minY.rounded())
         guard abs(own.minX - origin.x) < 0.001, abs(own.minY - origin.y) < 0.001 else { return canvas }
         let frame = canvas.union(CGRect(origin: origin, size: own.size))
-        guard frame.width <= Double(Bitmap.maximumDimension), frame.height <= Double(Bitmap.maximumDimension) else { return canvas }
+        guard Bitmap.fits(frame.size) else { return canvas }
         return frame
     }
 

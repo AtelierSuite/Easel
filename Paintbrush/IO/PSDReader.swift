@@ -40,7 +40,7 @@ package enum PSDReader {
         let width = Int(try reader.uint32())
         let depth = Int(try reader.uint16())
         let mode = ColorMode(rawValue: Int(try reader.uint16())) ?? .unsupported
-        guard width > 0, height > 0, [1, 8, 16, 32].contains(depth), mode != .unsupported else {
+        guard fitsBitmap(width: width, height: height), [1, 8, 16, 32].contains(depth), mode != .unsupported else {
             throw Failure.unsupported
         }
         let canvas = CGSize(width: width, height: height)
@@ -876,7 +876,7 @@ package enum PSDReader {
         _ reader: inout BigEndianReader, width: Int, height: Int, channels: Int, format: PixelFormat, isLarge: Bool,
         transparency: Bool, native: inout PrecisionRaster?, savedChannels: inout [SavedChannel]
     ) throws -> CGImage? {
-        guard width <= Bitmap.maximumDimension, height <= Bitmap.maximumDimension, reader.remaining >= 2 else { return nil }
+        guard fitsBitmap(width: width, height: height), reader.remaining >= 2 else { return nil }
         let compression = try reader.uint16()
         let rowBytes = format.depth == 1 ? (width + 7) / 8 : width * format.bytesPerSample
         var planes: [Int: [UInt8]] = [:]
@@ -1232,7 +1232,7 @@ package enum PSDReader {
     /// would ask for more memory than a damaged file deserves, and their
     /// product could overflow.
     package static func fitsBitmap(width: Int, height: Int) -> Bool {
-        (1...Bitmap.maximumDimension).contains(width) && (1...Bitmap.maximumDimension).contains(height)
+        Bitmap.fits(width: width, height: height)
     }
 
     package static func blendMode(_ key: String) -> LayerBlendMode {

@@ -20,8 +20,7 @@ struct RecordedSelection: Codable, Equatable, Sendable {
     }
 
     func selection(from canvas: CGSize, to size: CGSize) -> Selection? {
-        let limit = Double(Bitmap.maximumDimension)
-        guard (1...limit).contains(canvas.width), (1...limit).contains(canvas.height) else { return nil }
+        guard Bitmap.fits(canvas), Bitmap.fits(size) else { return nil }
         let transform = CGAffineTransform(scaleX: size.width / canvas.width, y: size.height / canvas.height)
         let shape: Selection.Shape
         switch clip {
@@ -52,8 +51,7 @@ package struct RecordedFill: Codable, Equatable, Sendable {
     let clip: RecordedSelection?
 
     func apply(to layer: inout Layer, canvas size: CGSize) {
-        let limit = Double(Bitmap.maximumDimension)
-        guard (1...limit).contains(canvas.width), (1...limit).contains(canvas.height) else { return }
+        guard Bitmap.fits(canvas), Bitmap.fits(size) else { return }
         let selection = clip?.selection(from: canvas, to: size)
         guard clip == nil || selection != nil else { return }
         let scale = CGAffineTransform(scaleX: size.width / canvas.width, y: size.height / canvas.height)

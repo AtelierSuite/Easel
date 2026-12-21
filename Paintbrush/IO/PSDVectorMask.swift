@@ -122,7 +122,7 @@ package enum PSDVectorMask {
         path.strokeStyle = style
         path.stroke = ink.withAlpha(opacity / 100)
         path.strokeWidth = width
-        guard path.bounds.width <= Double(Bitmap.maximumDimension), path.bounds.height <= Double(Bitmap.maximumDimension) else { return nil }
+        guard Bitmap.fits(path.bounds.integral.size) else { return nil }
         return path
     }
 
@@ -322,7 +322,7 @@ package enum PSDVectorMask {
         contours.append(nodes)
         let path = VectorPath(nodes: contours[0], isClosed: closed,
                               extraContours: contours.count > 1 ? Array(contours.dropFirst()) : nil, fill: color, strokeWidth: 0)
-        guard path.bounds.width <= Double(Bitmap.maximumDimension), path.bounds.height <= Double(Bitmap.maximumDimension) else { return nil }
+        guard Bitmap.fits(path.bounds.integral.size) else { return nil }
         return path
     }
 

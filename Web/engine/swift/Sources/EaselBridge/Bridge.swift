@@ -74,6 +74,7 @@ final class Bridge {
         case "new":
             let width = try dimension(request["width"] as? Double ?? 2048)
             let height = try dimension(request["height"] as? Double ?? 1536)
+            guard Bitmap.fits(width: Int(width), height: Int(height)) else { throw Failure(message: "Canvas exceeds 67,108,864 pixels") }
             let fill = (request["fill"] as? [Double]).flatMap { $0.count == 4 ? RGBAColor(red: $0[0], green: $0[1], blue: $0[2], alpha: $0[3]) : nil } ?? RGBAColor.white
             return add(Composition.blank(size: CGSize(width: width, height: height), fill: fill))
 
@@ -126,7 +127,7 @@ final class Bridge {
             let composition = try document(request)
             guard let board = composition.artboards.first(where: { $0.id.uuidString == request["id"] as? String }),
                   board.rect.width > 0, board.rect.height > 0,
-                  board.rect.width <= 8192, board.rect.height <= 8192 else { throw Failure(message: "Invalid artboard") }
+                  Bitmap.fits(board.rect.size) else { throw Failure(message: "Invalid artboard") }
             output = try ImageCodec.encode(composition.render(board), as: .png)
             return [:]
 
@@ -382,6 +383,7 @@ final class Bridge {
         case "resize":
             let documentID = try id(request)
             let size = try CGSize(width: dimension(request["width"] as? Double ?? 0), height: dimension(request["height"] as? Double ?? 0))
+            guard Bitmap.fits(size) else { throw Failure(message: "Canvas exceeds 67,108,864 pixels") }
             let result = try edit(request) { composition in
                 if request["canvas"] as? Bool == true { composition.resizeCanvas(to: size, extend: request["extend"] as? Bool == true) } else { composition.resizeImage(to: size) }
             }

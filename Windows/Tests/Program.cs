@@ -1,6 +1,11 @@
 using System.IO.Compression;
 using Easel;
 
+if (!CanvasLimits.Fits(30000, 2236) || !CanvasLimits.Fits(3, 30000) || CanvasLimits.Fits(30000, 2237)
+    || CanvasLimits.Fits(1, 30001) || CanvasLimits.Fits(double.NaN, 1)
+    || ExportPreset.Defaults.Single(p => p.Key == "FullPNG").Scale(30000, 3) != 1)
+    throw new Exception("Unexpected canvas limits");
+
 static byte[] Archive(params (string Path, string Text)[] entries)
 {
     using var data = new MemoryStream();
