@@ -561,7 +561,7 @@ package enum PSDWriter {
     // MARK: - Pixels
 
     /// An image's pixels in the colour space the file is written in.
-    private static func pixels(of image: CGImage, in space: CGColorSpace) -> PixelBuffer? {
+    static func pixels(of image: CGImage, in space: CGColorSpace) -> PixelBuffer? {
         guard space !== Bitmap.colorSpace else { return Bitmap.pixels(of: image) }
         let width = image.width, height = image.height
         var data = [UInt8](repeating: 0, count: width * height * 4)

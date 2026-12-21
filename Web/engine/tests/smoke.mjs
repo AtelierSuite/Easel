@@ -1421,6 +1421,19 @@ await test("exposure and per-channel edits retain native depth, grayscale and CM
     const base = sample(input, 40);
     const adjusted = mode === 4 ? 2 * base - (2 ** depth - 1) : 2 * base;
     assert.ok(Math.abs(sample(merged, offset) - (base + adjusted) / 2) <= 0.51);
+    const preview = call({ op: "export", doc, format: "png", snapshot: true }).payload;
+    const mixed = call({ op: "layers", doc, layer, action: "addImage", name: "Preview.png" }, preview).response;
+    const added = mixed.rows.find(row => !row.precision);
+    call({ op: "update", doc, id: added.id, visible: false });
+    for (const format of ["psd", "psb"]) {
+      const output = Buffer.from(call({ op: "export", doc, format, snapshot: true }).payload);
+      assert.deepEqual(output.subarray(22, 26), input.subarray(22, 26));
+      assert.deepEqual(output.subarray(offset - stack.length), merged.subarray(offset));
+      const reopened = call({ op: "open", name: "mixed." + format }, output).response;
+      assert.equal(reopened.rows.length, 3);
+      assert.ok(reopened.rows.every(row => row.precision === rows[0].precision));
+      call({ op: "close", doc: reopened.doc });
+    }
     call({ op: "close", doc: roundTrip.doc });
     for (const id of [doc, copy.doc]) call({ op: "close", doc: id });
   }

@@ -281,6 +281,43 @@ struct PSDWriterTests {
         #expect(hidden.suffix(4) == Data([128, 0, 255, 255]))
     }
 
+    @Test(arguments: [16, 32], [false, true])
+    func mixedPixelDepthsKeepSourceSamples(depth: Int, large: Bool) throws {
+        let size = CGSize(width: 1, height: 1)
+        let exact = Data(depth == 16 ? [64, 3] : [63, 192, 0, 1])
+        let raster = PrecisionRaster(mode: 3, depth: depth, planes: Array(repeating: exact, count: 3), profile: nil)
+        let native = Layer(name: "HDR", image: LayerImage(Bitmap.solid(size: size, color: .white), precision: raster), canvasSize: size)
+        let pixel = try #require(PixelBuffer(width: 1, height: 1, bytes: [64, 0, 128, 128]).makeImage())
+        let added = Layer(name: "Added", image: LayerImage(pixel), canvasSize: size)
+        for layers in [[added, native], [native, added]] {
+            let file = try PSDWriter.data(for: Composition(size: size, layers: layers), large: large)
+            let copy = try PSDReader.composition(from: file)
+            let unchanged = try #require(copy.layers.first { $0.name == "HDR" }?.image.precision)
+            #expect(unchanged.planes[0] == exact)
+            let converted = try #require(copy.layers.first { $0.name == "Added" }?.image.precision)
+            #expect(converted.depth == depth)
+            let red = converted.sample(Array(converted.planes[0]), 0)
+            #expect(abs(red - (depth == 32 ? pow(0.5, 2.2) : 0.5)) < 0.00001)
+            #expect(abs(converted.sample(Array(converted.planes[3]), 0) - 128.0 / 255) < 0.00001)
+        }
+    }
+
+    @Test func promoteColorAndAlphaSeparately() throws {
+        let size = CGSize(width: 1, height: 1)
+        func layer(_ depth: Int, _ value: Data) -> Layer {
+            let raster = PrecisionRaster(mode: 3, depth: depth, planes: Array(repeating: value, count: 4), profile: nil)
+            return Layer(name: "Source", image: LayerImage(Bitmap.solid(size: size, color: .white), precision: raster), canvasSize: size)
+        }
+        let base = layer(16, Data([128, 1]))
+        let hdr = layer(32, Data([63, 128, 0, 0]))
+        let stack = try #require(PrecisionStack(Composition(size: size, layers: [base, hdr])))
+        let planes = try #require(stack.entries[base.id]?.planes)
+        let unit = 32769.0 / 65535
+        #expect(stack.format.depth == 32)
+        #expect(abs(stack.format.sample(planes[0], 0) - pow(unit, 2.2)) < 0.0000001)
+        #expect(abs(stack.format.sample(planes[3], 0) - unit) < 0.0000001)
+    }
+
     @Test func brushCompositesNativeValuesAndErasesOnlyAlpha() throws {
         let plane = Data(Array(repeating: [UInt8(0x40), 1], count: 400).flatMap { $0 })
         let source = PrecisionRaster(mode: 3, depth: 16, planes: [plane, plane, plane], profile: nil)

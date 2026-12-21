@@ -105,41 +105,40 @@ struct PrecisionStack {
     let groupMasks: [UUID: [UInt8]]
 
     init?(_ composition: Composition) {
-        guard let first = composition.layers.first?.image.precision,
+        guard let first = composition.layers.compactMap({ $0.image.precision }).max(by: { $0.depth < $1.depth }),
               composition.groups.allSatisfy({ Self.supports($0.blendMode ?? .normal) }),
               composition.channels.count + first.mode + 1 <= 56 else { return nil }
         var layers: [UUID: Entry] = [:]
         for layer in composition.layers {
             let image = layer.image
-            guard let source = image.precision, source.mode == first.mode, source.depth == first.depth,
-                  source.profile == first.profile, source.matches(width: image.width, height: image.height),
-                  layer.vector == nil, layer.text == nil, layer.adjustment == nil, layer.smartObject == nil,
+            guard layer.vector == nil, layer.text == nil, layer.adjustment == nil, layer.smartObject == nil,
                   layer.missingLink == nil, layer.filters.isEmpty, layer.effects.isEmpty,
-                  Self.supports(layer.blendMode), let placement = PrecisionPlacement(layer) else { return nil }
+                  Self.supports(layer.blendMode), let placement = PrecisionPlacement(layer),
+                  let planes = Self.planes(image, format: first) else { return nil }
             var mask: [UInt8]?
             if let value = layer.mask {
                 guard value.image.size == image.size, let pixels = Bitmap.pixels(of: value.image.cgImage) else { return nil }
-                if let retained = value.image.precision, retained.depth == source.depth, retained.mode == 1,
+                if let retained = value.image.precision, retained.depth <= first.depth, retained.mode == 1,
                    retained.matches(width: image.width, height: image.height) {
-                    mask = Array(retained.planes[0])
+                    mask = Self.promote(Array(retained.planes[0]), from: retained, to: first, color: false)
                 } else {
                     let alpha = stride(from: 3, to: pixels.bytes.count, by: 4).map { pixels.bytes[$0] }
-                    mask = Self.expanded(alpha, format: source)
+                    mask = Self.expanded(alpha, format: first)
                 }
             }
-            let placed = placement.render(source, planes: source.developed(), mask: mask)
+            let placed = placement.render(first, planes: planes, mask: mask)
             layers[layer.id] = Entry(layer: layer, rect: placement.rect, planes: placed.planes, mask: placed.mask)
         }
         var masks: [UUID: [UInt8]] = [:]
         for group in composition.groups {
             guard let mask = group.mask else { continue }
-            if let retained = mask.image.precision, retained.depth == first.depth, retained.mode == 1,
+            if let retained = mask.image.precision, retained.depth <= first.depth, retained.mode == 1,
                retained.matches(width: mask.image.width, height: mask.image.height) {
                 var layer = Layer(name: group.name, image: mask.image, canvasSize: composition.size)
                 layer.transform = mask.transform
                 guard let placement = PrecisionPlacement(layer, frame: CGRect(origin: .zero, size: composition.size)) else { return nil }
-                let plane = Array(retained.planes[0])
-                masks[group.id] = placement.render(retained, planes: [plane], mask: nil, singlePlane: true).planes[0]
+                let plane = Self.promote(Array(retained.planes[0]), from: retained, to: first, color: false)
+                masks[group.id] = placement.render(first, planes: [plane], mask: nil, singlePlane: true).planes[0]
             } else {
                 guard let pixels = Bitmap.pixels(of: mask.canvasImage(size: composition.size)) else { return nil }
                 let alpha = stride(from: 3, to: pixels.bytes.count, by: 4).map { pixels.bytes[$0] }
@@ -149,6 +148,52 @@ struct PrecisionStack {
         groupMasks = masks
         format = first
         entries = layers
+    }
+
+    private static func promote(_ plane: [UInt8], from source: PrecisionRaster, to format: PrecisionRaster, color: Bool) -> [UInt8] {
+        guard source.depth != format.depth else { return plane }
+        let count = plane.count / (source.depth / 8)
+        var result = [UInt8](repeating: 0, count: count * (format.depth / 8))
+        for i in 0..<count {
+            let value = source.sample(plane, i)
+            format.store(color && format.depth == 32 ? pow(value, 2.2) : value, in: &result, at: i)
+        }
+        return result
+    }
+
+    private static func planes(_ image: LayerImage, format: PrecisionRaster) -> [[UInt8]]? {
+        if let source = image.precision {
+            guard source.mode == format.mode, source.profile == format.profile,
+                  source.matches(width: image.width, height: image.height) else { return nil }
+            let planes = source.developed()
+            guard source.depth != format.depth else { return planes }
+            return planes.enumerated().map { promote($1, from: source, to: format, color: $0 < format.mode) }
+        }
+        var space = Bitmap.colorSpace
+        if let profile = format.profile {
+            guard format.mode == 3, let rgb = CGColorSpace(iccData: profile as CFData) else { return nil }
+            space = rgb
+        }
+        guard let pixels = PSDWriter.pixels(of: image.cgImage, in: space) else { return nil }
+        let count = image.width * image.height
+        var planes = [[UInt8]](repeating: [UInt8](repeating: 0, count: count * (format.depth / 8)), count: format.mode + 1)
+        for i in 0..<count {
+            let alpha = Double(pixels.bytes[i * 4 + 3])
+            guard alpha > 0 else { continue }
+            let red = min(1, Double(pixels.bytes[i * 4]) / alpha)
+            let green = min(1, Double(pixels.bytes[i * 4 + 1]) / alpha)
+            let blue = min(1, Double(pixels.bytes[i * 4 + 2]) / alpha)
+            if format.mode == 1, red != green || red != blue { return nil }
+            let rgb = SIMD3(red, green, blue)
+            let paper = format.mode == 4 ? max(red, green, blue) : 1
+            for channel in 0..<min(3, format.mode) {
+                let value = paper > 0 ? rgb[channel] / paper : 1
+                format.store(format.depth == 32 ? pow(value, 2.2) : value, in: &planes[channel], at: i)
+            }
+            if format.mode == 4 { format.store(paper, in: &planes[3], at: i) }
+            format.store(alpha / 255, in: &planes[format.mode], at: i)
+        }
+        return planes
     }
 
     func expanded(_ bytes: [UInt8]) -> [UInt8] { Self.expanded(bytes, format: format) }
