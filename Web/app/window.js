@@ -4,7 +4,7 @@
 import { attachMenuBar, attachToolbarOverflow, openMenu } from "../design/menus.js";
 import { dismissSheet } from "../design/sheets.js";
 import { t, language } from "./i18n.js";
-import { chooseFile, choosePackage, droppedDocument, bytesForEngine, decodePicture, isPicture, picturesInside, readHandle, saveFile, savePackage, writePackage } from "./files.js";
+import { zip, chooseFile, choosePackage, droppedDocument, bytesForEngine, decodePicture, isPicture, picturesInside, readHandle, saveFile, savePackage, writePackage } from "./files.js";
 import * as storage from "./storage.js";
 import { Tools } from "./tools.js";
 import { GPUCanvas } from "./canvas.js";
@@ -256,6 +256,7 @@ export class EaselWindow {
 
   exportItems() {
     return [
+      { label: t("ExportPreset.Menu"), action: () => this.exportPresets() },
       { label: t("Export.Assets"), action: () => this.export("assets") },
       { label: t("Export.PNG"), action: () => this.export("png") },
       { label: t("Export.JPEG"), action: () => this.exportJPEG() },
@@ -608,6 +609,55 @@ export class EaselWindow {
       this.export("jpeg", { quality: chosen / 100 });
     });
     input.focus();
+  }
+
+  exportPresets() {
+    const doc = this.doc, info = this.info, name = this.name;
+    if (doc == null || this.saving) return;
+    const presets = [
+      ["Web", 1600, 1600, 80], ["Thumbnail", 400, 400, 75], ["Social", 1080, 1350, 90],
+      ["AppStore", 1320, 2868, 0], ["FullPNG", 8192, 8192, 0],
+    ];
+    let selected = ["Web", "Thumbnail"];
+    try {
+      const previous = JSON.parse(localStorage.getItem("easel.exports"));
+      if (Array.isArray(previous)) selected = previous;
+    } catch {}
+    const backdrop = this.sheet(`<form class="ds-sheet" role="dialog" aria-labelledby="batch-title">
+      <div class="ds-sheet__body"><h2 id="batch-title" class="ds-sheet__title">${escapeHTML(t("ExportPreset.Title"))}</h2>
+      ${presets.map(([key, w, h, q]) => `<p><label><input type="checkbox" name="${key}" ${selected.includes(key) ? "checked" : ""}>
+        ${escapeHTML(t("ExportPreset." + key))} · ${q ? "JPEG " + q + "%" : "PNG"} ${key === "FullPNG" ? "" : w + " × " + h}</label></p>`).join("")}</div>
+      <div class="ds-sheet__buttons"><button class="ds-button" type="button" data-cancel>${escapeHTML(t("Common.Cancel"))}</button>
+      <button class="ds-button ds-button--primary" type="submit">${escapeHTML(t("Menu.Export"))}</button></div></form>`);
+    const form = backdrop.querySelector("form");
+    const update = () => { form.querySelector("[type=submit]").disabled = !form.querySelector(":checked"); };
+    form.addEventListener("change", update);
+    update();
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const picked = presets.filter(([key]) => form.elements.namedItem(key).checked);
+      if (!picked.length || doc !== this.doc || this.saving) return;
+      dismissSheet(backdrop);
+      try { localStorage.setItem("easel.exports", JSON.stringify(picked.map(([key]) => key))); } catch {}
+      this.saving = true;
+      this.setBusy(t("Web.Exporting"));
+      try {
+        const entries = [];
+        for (const [key, w, h, q] of picked) {
+          const scale = Math.min(1, w / info.width, h / info.height);
+          const { payload } = await this.engine.call("export", { doc, snapshot: true, scale, format: q ? "jpeg" : "png",
+            quality: q / 100, background: q ? "white" : "transparent" });
+          entries.push({ path: key + (q ? ".jpg" : ".png"), bytes: new Uint8Array(payload) });
+        }
+        this.setBusy(null);
+        await saveFile(zip(entries), name + ".exports.zip", "application/zip");
+      } catch (error) {
+        if (error.name !== "AbortError") this.alert(t("Web.Error.Export %@", error.message));
+      } finally {
+        this.saving = false;
+        this.setBusy(null);
+      }
+    });
   }
 
   scheduleRecovery() {

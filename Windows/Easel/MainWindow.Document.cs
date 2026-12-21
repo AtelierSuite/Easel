@@ -345,6 +345,61 @@ public sealed partial class MainWindow
         return !dirty;
     }
 
+    async Task ExportPresets()
+    {
+        if (doc is not int id || Info is not { } info || writing) return;
+        var settings = Path.Combine(storage, "ExportPresets.txt");
+        var selected = new HashSet<string> { "Web", "Thumbnail" };
+        try { if (File.Exists(settings)) selected = new HashSet<string>(await File.ReadAllLinesAsync(settings)); }
+        catch (IOException) { }
+        var presets = new (string Key, int Width, int Height, int Quality)[]
+        {
+            ("Web", 1600, 1600, 80), ("Thumbnail", 400, 400, 75), ("Social", 1080, 1350, 90),
+            ("AppStore", 1320, 2868, 0), ("FullPNG", 8192, 8192, 0)
+        };
+        var form = new StackPanel { Spacing = 8 };
+        foreach (var preset in presets)
+        {
+            var format = preset.Quality == 0 ? "PNG" : $"JPEG {preset.Quality}%";
+            var size = preset.Key == "FullPNG" ? "" : $" {preset.Width} × {preset.Height}";
+            form.Children.Add(new CheckBox { IsChecked = selected.Contains(preset.Key), Tag = preset.Key,
+                Content = Loc.T("ExportPreset." + preset.Key) + " · " + format + size });
+        }
+        if (!await Confirm(Loc.T("ExportPreset.Title"), form, Loc.T("Menu.Export")) || doc != id) return;
+        selected = form.Children.OfType<CheckBox>().Where(c => c.IsChecked == true).Select(c => (string)c.Tag).ToHashSet();
+        if (selected.Count == 0) return;
+        var picker = Initialize(new FileSavePicker { SuggestedFileName = documentName + ".exports" });
+        picker.FileTypeChoices.Add("ZIP", [".zip"]);
+        var file = await picker.PickSaveFileAsync();
+        if (file == null || doc != id || writing) return;
+        writing = true;
+        try
+        {
+            var stamp = await Task.Run(() => DocumentStore.Stamp(file.Path));
+            var width = info.GetProperty("width").GetDouble();
+            var height = info.GetProperty("height").GetDouble();
+            using var bytes = new MemoryStream();
+            using (var zip = new ZipArchive(bytes, ZipArchiveMode.Create, true))
+            {
+                foreach (var preset in presets.Where(p => selected.Contains(p.Key)))
+                {
+                    bool jpeg = preset.Quality > 0;
+                    var result = await engine.Call("export", new JsonObject { ["doc"] = id, ["snapshot"] = true,
+                        ["scale"] = Math.Min(1, Math.Min(preset.Width / width, preset.Height / height)),
+                        ["format"] = jpeg ? "jpeg" : "png", ["quality"] = preset.Quality / 100.0,
+                        ["background"] = jpeg ? "white" : "transparent" });
+                    using var entry = zip.CreateEntry(preset.Key + (jpeg ? ".jpg" : ".png"), CompressionLevel.NoCompression).Open();
+                    await entry.WriteAsync(result.Payload ?? throw new InvalidDataException());
+                }
+            }
+            await Task.Run(() => DocumentStore.Write(file.Path, bytes.ToArray(), false, stamp));
+            Directory.CreateDirectory(storage);
+            await File.WriteAllLinesAsync(settings, selected);
+        }
+        catch (Exception error) { await Alert(error.Message); }
+        finally { writing = false; }
+    }
+
     async Task Export(string format)
     {
         if (doc == null) return;

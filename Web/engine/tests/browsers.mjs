@@ -34,6 +34,30 @@ try {
       await page.locator(".ds-sheet").waitFor({ state: "detached" });
       await page.evaluate(() => easel.load(() => easel.engine.call("new", { width: 160, height: 96 }), "Demo.easel.zip"));
       assert.equal(await page.evaluate(() => easel.name), "Demo");
+      await page.evaluate(() => easel.newImage("canvas"));
+      await page.locator("#extend").check();
+      await page.locator("#new-width").fill("200");
+      await page.locator(".ds-sheet [type=submit]").click();
+      await page.waitForFunction(() => easel.info.width === 200 && easel.info.rows.length === 2);
+      await page.evaluate(() => easel.perform("undo"));
+      await page.waitForFunction(() => easel.info.width === 160 && easel.info.rows.length === 1);
+      await page.evaluate(() => {
+        window.showSaveFilePicker = async () => ({
+          createWritable: async () => ({
+            write: async blob => { window.batchBytes = new Uint8Array(await blob.arrayBuffer()); },
+            close: async () => {},
+          }),
+        });
+        easel.exportPresets();
+      });
+      await page.locator(".ds-sheet [name=FullPNG]").check();
+      await page.locator(".ds-sheet [type=submit]").click();
+      await page.waitForFunction(() => window.batchBytes && !easel.saving);
+      assert.deepEqual(await page.evaluate(() => {
+        const text = new TextDecoder().decode(window.batchBytes);
+        delete window.showSaveFilePicker;
+        return ["Web.jpg", "Thumbnail.jpg", "FullPNG.png"].map(name => text.includes(name));
+      }), [true, true, true]);
       if (type === chromium) await page.evaluate(async () => {
         const { savePackage, choosePackage, writePackage } = await import("/app/files.js");
         const root = await navigator.storage.getDirectory();

@@ -242,6 +242,7 @@ public sealed partial class MainWindow : Window
 
     IEnumerable<MenuFlyoutItemBase> ExportItems()
     {
+        yield return Item(Loc.T("ExportPreset.Menu") + "…", () => _ = ExportPresets());
         foreach (var (key, format) in ExportFormats) yield return Item(Loc.T(key) + "…", () => _ = Export(format));
     }
 
