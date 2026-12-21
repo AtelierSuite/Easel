@@ -41,6 +41,7 @@ package enum CompositionArchive {
         package var swatches: [RGBAColor]?
         package var patterns: [PatternRecord]?
         package var layerComps: [LayerComp]?
+        package var channels: [SavedChannel]?
         package var artboards: [Artboard]?
         package var resolution: Double?
         /// What the Photoshop file it came from had beyond its layers, kept
@@ -257,6 +258,7 @@ package enum CompositionArchive {
             swatches: composition.swatches.isEmpty ? nil : composition.swatches,
             patterns: patterns.isEmpty ? nil : patterns,
             layerComps: composition.layerComps.isEmpty ? nil : composition.layerComps,
+            channels: composition.channels.isEmpty ? nil : composition.channels,
             artboards: composition.artboards.isEmpty ? nil : composition.artboards,
             resolution: composition.resolution,
             photoshopFile: photoshopFile
@@ -334,6 +336,9 @@ package enum CompositionArchive {
         composition.guides = manifest.guides ?? []
         composition.swatches = manifest.swatches ?? []
         composition.layerComps = manifest.layerComps ?? []
+        composition.channels = manifest.channels ?? []
+        guard composition.channels.allSatisfy({ $0.samples.count == Int(composition.size.width) * Int(composition.size.height) }),
+              Set(composition.channels.map(\.id)).count == composition.channels.count else { throw CocoaError(.fileReadCorruptFile) }
         composition.artboards = manifest.artboards ?? []
         composition.resolution = manifest.resolution
         composition.photoshop = manifest.photoshopFile.flatMap(read).flatMap {

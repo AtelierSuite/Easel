@@ -186,6 +186,7 @@ enum Arranging {
         let size = composition.size
         let made: Selection?
         switch request["shape"] as? String {
+        case "channel": made = composition.channelSelection(request["id"] as? String ?? "")
         case "all": return Selection(shape: .rectangle(composition.canvasRect))
         case "none": return nil
         case "invert":

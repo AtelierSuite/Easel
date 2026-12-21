@@ -22,6 +22,7 @@ package struct Composition: Equatable, Sendable {
     /// Saved arrangements of the layers; see `LayerComp`.
     package var layerComps: [LayerComp] = []
     /// Parts of the canvas exported as pictures of their own.
+    package var channels: [SavedChannel] = []
     package var artboards: [Artboard] = []
     /// Pixels per inch, when the file it came from said.
     package var resolution: Double?
@@ -260,6 +261,12 @@ package struct Composition: Equatable, Sendable {
     /// Changes the canvas, carrying layers and their placement with it.
     private mutating func transformCanvas(to newSize: CGSize, by transform: CGAffineTransform, rotation: Double = 0,
                                           flipX: Bool = false, flipY: Bool = false) {
+        channels = channels.map { channel in
+            var moved = channel
+            let mask = channel.selection(in: size)?.applying(transform, canvasSize: newSize)
+            moved.samples = Data(mask?.coverage(width: Int(newSize.width), height: Int(newSize.height)) ?? [UInt8](repeating: 0, count: Int(newSize.width) * Int(newSize.height)))
+            return moved
+        }
         size = newSize
         guides = guides.compactMap { $0.applying(transform, in: newSize) }
         artboards = artboards.compactMap { artboard in
@@ -444,6 +451,14 @@ package struct Composition: Equatable, Sendable {
                 transform: LayerTransform(position: CGPoint(x: newSize.width / 2, y: newSize.height / 2)),
                 isEnabled: mask.isEnabled
             )
+        }
+        for index in channels.indices {
+            if let mask = channels[index].selection(in: oldSize)?.mask(canvasSize: oldSize),
+               let pixels = Bitmap.pixels(of: flattened(mask.image(inverted: false))) {
+                channels[index].samples = Data(stride(from: 0, to: pixels.bytes.count, by: 4).map { pixels.bytes[$0] })
+            } else {
+                channels[index].samples = Data(count: Int(newSize.width * newSize.height))
+            }
         }
         size = newSize
         guides = []

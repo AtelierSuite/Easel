@@ -276,3 +276,31 @@ package enum MaskOutline {
         return outlines
     }
 }
+
+package struct SavedChannel: Codable, Equatable, Identifiable, Sendable {
+    package var id = UUID()
+    package var name: String
+    package var samples: Data
+
+    package func selection(in size: CGSize) -> Selection? {
+        SelectionMask(bytes: Array(samples), width: Int(size.width), height: Int(size.height)).map { Selection(shape: .mask($0)) }
+    }
+}
+
+extension Composition {
+    package mutating func saveChannel(_ selection: Selection, name: String = "") {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        var index = channels.count + 1
+        while channels.contains(where: { $0.name == "α \(index)" }) { index += 1 }
+        channels.append(SavedChannel(name: title.isEmpty ? "α \(index)" : title,
+            samples: Data(selection.coverage(width: Int(size.width), height: Int(size.height)))))
+    }
+
+    package func channelSelection(_ key: String) -> Selection? {
+        if let channel = channels.first(where: { $0.id.uuidString == key }) { return channel.selection(in: size) }
+        guard let component = ["red", "green", "blue", "alpha"].firstIndex(of: key),
+              let pixels = Bitmap.pixels(of: CompositionRenderer.render(self)) else { return nil }
+        let bytes = stride(from: component, to: pixels.bytes.count, by: 4).map { pixels.bytes[$0] }
+        return SelectionMask(bytes: bytes, width: pixels.width, height: pixels.height).map { Selection(shape: .mask($0)) }
+    }
+}

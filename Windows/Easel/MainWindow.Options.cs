@@ -63,6 +63,22 @@ public sealed partial class MainWindow
         {
             Choice("Tool.Select", "Select", "rectangle ellipse lasso magnetic magic colorRange", selectionKind, x => selectionKind = x);
             Choice("Select.Mode", "Select.Mode", "replace add subtract intersect", selectionMode, x => selectionMode = x);
+            Add(new TextBlock { Text = Loc.T("Channels.Title") });
+            foreach (var id in new[] { "red", "green", "blue", "alpha" })
+                Command(id == "alpha" ? "Channels.Alpha" : "Color." + Capital(id), () => _ = SelectArea(new JsonObject { ["shape"] = "channel", ["id"] = id, ["mode"] = selectionMode }));
+            if (HasSelection)
+            {
+                var name = new TextBox { PlaceholderText = "α" };
+                Add(name);
+                Command("Channels.Save", () => _ = Edit("layers", new JsonObject { ["action"] = "saveChannel", ["name"] = name.Text }));
+            }
+            if (Info is { } channelInfo && channelInfo.TryGetProperty("channels", out var channels))
+                foreach (var channel in channels.EnumerateArray())
+                {
+                    var id = channel.GetProperty("id").GetString();
+                    Add(ActionButton(channel.GetProperty("name").GetString()!, () => { flyout.Hide(); _ = SelectArea(new JsonObject { ["shape"] = "channel", ["id"] = id, ["mode"] = selectionMode }); }));
+                    Command("Channels.Delete", () => _ = Edit("layers", new JsonObject { ["action"] = "deleteChannel", ["id"] = id }));
+                }
             Toggle("Select.Contiguous", contiguous, x => contiguous = x);
             Number("Select.Radius", 1, 100, radius, x => radius = x);
             if (HasSelection)

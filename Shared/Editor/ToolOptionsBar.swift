@@ -1269,6 +1269,26 @@ struct SelectionMenuItems: View {
         let hasSelection = state.selection != nil
         Section {
             Button("Select.All", systemImage: "selection.pin.in.out") { state.selectAll() }
+            Menu("Channels.Title", systemImage: "square.stack.3d.up") {
+                Button("Channels.Save") {
+                    if let selection = state.selection { state.update { $0.saveChannel(selection) } }
+                }.disabled(!hasSelection)
+                ForEach(["red", "green", "blue", "alpha"], id: \.self) { key in
+                    Button(LocalizedStringKey(key == "alpha" ? "Channels.Alpha" : "Color." + key.capitalized)) {
+                        state.selection = state.composition.channelSelection(key)
+                    }
+                }
+                ForEach(state.composition.channels) { channel in
+                    Button(channel.name) { state.selection = channel.selection(in: state.composition.size) }
+                }
+                if !state.composition.channels.isEmpty {
+                    Menu("Channels.Delete") {
+                        ForEach(state.composition.channels) { channel in
+                            Button(channel.name, role: .destructive) { state.update { $0.channels.removeAll { $0.id == channel.id } } }
+                        }
+                    }
+                }
+            }
             Button("Select.Subject", systemImage: "person.and.background.dotted") { state.selectObject(at: nil) }
             Button("Select.ColorRange", systemImage: "eyedropper.halffull") { state.selectColorRange(state.color) }
             Button("Select.Deselect", systemImage: "xmark.square") { state.deselect() }

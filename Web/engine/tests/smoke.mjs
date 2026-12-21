@@ -669,6 +669,20 @@ await test("filter masks stay separate and previews leave no edits", () => {
   call({ op: "close", doc });
 }
 
+await test("saved channels survive archive, resize, delete and undo", () => {
+  const { doc } = call({ op: "new", width: 32, height: 24 }).response;
+  call({ op: "select", doc, shape: "rectangle", rect: [3, 4, 10, 10] });
+  const [channel] = call({ op: "layers", doc, action: "saveChannel", name: "Foreground" }).response.channels;
+  const bytes = call({ op: "export", doc, format: "easel" }).payload;
+  const copy = call({ op: "open", name: "selection.easel.zip" }, bytes).response;
+  assert.deepEqual(copy.channels, [channel]);
+  call({ op: "resize", doc: copy.doc, width: 64, height: 48 });
+  assert.ok(call({ op: "select", doc: copy.doc, shape: "channel", id: channel.id }).response.selection);
+  assert.deepEqual(call({ op: "layers", doc, action: "deleteChannel", id: channel.id }).response.channels, []);
+  assert.deepEqual(call({ op: "undo", doc }).response.channels, [channel]);
+  for (const id of [doc, copy.doc]) call({ op: "close", doc: id });
+});
+
 for (const path of process.argv.slice(2)) {
   await test(`opens ${basename(path)}`, async () => {
     const bytes = new Uint8Array(await readFile(path));

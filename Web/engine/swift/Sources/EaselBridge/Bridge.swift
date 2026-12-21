@@ -547,6 +547,7 @@ final class Bridge {
             "resolution": composition.resolution ?? 72, "rows": rows, "layerCount": composition.layers.count,
             "blendModes": LayerBlendMode.allCases.map { ["id": $0.rawValue, "label": $0.label] },
             "comps": composition.layerComps.map { ["id": $0.id.uuidString, "name": $0.name] },
+            "channels": composition.channels.map { ["id": $0.id.uuidString, "name": $0.name] },
             "boards": composition.artboards.map { ["id": $0.id.uuidString, "name": $0.name] },
             "guides": composition.guides.map { ["axis": $0.axis.rawValue, "position": $0.position] },
             "swatches": composition.swatches.map(\.hexString),
