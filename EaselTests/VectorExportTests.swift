@@ -132,6 +132,40 @@ struct VectorExportTests {
         #expect(!svg.contains("fill=\"#FF0000\""))
     }
 
+    @Test func editableDashesAndPaintAlpha() throws {
+        var shape = VectorPath.shape(ShapeSpec(kind: .rectangle, start: CGPoint(x: 20, y: 20), end: CGPoint(x: 80, y: 80),
+                                               isFilled: true, lineWidth: 3, color: .white))[0]
+        var style = VectorStrokeStyle(cap: .square, join: .bevel)
+        let valid = style.setDash([9, 6, 2, 5], phase: 3, width: 3)
+        try #require(valid)
+        shape.strokeStyle = style
+        shape.strokeWidth = 3
+        shape.fill = RGBAColor.white.withAlpha(0.25)
+        shape.stroke = RGBAColor.black.withAlpha(0.5)
+        let source = Composition(size: size, layers: [.vector([shape], name: "Border")])
+        let file = PDFWriter.data(for: source)
+        let opened = try PDFImport.composition(from: file)
+        let copy = try CompositionArchive.composition(fromZip: CompositionArchive.zipped(opened))
+        let paths = copy.layers.flatMap { $0.vector?.paths ?? [] }
+        let stroke = try #require(paths.first { $0.stroke != nil })
+        let fill = try #require(paths.first { $0.fill != nil })
+        #expect(stroke.strokeStyleOrDefault == style)
+        #expect(stroke.stroke?.alpha == 0.5)
+        #expect(fill.fill?.alpha == 0.25)
+        let svg = String(decoding: SVGWriter.data(for: copy), as: UTF8.self)
+        #expect(svg.contains("stroke-dashoffset="))
+        shape.fill = .white
+        for large in [true, false] {
+            let doc = Composition(size: size, layers: [.vector([shape], name: "Border")])
+            let psd = try PSDWriter.data(for: doc, large: large)
+            let layer = try #require(PSDReader.composition(from: psd).layers.first)
+            #expect(layer.vector?.paths.first?.strokeStyle == style)
+        }
+        style.dash = .solid
+        #expect(style.dashLengths(width: 3).isEmpty)
+        #expect(style.dashPhase == 0)
+    }
+
     @Test func pdfAndIllustratorOpenAsEditableCopies() throws {
         let shape = VectorPath.shape(ShapeSpec(kind: .rectangle, start: CGPoint(x: 20, y: 20), end: CGPoint(x: 80, y: 80),
                                                isFilled: true, lineWidth: 1, color: RGBAColor(red: 1, green: 0, blue: 0)))

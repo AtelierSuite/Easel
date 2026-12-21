@@ -496,6 +496,41 @@ await test("a native-size region has the same pixels as the export", () => {
   for (let y = 0; y < 6; y++) near(pixel(payload, 5, 1, y), pixel(whole, 40, 4, y + 13), 0);
 });
 
+await test("Illustrator paths retain custom dashes, phase and separate paint opacity in PDF", () => {
+  const make = dash => {
+    const commands = "q /Fade gs 1 0 0 rg 0 0 1 RG 4 w 2 J 2 j " + dash + " 10 10 80 80 re B* Q 100 20 10 10 re f";
+    return Buffer.from(pdfObjects([
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 120 100] /Resources << /ExtGState << /Fade << /ca 0.25 /CA 0.5 >> >> >> /Contents 4 0 R >>",
+      "<< /Length " + commands.length + " >>\nstream\n" + commands + "\nendstream",
+    ]));
+  };
+  let file = make("[12 7 3 9] 2 d");
+  for (const name of ["stroke.ai", "saved.pdf"]) {
+    const { doc, rows } = call({ op: "open", name }, file).response;
+    assert.equal(rows[0].type, "vector");
+    const paths = call({ op: "paths", doc, layer: rows[0].id }).response.paths;
+    assert.equal(paths[0].strokeStyle.cap, "square");
+    assert.equal(paths[0].strokeStyle.join, "bevel");
+    assert.equal(paths[0].strokeStyle.dash, "dashed");
+    const image = call({ op: "render", doc }).payload;
+    near(pixel(image, 120, 50, 50), [255, 0, 0, 64]);
+    near(pixel(image, 120, 105, 75), [0, 0, 0, 255]);
+    const svg = Buffer.from(call({ op: "export", doc, format: "svg", snapshot: true }).payload).toString();
+    assert.match(svg, /stroke-dashoffset="2"/);
+    file = Buffer.from(call({ op: "export", doc, format: "pdf", snapshot: true }).payload);
+    const text = file.toString("latin1");
+    assert.match(text, /12\.000000 7\.000000 3\.000000 9\.000000\] 2\.000000 d/);
+    assert.match(text, /\/ca 0\.250000 \/CA 0\.500000/);
+    assert.doesNotMatch(text, /\/Subtype \/Image/);
+    call({ op: "close", doc });
+  }
+  for (const dash of ["[0 0] 0 d", "[-1 4] 0 d", "[2 3] -1 d", "[NaN 6] 0 d", "[1 2] 3 w"]) {
+    assert.equal(engine.call({ op: "open", name: "bad.pdf" }, make(dash)).response.ok, false);
+  }
+});
+
 await test("Compressed PDF and Illustrator objects retain editable type and reject bad indexes", () => {
   for (const predictor of [true, false]) {
     const name = predictor ? "drawing.ai" : "drawing.pdf";

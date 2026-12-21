@@ -75,7 +75,31 @@ package struct VectorStrokeStyle: Codable, Hashable, Sendable {
         }
     }
 
-    package var dash = Dash.solid
+    package var dash = Dash.solid {
+        didSet { customDash = nil; customPhase = nil }
+    }
+    private var customDash: [Double]?
+    private var customPhase: Double?
+    package var dashPhase: Double { customPhase ?? 0 }
+
+    mutating func setDash(_ lengths: [Double], phase: Double, width: Double) -> Bool {
+        guard phase.isFinite, abs(phase) <= 1_000_000, lengths.count <= 64,
+              lengths.allSatisfy({ (0...1_000_000).contains($0) }) else { return false }
+        guard !lengths.isEmpty else { dash = .solid; return true }
+        let pattern = lengths.count.isMultiple(of: 2) ? lengths : lengths + lengths
+        let period = pattern.reduce(0, +)
+        guard period >= Double(pattern.count) * 0.1 else { return false }
+        let offset = phase.truncatingRemainder(dividingBy: period)
+        let w = max(1, width)
+        if offset == 0, pattern.count == 2, abs(pattern[1] - 2 * w) < 0.00001 {
+            if abs(pattern[0] - 3 * w) < 0.00001 { dash = .dashed; return true }
+            if pattern[0] <= 0.001, cap == .round { dash = .dotted; return true }
+        }
+        dash = .dashed
+        customDash = pattern
+        customPhase = offset < 0 ? offset + period : offset
+        return true
+    }
     package var cap = Cap.round
     package var join = Join.round
     package var alignment = Alignment.center
@@ -103,6 +127,7 @@ package struct VectorStrokeStyle: Codable, Hashable, Sendable {
 
     /// The dash pattern for a line `width` wide; empty for a solid line.
     package func dashLengths(width: Double) -> [CGFloat] {
+        if let customDash { return customDash.map { CGFloat($0) } }
         let width = max(width, 1)
         switch dash {
         case .solid: return []
@@ -194,7 +219,7 @@ extension VectorPath {
             context.setLineCap(style.cap.cgLineCap)
             context.setLineJoin(style.join.cgLineJoin)
             if style.dash == .dotted { context.setLineCap(.round) }
-            context.setLineDash(phase: 0, lengths: style.dashLengths(width: width))
+            context.setLineDash(phase: style.dashPhase, lengths: style.dashLengths(width: width))
             context.setLineWidth(width)
             if isClosed, style.alignment != .center {
                 // Twice as wide, with the half on the wrong side cut away.

@@ -372,6 +372,7 @@ package enum SVGWriter {
                 attributes += " stroke-linecap=\"\(cap)\" stroke-linejoin=\"\(style.join.rawValue)\""
                 let dashes = style.dashLengths(width: path.strokeWidth)
                 if !dashes.isEmpty { attributes += " stroke-dasharray=\"\(dashes.map { number($0) }.joined(separator: " "))\"" }
+                if style.dashPhase != 0 { attributes += " stroke-dashoffset=\"\(number(style.dashPhase))\"" }
                 out += "<path d=\"\(outline)\" \(attributes)/>\n"
             }
             for (head, atStart) in [(style.startArrow, true), (style.endArrow, false)] {

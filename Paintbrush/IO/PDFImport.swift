@@ -671,6 +671,8 @@ extension PDFImport {
         var strokeChannels = 1
         var width = 1.0
         var style = VectorStrokeStyle(cap: .butt, join: .miter)
+        var dash: [Double] = []
+        var phase = 0.0
     }
 
     private struct Drawing {
@@ -684,6 +686,7 @@ extension PDFImport {
         var closed = false
         var pixelBudget = 96_000_000.0
         var operations = 100000
+        var dashBudget = 500_000.0
         var textMatrix: CGAffineTransform?
         var line = CGAffineTransform.identity
 
@@ -778,12 +781,31 @@ extension PDFImport {
             guard op != "n", let first = contours.first else { return }
             let fills = !["s", "S"].contains(op)
             let strokes = !["f", "F", "f*"].contains(op)
-            let width = state.width * hypot(state.matrix.a, state.matrix.b)
+            let scale = hypot(state.matrix.a, state.matrix.b)
+            let width = state.width * scale
             guard width.isFinite, (0...8192).contains(width), paths.count < 10000 else { throw unsupported }
+            var style = state.style
+            if strokes, !state.dash.isEmpty {
+                let lengths = state.dash.map { $0 * scale }
+                guard style.setDash(lengths, phase: state.phase * scale, width: width) else { throw unsupported }
+                var distance = 0.0
+                for contour in contours {
+                    var last = contour[0].point
+                    for node in contour {
+                        for p in [node.controlIn, node.point, node.controlOut].compactMap({ $0 }) {
+                            distance += hypot(p.x - last.x, p.y - last.y)
+                            last = p
+                        }
+                    }
+                    distance += hypot(contour[0].point.x - last.x, contour[0].point.y - last.y)
+                }
+                dashBudget -= distance * Double(lengths.count) / lengths.reduce(0, +)
+                guard dashBudget >= 0 else { throw unsupported }
+            }
             let path = VectorPath(nodes: first, isClosed: closed || fills || op == "s",
                                   extraContours: contours.count > 1 ? Array(contours.dropFirst()) : nil,
                                   fill: fills ? state.fill : nil, stroke: strokes ? state.stroke : nil,
-                                  strokeWidth: strokes ? max(width, 0.1) : 0, strokeStyle: strokes ? state.style : nil)
+                                  strokeWidth: strokes ? max(width, 0.1) : 0, strokeStyle: strokes ? style : nil)
             paths.append(path)
         }
 
@@ -833,8 +855,10 @@ extension PDFImport {
             }
             guard let image = PixelBuffer(width: w, height: h, bytes: rgba).makeImage() else { throw invalid }
             let position = CGPoint(x: t.tx + t.a / 2, y: t.ty + t.d / 2)
-            layers.append(Layer(name: String(localized: "Layer.DefaultName.Image"), image: LayerImage(image),
-                                transform: LayerTransform(position: position, scaleX: t.a / width, scaleY: -t.d / height)))
+            var imageLayer = Layer(name: String(localized: "Layer.DefaultName.Image"), image: LayerImage(image),
+                                transform: LayerTransform(position: position, scaleX: t.a / width, scaleY: -t.d / height))
+            imageLayer.opacity = state.fill.alpha
+            layers.append(imageLayer)
         }
 
         mutating func read(_ data: [UInt8], resources: Object, file: inout File, depth: Int = 0) throws {
@@ -857,7 +881,24 @@ extension PDFImport {
                 }
                 let op = try scanner.token()
                 if op == "[" {
-                    guard textMatrix != nil, words == nil else { throw invalid }
+                    if textMatrix == nil {
+                        guard args.isEmpty, resource == nil, words == nil else { throw invalid }
+                        var lengths: [Double] = []
+                        while true {
+                            let token = try scanner.token()
+                            if token == "]" { break }
+                            guard let n = Double(token), (0...1_000_000).contains(n), lengths.count < 64 else { throw invalid }
+                            lengths.append(n)
+                        }
+                        guard let phase = Double(try scanner.token()), (0...1_000_000).contains(phase),
+                              lengths.isEmpty || lengths.contains(where: { $0 > 0 }),
+                              try scanner.token() == "d", operations > 0 else { throw invalid }
+                        state.dash = lengths
+                        state.phase = phase
+                        operations -= 1
+                        continue
+                    }
+                    guard words == nil else { throw invalid }
                     var parts: [Object] = []
                     while true {
                         scanner.space()
@@ -966,8 +1007,16 @@ extension PDFImport {
                 case ("gs", 0):
                     guard let resource else { throw invalid }
                     let entry = try file.resolve(graphics[resource])
-                    guard (entry["/ca"]?.number ?? 1) == 1, (entry["/CA"]?.number ?? 1) == 1,
-                          (entry["/BM"]?.name ?? "/Normal") == "/Normal", entry["/SMask"] == nil else { throw unsupported }
+                    guard (entry["/BM"]?.name ?? "/Normal") == "/Normal",
+                          entry["/SMask"] == nil || entry["/SMask"]?.name == "/None" else { throw unsupported }
+                    if let fill = entry["/ca"] {
+                        guard let alpha = fill.number, (0...1).contains(alpha) else { throw invalid }
+                        state.fill.alpha = alpha
+                    }
+                    if let stroke = entry["/CA"] {
+                        guard let alpha = stroke.number, (0...1).contains(alpha) else { throw invalid }
+                        state.stroke.alpha = alpha
+                    }
                 case ("cs", 0), ("CS", 0):
                     guard let resource else { throw invalid }
                     let space = try file.resolve(spaces[resource] ?? .name(resource))
@@ -995,7 +1044,8 @@ extension PDFImport {
                     } else {
                         color = RGBAColor(red: v[0], green: v.count == 1 ? v[0] : v[1], blue: v.last!)
                     }
-                    if op == op.lowercased() { state.fill = color } else { state.stroke = color }
+                    if op == op.lowercased() { state.fill = color.withAlpha(state.fill.alpha) }
+                    else { state.stroke = color.withAlpha(state.stroke.alpha) }
                 case ("Do", 0):
                     guard let resource, let ref = images[resource] else { throw unsupported }
                     try place(ref, resources: resources, file: &file, depth: depth)

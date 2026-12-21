@@ -53,11 +53,13 @@ package enum PSDVectorMask {
         guard width.isFinite, width > 0, width <= 8192, abs(layer.transform.scaleX) == abs(layer.transform.scaleY),
               style.profile == .uniform, style.startArrow == .none, style.endArrow == .none else { return nil }
         let cap = style.dash == .dotted ? VectorStrokeStyle.Cap.round : style.cap
-        let dashes = style.dashLengths(width: path.isClosed && style.alignment != .center ? width * 2 : width)
+        let scale = abs(layer.transform.scaleX)
+        let localWidth = path.isClosed && style.alignment != .center ? path.strokeWidth * 2 : path.strokeWidth
+        let dashes = style.dashLengths(width: localWidth).map { $0 * scale }
         let ink = PSDDescriptor(classID: "solidColorLayer", items: [("Clr ", .rgb(stroke))])
         let descriptor = PSDDescriptor(classID: "strokeStyle", items: [
             ("strokeStyleVersion", .integer(2)), ("strokeEnabled", .bool(true)), ("fillEnabled", .bool(path.fill != nil)),
-            ("strokeStyleLineWidth", .unit("#Pxl", width)), ("strokeStyleLineDashOffset", .unit("#Pnt", 0)),
+            ("strokeStyleLineWidth", .unit("#Pxl", width)), ("strokeStyleLineDashOffset", .unit("#Pnt", style.dashPhase * scale)),
             ("strokeStyleMiterLimit", .double(10)),
             ("strokeStyleLineCapType", .enumerated(type: "strokeStyleLineCapType", value: "strokeStyle" + cap.rawValue.capitalized + "Cap")),
             ("strokeStyleLineJoinType", .enumerated(type: "strokeStyleLineJoinType", value: "strokeStyle" + style.join.rawValue.capitalized + "Join")),
@@ -105,7 +107,6 @@ package enum PSDVectorMask {
         }
         guard let width = pixels(descriptor["strokeStyleLineWidth"], unit: 1), width > 0, width <= 8192,
               (descriptor["strokeStyleBlendMode"]?.enumValue ?? "Nrml") == "Nrml",
-              (descriptor["strokeStyleLineDashOffset"]?.number ?? 0) == 0,
               let ink = descriptor["strokeStyleContent"]?.descriptor?["Clr "]?.color else { return nil }
         let opacity = descriptor["strokeStyleOpacity"]?.number ?? 100
         guard (0...100).contains(opacity),
@@ -116,11 +117,9 @@ package enum PSDVectorMask {
         var style = VectorStrokeStyle(cap: cap, join: join, alignment: alignment)
         if let dashes = descriptor["strokeStyleLineDashSet"]?.list, !dashes.isEmpty {
             let w = max(1, path.isClosed && alignment != .center ? 2 * width : width)
-            guard dashes.count == 2, let on = pixels(dashes[0], unit: width), let off = pixels(dashes[1], unit: width),
-                  abs(off - 2 * w) < 0.01 else { return nil }
-            if abs(on - 3 * w) < 0.01 { style.dash = .dashed }
-            else if abs(on) < 0.01, cap == .round { style.dash = .dotted }
-            else { return nil }
+            let lengths = dashes.compactMap { pixels($0, unit: width) }
+            let phase = pixels(descriptor["strokeStyleLineDashOffset"], unit: width) ?? 0
+            guard lengths.count == dashes.count, style.setDash(lengths, phase: phase, width: w) else { return nil }
         }
         path.strokeStyle = style
         path.stroke = ink.withAlpha(opacity / 100)

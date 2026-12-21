@@ -49,7 +49,7 @@ extension VectorPath {
         } else {
             var line: CGPath = cgPath
             let dashes = style.dashLengths(width: strokeWidth)
-            if !dashes.isEmpty { line = line.copy(dashingWithPhase: 0, lengths: dashes) }
+            if !dashes.isEmpty { line = line.copy(dashingWithPhase: style.dashPhase, lengths: dashes) }
             let cap: CGLineCap = style.dash == .dotted ? .round : style.cap.cgLineCap
             outline = line.copy(strokingWithWidth: strokeWidth, lineCap: cap, lineJoin: style.join.cgLineJoin, miterLimit: 10)
                 .normalized(using: .winding)

@@ -4,7 +4,7 @@ import Paintbrush
 
 enum PortablePDF {
     private static func type(_ text: TextContent) -> (font: String, bytes: [UInt8], origin: CGPoint)? {
-        guard text.background == nil, text.outline == nil, text.color.alpha == 1, text.boxWidth == nil,
+        guard text.background == nil, text.outline == nil, text.boxWidth == nil,
               text.fontSize >= 1, text.fontSize <= 2048, !text.string.isEmpty, text.string.utf16.count <= 4096,
               (text.runs ?? []).count <= 512, (text.runs ?? []).allSatisfy({ run in
                   var style = run.style
@@ -56,9 +56,10 @@ enum PortablePDF {
             }
             guard let vector = layer.vector,
                   vector.paths.flatMap(\.appearances).allSatisfy({ path in
-                      path.text == nil && path.fillGradient == nil && path.fillPattern == nil &&
-                      path.strokeStyleOrDefault == VectorStrokeStyle() &&
-                      (path.fill?.alpha ?? 1) == 1 && (path.stroke?.alpha ?? 1) == 1
+                      let style = path.strokeStyleOrDefault
+                      return path.text == nil && path.fillGradient == nil && path.fillPattern == nil &&
+                          style.profile == .uniform && style.startArrow == .none && style.endArrow == .none &&
+                          (!path.isClosed || style.alignment == .center)
                   }) else { break }
             editable.append(layers.removeLast())
         }
@@ -94,11 +95,20 @@ enum PortablePDF {
             }
             resources += ">>"
         }
+        var states: [String: String] = [:]
+        func alpha(_ fill: Double, _ stroke: Double) -> String {
+            if fill == 1, stroke == 1 { return "" }
+            let entry = "/ca \(n(fill)) /CA \(n(stroke))"
+            if let name = states[entry] { return name + " gs " }
+            let name = "/GS\(states.count)"
+            states[entry] = name
+            return name + " gs "
+        }
         for layer in editable.reversed() {
             let t = layer.affineTransform
             commands += "q " + [t.a, t.b, t.c, t.d, t.tx, t.ty].map(n).joined(separator: " ") + " cm 1 J 1 j\n"
             if let line = words[layer.id], let text = layer.text {
-                commands += "\(color(text.color)) rg BT /\(line.font) \(n(text.fontSize)) Tf \(n((text.tracking ?? 0) * text.fontSize)) Tc "
+                commands += alpha(text.color.alpha, 1) + "\(color(text.color)) rg BT /\(line.font) \(n(text.fontSize)) Tf \(n((text.tracking ?? 0) * text.fontSize)) Tc "
                 commands += "1 0 0 -1 \(point(line.origin)) Tm ["
                 var spacing = [Double](repeating: 0, count: line.bytes.count)
                 for run in text.runs ?? [] where run.location >= 0 && run.location < spacing.count {
@@ -118,8 +128,19 @@ enum PortablePDF {
                 let fill = path.isClosed ? path.fill : nil
                 let stroke = path.strokeWidth > 0 ? path.stroke : nil
                 guard fill != nil || stroke != nil else { continue }
+                commands += "q " + alpha(fill?.alpha ?? 1, stroke?.alpha ?? 1)
                 if let fill { commands += "\(color(fill)) rg\n" }
-                if let stroke { commands += "\(color(stroke)) RG \(n(path.strokeWidth)) w\n" }
+                if let stroke {
+                    let style = path.strokeStyleOrDefault
+                    let cap = style.dash == .dotted ? VectorStrokeStyle.Cap.round : style.cap
+                    let lengths = style.dashLengths(width: path.strokeWidth)
+                    commands += "\(color(stroke)) RG \(n(path.strokeWidth)) w "
+                    commands += "\(cap == .butt ? 0 : cap == .round ? 1 : 2) J "
+                    commands += "\(style.join == .miter ? 0 : style.join == .round ? 1 : 2) j\n"
+                    if !lengths.isEmpty {
+                        commands += "[\(lengths.map { n($0) }.joined(separator: " "))] \(n(style.dashPhase)) d\n"
+                    }
+                }
                 path.cgPath.applyWithBlock { item in
                     let p = item.pointee.points
                     switch item.pointee.type {
@@ -131,8 +152,16 @@ enum PortablePDF {
                     }
                 }
                 commands += fill == nil ? "S\n" : stroke == nil ? "f*\n" : "B*\n"
+                commands += "Q\n"
             }
             commands += "Q\n"
+        }
+        if !states.isEmpty {
+            resources += " /ExtGState << "
+            for (entry, name) in states.sorted(by: { $0.value < $1.value }) {
+                resources += "\(name) << /Type /ExtGState \(entry) >> "
+            }
+            resources += ">>"
         }
         let content = stream(Data((commands + "Q\n").utf8))
         objects[2] = Data("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 \(w) \(h)] /Resources << \(resources) >> /Contents \(content) >>".utf8)
