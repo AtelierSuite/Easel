@@ -9,6 +9,7 @@ struct CanvasSizePanel: View {
     @State private var width = 0
     @State private var height = 0
     @State private var extend = false
+    @State private var showsGenerator = false
     @State private var keepsProportions = true
     @State private var mode: Composition.CanvasResize = .anchor
     @State private var anchor = CGPoint(x: 0.5, y: 0.5)
@@ -75,6 +76,13 @@ struct CanvasSizePanel: View {
                 Section("ImageSize.Anchor") {
                     if mode == .anchor && (newSize.width > original.width || newSize.height > original.height) {
                         Toggle("Canvas.Extend", isOn: $extend)
+                        Button("Generate.Expand", systemImage: "sparkles") { showsGenerator = true }
+                            .disabled(!isValid || newSize.width < original.width || newSize.height < original.height || state.isBusy)
+                            .sheet(isPresented: $showsGenerator) {
+                                GenerationSheet(state: state, expansion: newSize, anchor: anchor) {
+                                    state.presentedPanel = nil
+                                }
+                            }
                     }
                     AnchorPicker(anchor: $anchor)
                         .frame(maxWidth: .infinity)

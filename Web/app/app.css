@@ -835,3 +835,21 @@ body {
   color: inherit;
   background: color-mix(in srgb, var(--ds-accent) 23%, transparent);
 }
+
+.app__generation {
+  overflow-y: auto;
+  max-height: 70dvh;
+}
+
+.app__generation fieldset {
+  display: grid;
+  gap: var(--ds-spacing-03);
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: none;
+}
+
+.app__generation [role="status"]:not(:empty) {
+  margin-top: var(--ds-spacing-04);
+}

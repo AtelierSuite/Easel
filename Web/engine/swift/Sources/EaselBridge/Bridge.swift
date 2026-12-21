@@ -10,6 +10,7 @@ import Paintbrush
 final class Bridge {
     static let shared = Bridge()
 
+    private var generations: [Int: GenerativeEdit] = [:]
     private var recordings: [Int: (layer: UUID, draft: RecordedAction)] = [:]
     private var documents: [Int: Composition] = [:]
     private var pixelmatorSources: [Int: Data] = [:]
@@ -80,6 +81,7 @@ final class Bridge {
             return add(Sample.composition())
 
         case "close":
+            generations[try id(request)] = nil
             recordings[try id(request)] = nil
             pixelmatorSources[try id(request)] = nil
             documents[try id(request)] = nil
@@ -307,6 +309,29 @@ final class Bridge {
             _ = try edit(request) { $0 = try $0.enlarged() }
             selections[documentID] = nil
             return describe(documentID)
+
+        case "generationRequest":
+            let key = try id(request)
+            let generation = try GenerativeEdit(document(request), selection: selections[key],
+                                                width: request["width"] as? Int ?? 0, height: request["height"] as? Int ?? 0)
+            output = try generation.request(prompt: request["prompt"] as? String ?? "")
+            generations[key] = generation
+            return ["token": generation.token.uuidString]
+
+        case "generationCancel", "generationApply":
+            let key = try id(request)
+            guard let generation = generations[key], generation.token.uuidString == request["token"] as? String else {
+                throw GenerativeEdit.Failure.stale
+            }
+            generations[key] = nil
+            if op == "generationCancel" { return [:] }
+            guard let payload else { throw GenerativeEdit.Failure.response }
+            let current = try document(request)
+            let (updated, added) = try generation.applying(payload, to: current, selection: selections[key])
+            if updated.size != current.size { selections[key] = nil }
+            var answer = try edit(request) { $0 = updated }
+            answer["added"] = added.uuidString
+            return answer
 
         case "resize":
             let documentID = try id(request)
@@ -546,6 +571,7 @@ final class Bridge {
             let label: String = switch request["op"] as? String {
             case "stroke", "gradient", "fill", "clear", "withSelection": "History.EditPixels"
             case "place", "move", "transform": "History.Move"
+            case "generationApply": "History.AddLayer"
             case "enlarge", "resize", "turnCanvas", "crop": "History.Canvas"
             case "shape", "vector": "History.Shape"
             case "text": "History.Text"

@@ -95,6 +95,8 @@ public sealed partial class MainWindow
             case "copyToLayer": _ = Edit("withSelection", new JsonObject { ["action"] = "copy" }, all: true); break;
             case "cutToLayer": _ = Edit("withSelection", new JsonObject { ["action"] = "cut" }, all: true); break;
             case "fillSelection": _ = Edit("withSelection", new JsonObject { ["action"] = "fill", ["color"] = ColorArray(color) }); break;
+            case "generateFill": _ = Generate(false); break;
+            case "generateExpand": _ = Generate(true); break;
             case "fillFromSurroundings": _ = Edit("withSelection", new JsonObject { ["action"] = "surroundings" }); break;
             case "definePattern": _ = Edit("withSelection", new JsonObject { ["action"] = "definePattern" }, all: true); break;
             case "cropToSelection": _ = Edit("withSelection", new JsonObject { ["action"] = "crop" }, all: true); break;
@@ -279,6 +281,93 @@ public sealed partial class MainWindow
         var colors = new NumberBox { Header = Loc.T("Trace.Colors %lld", "1–32"), Minimum = 1, Maximum = 32, Value = 8 };
         if (await Confirm(Loc.T("Trace.Title"), colors, Loc.T("Common.OK")) && double.IsFinite(colors.Value))
             LayerAction("trace", new JsonObject { ["colors"] = (int)colors.Value });
+    }
+
+    async Task Generate(bool expand)
+    {
+        if (doc is not int current || Info is not { } info || (!expand && !HasSelection)) return;
+        const string host = "http://127.0.0.1:7860";
+        var fields = new StackPanel { Spacing = 12, Width = 340 };
+        NumberBox Dimension(string key, string title)
+        {
+            var original = info.GetProperty(key).GetInt32();
+            var input = new NumberBox { Header = Loc.T(title), Minimum = original, Maximum = 8192,
+                Value = Math.Min(8192, Math.Ceiling(original * 1.25)), SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
+            if (expand) fields.Children.Add(input);
+            return input;
+        }
+        var width = Dimension("width", "ImageSize.Width");
+        var height = Dimension("height", "ImageSize.Height");
+        var prompt = new TextBox { Header = Loc.T("Generate.Prompt"), MaxLength = 1024, AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap, MinHeight = 84, MaxHeight = 160 };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(prompt, "GenerationPrompt");
+        fields.Children.Add(prompt);
+        fields.Children.Add(new TextBlock { Text = host });
+        fields.Children.Add(new TextBlock { Text = Loc.T("Generate.Disclosure"), TextWrapping = TextWrapping.Wrap });
+        var message = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        fields.Children.Add(message);
+        var dialog = new ContentDialog { Title = Loc.T(expand ? "Generate.Expand" : "Generate.Fill"),
+            Content = new ScrollViewer { Content = fields, MaxHeight = 480 }, XamlRoot = Root.XamlRoot,
+            PrimaryButtonText = Loc.T("Generate.Start"), CloseButtonText = Loc.T("Common.Cancel") };
+        using var cancellation = new CancellationTokenSource();
+        string? token = null;
+        byte[]? answer = null;
+        dialog.Closing += (_, _) => cancellation.Cancel();
+        dialog.PrimaryButtonClick += async (_, args) =>
+        {
+            args.Cancel = true;
+            if (!dialog.IsPrimaryButtonEnabled || doc != current) return;
+            if (string.IsNullOrWhiteSpace(prompt.Text) || !double.IsFinite(width.Value) || !double.IsFinite(height.Value) ||
+                (expand && Math.Round(width.Value) == width.Minimum && Math.Round(height.Value) == height.Minimum))
+            {
+                message.Text = Loc.T("Generate.Invalid");
+                return;
+            }
+            var stop = cancellation.Token;
+            dialog.IsPrimaryButtonEnabled = fields.IsHitTestVisible = false;
+            prompt.IsReadOnly = true;
+            message.Text = Loc.T("Generate.Wait");
+            try
+            {
+                var request = new JsonObject { ["doc"] = current, ["prompt"] = prompt.Text };
+                if (expand)
+                {
+                    request["width"] = (int)Math.Round(width.Value);
+                    request["height"] = (int)Math.Round(height.Value);
+                }
+                var plan = await engine.Call("generationRequest", request);
+                token = plan.Response.GetProperty("token").GetString();
+                stop.ThrowIfCancellationRequested();
+                using var handler = new System.Net.Http.HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false };
+                using var client = new System.Net.Http.HttpClient(handler) { Timeout = TimeSpan.FromMinutes(5), MaxResponseContentBufferSize = 24 * 1024 * 1024 };
+                using var body = new System.Net.Http.ByteArrayContent(plan.Payload!);
+                body.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+                using var response = await client.PostAsync(host + "/sdapi/v1/img2img", body, stop);
+                response.EnsureSuccessStatusCode();
+                var bytes = await response.Content.ReadAsByteArrayAsync(stop);
+                stop.ThrowIfCancellationRequested();
+                answer = bytes;
+                dialog.Hide();
+            }
+            catch (Exception)
+            {
+                if (token != null)
+                {
+                    try { await engine.Call("generationCancel", new JsonObject { ["doc"] = current, ["token"] = token }); }
+                    catch (EngineException) { }
+                    token = null;
+                }
+                if (!stop.IsCancellationRequested)
+                {
+                    message.Text = Loc.T("Generate.Response");
+                    dialog.IsPrimaryButtonEnabled = fields.IsHitTestVisible = true;
+                    prompt.IsReadOnly = false;
+                }
+            }
+        };
+        await dialog.ShowAsync();
+        if (doc == current && token != null && answer != null)
+            await Edit("generationApply", new JsonObject { ["token"] = token }, all: true, payload: answer);
     }
 
     async Task ImageSize(bool resizeCanvas = false)

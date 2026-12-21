@@ -1293,14 +1293,16 @@ struct LabeledSlider: View {
 /// What can be done with the selection.
 struct SelectionMenu: View {
     @State private var showsChannels = false
+    @State private var showsGenerator = false
     @Bindable var state: EditorState
 
     var body: some View {
         GlassMenuButton(symbol: "ellipsis", label: "Options.SelectionActions") {
-            SelectionMenuItems(showsChannels: $showsChannels, state: state)
+            SelectionMenuItems(showsChannels: $showsChannels, showsGenerator: $showsGenerator, state: state)
         }
         .accessibilityIdentifier("selectionMenu")
         .sheet(isPresented: $showsChannels) { ChannelPanel(state: state) }
+        .sheet(isPresented: $showsGenerator) { GenerationSheet(state: state) }
     }
 }
 
@@ -1389,6 +1391,7 @@ private struct ChannelPanel: View {
 
 struct SelectionMenuItems: View {
     @Binding var showsChannels: Bool
+    @Binding var showsGenerator: Bool
     @Bindable var state: EditorState
 
     var body: some View {
@@ -1423,6 +1426,8 @@ struct SelectionMenuItems: View {
             Button("Select.CutToLayer", systemImage: "scissors") { state.copySelectionToNewLayer(cut: true) }
             Button("Select.Fill", systemImage: "drop.fill") { state.fillSelection() }
             Button("Pattern.Define", systemImage: "square.grid.3x3.square") { state.definePattern() }
+            Button("Generate.Fill", systemImage: "sparkles") { showsGenerator = true }
+                .disabled(!hasSelection || state.isBusy)
             Button("Select.FillFromSurroundings", systemImage: "bandage") { state.fillSelectionFromSurroundings() }
             Button("Select.Clear", systemImage: "trash", role: .destructive) { state.clearSelection() }
         }

@@ -7,6 +7,56 @@ import Testing
 
 @Suite("Saving and opening")
 struct ArchiveTests {
+    @Test func generatedPixelsStayInsideTheEditableMask() throws {
+        let document = Composition.blank(size: CGSize(width: 96, height: 64), fill: .white)
+        let selection = Selection(shape: .rectangle(CGRect(x: 2, y: 4, width: 16, height: 20)))
+        let plan = try GenerativeEdit(document, selection: selection)
+        let data = try plan.request(prompt: "   Garden ")
+        let payload = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(payload["prompt"] as? String == "Garden")
+        let encoded = try #require(payload["mask"] as? String)
+        let mask = try ImageCodec.decode(#require(Data(base64Encoded: encoded)))
+        let pixels = try #require(Bitmap.pixels(of: mask))
+        #expect(pixels.bytes[(64 * mask.width + 50) * 4] > 240)
+        #expect(pixels.bytes[((mask.height - 64) * mask.width + 50) * 4] < 10)
+        let reply = try JSONSerialization.data(withJSONObject: ["images": [encoded]])
+        let (filled, id) = try plan.applying(reply, to: document, selection: selection)
+        #expect(filled.layers.first == document.layers.first)
+        #expect(filled.layers.last?.id == id)
+        let reopened = try CompositionArchive.composition(fromZip: CompositionArchive.zipped(filled))
+        let alpha = try #require(reopened[id]?.mask.flatMap { Bitmap.pixels(of: $0.image.cgImage) })
+        #expect(alpha.bytes[(8 * alpha.width + 8) * 4 + 3] == 255)
+        #expect(alpha.bytes[(48 * alpha.width + 8) * 4 + 3] == 0)
+        #expect(throws: GenerativeEdit.Failure.stale) { try plan.applying(reply, to: filled, selection: selection) }
+        #expect(throws: GenerativeEdit.Failure.stale) { try plan.applying(reply, to: document, selection: nil) }
+        #expect(throws: GenerativeEdit.Failure.response) { try plan.applying(Data(), to: document, selection: selection) }
+    }
+
+    @Test func generatedExpansionRespectsTheAnchor() throws {
+        let document = Composition.blank(size: CGSize(width: 24, height: 12), fill: .white)
+        let plan = try GenerativeEdit(document, selection: nil, width: 49, height: 32, anchor: CGPoint(x: 1, y: 0))
+        let body = try plan.request(prompt: "Forest")
+        let payload = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        let encoded = try #require(payload["mask"] as? String)
+        let reply = try JSONSerialization.data(withJSONObject: ["images": [encoded]])
+        let (grown, id) = try plan.applying(reply, to: document, selection: nil)
+        #expect(grown.size == CGSize(width: 49, height: 32))
+        #expect(grown.layers.first?.id == id)
+        #expect(grown.layers.last?.transform.position == CGPoint(x: 37, y: 6))
+        let alpha = try #require(grown[id]?.mask.flatMap { Bitmap.pixels(of: $0.image.cgImage) })
+        #expect(alpha.bytes[(8 * 49 + 24) * 4 + 3] == 255)
+        #expect(alpha.bytes[(8 * 49 + 25) * 4 + 3] == 0)
+        #expect(alpha.bytes[(12 * 49 + 25) * 4 + 3] == 255)
+    }
+
+    @Test func generationOnlyAcceptsLocalHosts() {
+        #expect(GenerationClient.endpoint("studio.local")?.absoluteString == "http://studio.local:7860/sdapi/v1/img2img")
+        #expect(GenerationClient.endpoint("localhost") != nil)
+        #expect(GenerationClient.endpoint("example.com") == nil)
+        #expect(GenerationClient.endpoint("example.com/#a.local") == nil)
+        #expect(GenerationClient.endpoint("localhost@other.local") == nil)
+    }
+
     @Test func actionReplaysCharacterChangesWithoutCopyingWords() throws {
         var document = Composition.blank(size: CGSize(width: 240, height: 120), fill: .white)
         func typeLayer(_ text: TextContent) -> Layer {
