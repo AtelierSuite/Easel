@@ -697,6 +697,9 @@ await test("foreground selection, layer mask and editable image trace", () => {
   assert.ok(call({ op: "select", doc, shape: "subject" }).response.selection);
   assert.ok(call({ op: "select", doc, shape: "object", x: 32, y: 32 }).response.selection);
   assert.equal(call({ op: "layers", doc, layer, action: "removeBackground" }).response.rows[0].masked, true);
+  const masked = call({ op: "render", doc }).payload;
+  assert.equal(pixel(masked, 64, 0, 0)[3], 0);
+  assert.equal(pixel(masked, 64, 32, 32)[3], 255);
   const result = call({ op: "layers", doc, layer, action: "trace", colors: 2 }).response;
   assert.ok(call({ op: "paths", doc, layer: result.added }).response.paths.length);
   call({ op: "close", doc });

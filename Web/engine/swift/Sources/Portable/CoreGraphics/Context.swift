@@ -498,7 +498,7 @@ public final class CGContext: @unchecked Sendable {
     }
 
     public func clip(to rect: CGRect, mask: CGImage) {
-        let paint = ImagePaint(image: maskImage(mask), toRaster: imageTransform(rect), quality: state.interpolation)
+        let paint = ImagePaint(image: maskImage(mask), toRaster: imageTransform(rect, image: mask), quality: state.interpolation)
         let t = toRaster
         let r = rect.standardized
         let corners = [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY)].map { $0.applying(t) }
