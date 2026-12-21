@@ -629,7 +629,7 @@ final class Bridge {
             "comps": composition.layerComps.map { ["id": $0.id.uuidString, "name": $0.name] },
             "hasSavedFilters": !composition.savedFilters.isEmpty,
             "slices": composition.slices.map { ["id": $0.id.uuidString, "name": $0.name] },
-            "channels": composition.channels.map { ["id": $0.id.uuidString, "name": $0.name] },
+            "channels": composition.channels.map { ["id": $0.id.uuidString, "name": $0.name, "spot": $0.isSpot] as [String: Any] },
             "boards": composition.artboards.map { ["id": $0.id.uuidString, "name": $0.name] },
             "guides": composition.guides.map { ["axis": $0.axis.rawValue, "position": $0.position] },
             "swatches": composition.swatches.map(\.hexString),

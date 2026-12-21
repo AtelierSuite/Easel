@@ -281,6 +281,19 @@ package struct SavedChannel: Codable, Equatable, Identifiable, Sendable {
     package var id = UUID()
     package var name: String
     package var samples: Data
+    package var displayInfo: Data?
+    package var isSpot: Bool { displayInfo?.last == 2 }
+
+    static func display(_ color: RGBAColor, spot: Bool) -> Data {
+        var bytes = Data([0, 0])
+        for value in [color.red, color.green, color.blue] {
+            let component = UInt16((max(0, min(1, value)) * 65535).rounded())
+            bytes.append(UInt8(component >> 8))
+            bytes.append(UInt8(truncatingIfNeeded: component))
+        }
+        bytes.append(contentsOf: [0, 0, 0, spot ? 100 : 50, spot ? 2 : 1])
+        return bytes
+    }
 
     package func selection(in size: CGSize) -> Selection? {
         SelectionMask(bytes: Array(samples), width: Int(size.width), height: Int(size.height)).map { Selection(shape: .mask($0)) }
@@ -288,12 +301,13 @@ package struct SavedChannel: Codable, Equatable, Identifiable, Sendable {
 }
 
 extension Composition {
-    package mutating func saveChannel(_ selection: Selection, name: String = "") {
+    package mutating func saveChannel(_ selection: Selection, name: String = "", spot: RGBAColor? = nil) {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         var index = channels.count + 1
         while channels.contains(where: { $0.name == "α \(index)" }) { index += 1 }
         channels.append(SavedChannel(name: title.isEmpty ? "α \(index)" : title,
-            samples: Data(selection.coverage(width: Int(size.width), height: Int(size.height)))))
+            samples: Data(selection.coverage(width: Int(size.width), height: Int(size.height))),
+            displayInfo: spot.map { SavedChannel.display($0, spot: true) }))
     }
 
     package mutating func renameChannel(_ id: String, to name: String) {

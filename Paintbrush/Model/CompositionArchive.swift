@@ -369,7 +369,8 @@ package enum CompositionArchive {
         composition.recordedAction = manifest.recordedAction
         composition.savedFilters = manifest.savedFilters ?? []
         composition.channels = manifest.channels ?? []
-        guard composition.channels.allSatisfy({ $0.samples.count == Int(composition.size.width) * Int(composition.size.height) }),
+        guard composition.channels.allSatisfy({ $0.samples.count == Int(composition.size.width) * Int(composition.size.height)
+            && ($0.displayInfo?.count ?? 13) == 13 && ($0.displayInfo?.last ?? 0) <= 2 }),
               Set(composition.channels.map(\.id)).count == composition.channels.count else { throw CocoaError(.fileReadCorruptFile) }
         composition.artboards = manifest.artboards ?? []
         composition.slices = manifest.slices ?? []

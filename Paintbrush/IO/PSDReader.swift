@@ -105,7 +105,7 @@ package enum PSDReader {
         var composition = Composition(size: canvas, layers: layers, groups: groups)
         if mode == .rgb, depth == 8, extras.mergedAlpha, (5...56).contains(channelCount),
            let names = resources.kept.first(where: { $0.id == 1045 }),
-           !resources.kept.contains(where: { [1007, 1077].contains($0.id) }),
+           let displays = channelDisplays(resources, count: channelCount - 4),
            width <= Bitmap.maximumDimension, height <= Bitmap.maximumDimension,
            width * height <= 64_000_000 / channelCount {
             var namesReader = BigEndianReader(names.data)
@@ -119,7 +119,13 @@ package enum PSDReader {
                (try? readMerged(&reader, width: width, height: height, channels: channelCount, format: format,
                                 isLarge: isLarge, savedChannels: &savedChannels)) != nil,
                savedChannels.count == labels.count {
-                for index in labels.indices { savedChannels[index].name = labels[index] }
+                for index in labels.indices {
+                    savedChannels[index].name = labels[index]
+                    savedChannels[index].displayInfo = displays[index]
+                    if savedChannels[index].isSpot {
+                        savedChannels[index].samples = Data(savedChannels[index].samples.map { 255 - $0 })
+                    }
+                }
                 composition.channels = savedChannels
                 losses.remove(.extraChannels)
             }
@@ -142,7 +148,7 @@ package enum PSDReader {
             }
         }
         composition.photoshop = PhotoshopDocumentExtras(
-            resources: resources.kept.filter { composition.channels.isEmpty || ![1006, 1045, 1053].contains($0.id) }, blocks: extras.globalBlocks, patternBlocks: extras.patternBlocks,
+            resources: resources.kept.filter { composition.channels.isEmpty || ![1006, 1007, 1045, 1053, 1077].contains($0.id) }, blocks: extras.globalBlocks, patternBlocks: extras.patternBlocks,
             colorProfile: mode == .rgb ? resources.colorProfile : nil, losses: losses, comps: keptComps
         )
         composition.normalizeGroups()
@@ -782,6 +788,20 @@ package enum PSDReader {
     }
 
     /// The merged picture stored after the layers, for files without them.
+    private static func channelDisplays(_ resources: PSDDocumentInfo.Resources, count: Int) -> [Data?]? {
+        guard let data = resources.kept.first(where: { $0.id == 1077 })?.data else {
+            return resources.kept.contains(where: { $0.id == 1007 }) ? nil : Array(repeating: nil, count: count)
+        }
+        var reader = BigEndianReader(data)
+        guard (try? reader.uint32()) == 1, reader.remaining == count * 13 else { return nil }
+        var displays: [Data?] = []
+        for _ in 0..<count {
+            guard let bytes = try? reader.bytes(13), bytes[12] <= 2 else { return nil }
+            displays.append(Data(bytes))
+        }
+        return displays
+    }
+
     private static func readMerged(
         _ reader: inout BigEndianReader, width: Int, height: Int, channels: Int, format: PixelFormat, isLarge: Bool,
         savedChannels: inout [SavedChannel]

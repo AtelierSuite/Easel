@@ -918,7 +918,7 @@ public sealed partial class MainWindow
                 CloseButtonText = Loc.T("Common.Done"), XamlRoot = Root.XamlRoot };
             Func<Task>? next = null;
             Button ActionItem(string label, Func<Task> action) => ActionButton(label, () => { next = action; dialog.Hide(); });
-            async Task Row(string key, string title, bool saved)
+            async Task Row(string key, string title, bool saved, bool spotInk = false)
             {
                 var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
                 var button = ActionItem(title, () => SelectArea(new JsonObject { ["shape"] = "channel", ["id"] = key, ["mode"] = selectionMode }));
@@ -930,7 +930,7 @@ public sealed partial class MainWindow
                     await image.SetSourceAsync(stream);
                     content.Children.Add(new Image { Source = image, Width = 56, Height = 40 });
                 }
-                content.Children.Add(new TextBlock { Text = title, MaxWidth = 110, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+                content.Children.Add(new TextBlock { Text = (spotInk ? "◉ " : "") + title, MaxWidth = 110, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
                 button.Content = content;
                 line.Children.Add(button);
                 list.Children.Add(line);
@@ -969,12 +969,19 @@ public sealed partial class MainWindow
             foreach (var key in new[] { "red", "green", "blue", "alpha" })
                 await Row(key, Loc.T(key == "alpha" ? "Channels.Alpha" : "Color." + Capital(key)), false);
             foreach (var channel in info.GetProperty("channels").EnumerateArray())
-                await Row(channel.GetProperty("id").GetString()!, channel.GetProperty("name").GetString()!, true);
+                await Row(channel.GetProperty("id").GetString()!, channel.GetProperty("name").GetString()!, true, channel.GetProperty("spot").GetBoolean());
             if (HasSelection)
             {
                 var name = new TextBox { PlaceholderText = "α" };
+                var spot = new CheckBox { Content = Loc.T("Channels.Spot") };
+                list.Children.Add(spot);
                 list.Children.Add(name);
-                list.Children.Add(ActionItem(Loc.T("Channels.Save"), () => Edit("layers", new JsonObject { ["action"] = "saveChannel", ["name"] = name.Text })));
+                list.Children.Add(ActionItem(Loc.T("Channels.Save"), () =>
+                {
+                    var args = new JsonObject { ["action"] = "saveChannel", ["name"] = name.Text };
+                    if (spot.IsChecked == true) args["spot"] = ColorArray(color);
+                    return Edit("layers", args);
+                }));
             }
             if (doc != current) return;
             await dialog.ShowAsync();

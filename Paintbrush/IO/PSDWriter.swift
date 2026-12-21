@@ -56,6 +56,21 @@ package enum PSDWriter {
             resources.uint16(0)
             resources.uint32(names.data.count)
             resources.bytes(names.data)
+            if composition.channels.contains(where: { $0.displayInfo != nil }) {
+                var display = PSDBinaryWriter()
+                display.uint32(1)
+                for channel in composition.channels {
+                    let info = channel.displayInfo ?? SavedChannel.display(RGBAColor(red: 1, green: 0, blue: 0), spot: false)
+                    guard info.count == 13 else { throw ImageCodec.Failure.unwritable }
+                    display.bytes(Array(info))
+                }
+                resources.ascii("8BIM")
+                resources.uint16(1077)
+                resources.uint16(0)
+                resources.uint32(display.data.count)
+                resources.bytes(display.data)
+                if !display.data.count.isMultiple(of: 2) { resources.uint8(0) }
+            }
         }
         // And what the file it came from had besides.
         for resource in composition.photoshop?.resources ?? [] {
@@ -128,7 +143,7 @@ package enum PSDWriter {
         guard let pixels = Self.pixels(of: merged, in: space) else { throw ImageCodec.Failure.unwritable }
         let planes = Self.planes(pixels, rect: CGRect(x: 0, y: 0, width: width, height: height))
         out.uint16(1)
-        let packed = (planes + composition.channels.map { Array($0.samples) }).map { Self.packRows($0, width: width, height: height) }
+        let packed = (planes + composition.channels.map { $0.isSpot ? $0.samples.map { 255 - $0 } : Array($0.samples) }).map { Self.packRows($0, width: width, height: height) }
         for plane in packed { for row in plane { out.rowLength(row.count) } }
         for plane in packed { for row in plane { out.bytes(row) } }
         return Data(out.data)

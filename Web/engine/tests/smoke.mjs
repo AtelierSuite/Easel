@@ -728,6 +728,21 @@ await test("refinement previews preserve selection and produce an undoable layer
   assert.ok(!call({ op: "undo", doc }).response.rows[0].masked);
 });
 
+await test("spot ink and coverage survive Easel, PSD and PSB exchange", () => {
+  const { doc } = call({ op: "new", width: 32, height: 24 }).response;
+  call({ op: "select", doc, shape: "rectangle", rect: [3, 4, 10, 10] });
+  const [spot] = call({ op: "layers", doc, action: "saveChannel", name: "Copper", spot: [1, 0.5, 0, 1] }).response.channels;
+  const original = call({ op: "channelPreviews", doc }).response.previews[spot.id];
+  assert.equal(spot.spot, true);
+  for (const format of ["psd", "psb", "easel"]) {
+    const file = call({ op: "export", doc, format }).payload;
+    const reopened = call({ op: "open", name: "ink." + (format === "easel" ? "easel.zip" : format) }, file).response;
+    assert.equal(reopened.channels[0].spot, true);
+    assert.equal(call({ op: "channelPreviews", doc: reopened.doc }).response.previews[reopened.channels[0].id], original);
+    call({ op: "close", doc: reopened.doc });
+  }
+});
+
 await test("saved channels survive archive, resize, delete and undo", () => {
   const { doc } = call({ op: "new", width: 32, height: 24 }).response;
   call({ op: "select", doc, shape: "rectangle", rect: [3, 4, 10, 10] });

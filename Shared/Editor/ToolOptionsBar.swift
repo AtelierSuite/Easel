@@ -1310,6 +1310,7 @@ private struct ChannelPanel: View {
     @State private var previews: [String: CGImage] = [:]
     @State private var name = ""
     @State private var editing: SavedChannel?
+    @State private var spot = false
 
     var body: some View {
         VStack(spacing: 12) {
@@ -1325,7 +1326,7 @@ private struct ChannelPanel: View {
                     }
                     ForEach(state.composition.channels) { channel in
                         HStack {
-                            row(channel.id.uuidString, Text(verbatim: channel.name))
+                            row(channel.id.uuidString, Text(verbatim: (channel.isSpot ? "◉ " : "") + channel.name))
                             Button("Layers.Rename.Confirm", systemImage: "pencil") {
                                 editing = channel
                                 name = channel.name
@@ -1338,6 +1339,9 @@ private struct ChannelPanel: View {
                     }
                 }
             }
+            if editing == nil, state.selection != nil {
+                Toggle("Channels.Spot", isOn: $spot)
+            }
             HStack {
                 TextField("α", text: $name).textFieldStyle(.roundedBorder)
                 if let editing {
@@ -1349,7 +1353,7 @@ private struct ChannelPanel: View {
                     }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 } else {
                     Button("Channels.Save") {
-                        if let selection = state.selection { state.update { $0.saveChannel(selection, name: name) } }
+                        if let selection = state.selection { state.update { $0.saveChannel(selection, name: name, spot: spot ? state.color : nil) } }
                         name = ""
                     }.disabled(state.selection == nil)
                 }

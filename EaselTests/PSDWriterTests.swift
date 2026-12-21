@@ -10,6 +10,24 @@ struct PSDWriterTests {
     private let size = CGSize(width: 20, height: 10)
 
     @Test(arguments: [false, true])
+    func spotChannelRoundTrip(large: Bool) throws {
+        var canvas = Composition(image: Bitmap.solid(size: size, color: .white), name: "Print")
+        let region = Selection(shape: .rectangle(CGRect(x: 2, y: 2, width: 6, height: 6)))
+        canvas.saveChannel(region, name: "Copper", spot: RGBAColor(red: 0.9, green: 0.5, blue: 0.1))
+        for count in 1...2 {
+            let data = try PSDWriter.data(for: canvas, large: large)
+            let read = try PSDReader.composition(from: data)
+            #expect(read.channels.count == count)
+            let ink = try #require(read.channels.first)
+            #expect(ink.isSpot)
+            #expect(ink.displayInfo == canvas.channels.first?.displayInfo)
+            #expect(ink.samples == canvas.channels.first?.samples)
+            if count == 2 { #expect(read.channels.last?.isSpot == false) }
+            canvas.saveChannel(region, name: "Alpha")
+        }
+    }
+
+    @Test(arguments: [false, true])
     func editableText(large: Bool) throws {
         let canvas = CGSize(width: 400, height: 200)
         var text = TextContent(string: "A(絵)\\🎨\nTitle", fontName: "ArialMT", isBold: false,

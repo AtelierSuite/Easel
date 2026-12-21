@@ -90,11 +90,13 @@ try {
         await easel.selectArea({ shape: "rectangle", rect: [2, 3, 10, 8] });
         await easel.channelPanel();
       });
+      await page.locator("[data-spot]").check();
       await page.locator(".ds-sheet [data-save]").click();
       const title = page.locator("form.ds-sheet input");
       await title.fill("Mask");
       await title.press("Enter");
       await page.waitForFunction(() => easel.info.channels[0]?.name === "Mask");
+      assert.equal(await page.evaluate(() => easel.info.channels[0].spot), true);
       await page.evaluate(() => easel.channelPanel());
       await page.locator(".app__channels [data-rename]").click();
       await title.fill("Roof");

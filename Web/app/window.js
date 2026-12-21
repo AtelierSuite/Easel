@@ -1179,7 +1179,7 @@ export class EaselWindow {
     preview();
   }
 
-  async channelPanel(mode = "replace") {
+  async channelPanel(mode = "replace", ink = [0, 0, 0, 1]) {
     const doc = this.doc;
     if (doc === null) return;
     try {
@@ -1192,12 +1192,13 @@ export class EaselWindow {
         <div class="ds-sheet" role="dialog" aria-labelledby="channels-title">
           <div class="ds-sheet__body">
             <h2 class="ds-sheet__title" id="channels-title">${escapeHTML(t("Channels.Title"))}</h2>
-            <div class="app__channels">${rows.map(({ name }, i) => `
+            <div class="app__channels">${rows.map(({ name, spot }, i) => `
               <div>
-                <button class="ds-button" data-load><img width="56" height="42" alt=""><span>${escapeHTML(name)}</span></button>
+                <button class="ds-button" data-load><img width="56" height="42" alt=""><span>${spot ? "◉ " : ""}${escapeHTML(name)}</span></button>
                 ${i < 4 ? "" : `<button class="ds-button" data-rename>${escapeHTML(t("Layers.Rename.Confirm"))}</button>
                 <button class="ds-button" data-delete>${escapeHTML(t("Channels.Delete"))}</button>`}
               </div>`).join("")}</div>
+            ${this.info.selection ? `<label><input type="checkbox" data-spot> ${escapeHTML(t("Channels.Spot"))}</label>` : ""}
           </div>
           <div class="ds-sheet__buttons">
             <button class="ds-button" data-cancel>${escapeHTML(t("Common.Done"))}</button>
@@ -1227,7 +1228,7 @@ export class EaselWindow {
         const name = await this.ask({ title: t("Channels.Save"), placeholder: "α" });
         if (name === null || this.doc !== doc) return;
         dismissSheet(backdrop);
-        await this.edit("layers", { action: "saveChannel", name });
+        await this.edit("layers", { action: "saveChannel", name, spot: backdrop.querySelector("[data-spot]")?.checked ? ink : undefined });
       };
     } catch (error) {
       this.alert(error.message);
