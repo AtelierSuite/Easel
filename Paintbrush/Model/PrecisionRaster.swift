@@ -93,8 +93,9 @@ package struct PrecisionRaster: Codable, Sendable {
 struct PrecisionStack {
     struct Entry {
         let layer: Layer
-        let x: Int
-        let y: Int
+        let rect: CGRect
+        var x: Int { Int(rect.minX) }
+        var y: Int { Int(rect.minY) }
         let planes: [[UInt8]]
         let mask: [UInt8]?
     }
@@ -112,10 +113,7 @@ struct PrecisionStack {
                   source.profile == first.profile, source.matches(width: image.width, height: image.height),
                   layer.vector == nil, layer.text == nil, layer.adjustment == nil, layer.smartObject == nil,
                   layer.missingLink == nil, layer.filters.isEmpty, layer.effects.isEmpty,
-                  !layer.isClipped, layer.blendMode == .normal, layer.transform.rotation == 0,
-                  layer.transform.scaleX == 1, layer.transform.scaleY == 1,
-                  let left = Int32(exactly: layer.bounds.minX), let top = Int32(exactly: layer.bounds.minY),
-                  Int32(exactly: layer.bounds.maxX) != nil, Int32(exactly: layer.bounds.maxY) != nil else { return nil }
+                  !layer.isClipped, layer.blendMode == .normal, let placement = PrecisionPlacement(layer) else { return nil }
             var mask: [UInt8]?
             if let value = layer.mask {
                 guard value.image.size == image.size, let pixels = Bitmap.pixels(of: value.image.cgImage) else { return nil }
@@ -127,7 +125,8 @@ struct PrecisionStack {
                     mask = Self.expanded(alpha, format: source)
                 }
             }
-            layers[layer.id] = Entry(layer: layer, x: Int(left), y: Int(top), planes: source.developed(), mask: mask)
+            let placed = placement.render(source, planes: source.developed(), mask: mask)
+            layers[layer.id] = Entry(layer: layer, rect: placement.rect, planes: placed.planes, mask: placed.mask)
         }
         format = first
         entries = layers
@@ -145,7 +144,7 @@ struct PrecisionStack {
     func merged(_ composition: Composition, width: Int, height: Int) -> [[UInt8]] {
         let layers = composition.layers.compactMap { $0.isVisible ? entries[$0.id] : nil }
         if layers.count == 1, let item = layers.first, item.x == 0, item.y == 0,
-           item.layer.image.size == composition.size, item.mask == nil,
+           item.rect.size == composition.size, item.mask == nil,
            item.layer.opacity == 1, item.layer.fillOpacity == 1 { return item.planes }
         let count = format.mode
         var planes = [[UInt8]](repeating: [UInt8](repeating: 0, count: width * height * (format.depth / 8)), count: count + 1)
@@ -157,8 +156,8 @@ struct PrecisionStack {
                 for entry in layers {
                     let u = x - entry.x, v = y - entry.y
                     let layer = entry.layer
-                    guard u >= 0, v >= 0, u < layer.image.width, v < layer.image.height else { continue }
-                    let i = v * layer.image.width + u
+                    guard u >= 0, v >= 0, u < Int(entry.rect.width), v < Int(entry.rect.height) else { continue }
+                    let i = v * Int(entry.rect.width) + u
                     var a = format.sample(entry.planes[count], i) * layer.opacity * layer.fillOpacity
                     if let mask = entry.mask, layer.mask?.isEnabled == true { a *= format.sample(mask, i) }
                     a = min(1, max(0, a))

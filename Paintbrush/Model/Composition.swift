@@ -597,13 +597,33 @@ extension Layer {
         placed.blendMode = .normal
         placed.isVisible = true
         var result = self
-        result.image = LayerImage(CompositionRenderer.render(layers: [placed], size: canvasSize))
+        let placement = PrecisionPlacement(self, frame: CGRect(origin: .zero, size: canvasSize))
+        var nativeMask: PrecisionRaster?
+        if let source = image.precision, source.matches(width: image.width, height: image.height),
+           let placement, text == nil, vector == nil, smartObject == nil, adjustment == nil {
+            let maskData = mask?.image.precision.flatMap { mask -> [UInt8]? in
+                guard mask.mode == 1, mask.depth == source.depth, mask.matches(width: image.width, height: image.height) else { return nil }
+                return Array(mask.planes[0])
+            }
+            let samples = placement.render(source, planes: source.developed(), mask: maskData)
+            let raster = PrecisionRaster(mode: source.mode, depth: source.depth, planes: samples.planes.map { Data($0) }, profile: source.profile)
+            if let pixels = PSDReader.preview(raster, width: placement.width, height: placement.height) {
+                result.image = LayerImage(pixels, precision: raster)
+            } else {
+                result.image = LayerImage(CompositionRenderer.render(layers: [placed], size: canvasSize))
+            }
+            if let values = samples.mask {
+                nativeMask = PrecisionRaster(mode: 1, depth: source.depth, planes: [Data(values)], profile: nil)
+            }
+        } else {
+            result.image = LayerImage(CompositionRenderer.render(layers: [placed], size: canvasSize))
+        }
         result.text = nil
         result.vector = nil
         // Moved off its own pixels, it can no longer be drawn from its contents.
         result.smartObject = nil
         result.transform = LayerTransform(position: CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2))
-        if let mask { result.mask?.image = LayerImage(onCanvas(mask, canvasSize: canvasSize)) }
+        if let mask { result.mask?.image = LayerImage(onCanvas(mask, canvasSize: canvasSize), precision: nativeMask) }
         if let filterMask { result.filterMask?.image = LayerImage(onCanvas(filterMask, canvasSize: canvasSize)) }
         return result
     }

@@ -367,7 +367,7 @@ package enum PSDWriter {
         plain.transform.position.y -= frame.minY
         let entry = native?.entries[layer.id]
         let pixels = adjustment == nil && entry == nil ? Self.pixels(of: CompositionRenderer.render(layers: [plain], size: frame.size), in: space) : nil
-        let rect = entry?.layer.bounds ?? pixels.map { opaqueBounds($0).offsetBy(dx: frame.minX, dy: frame.minY) } ?? .zero
+        let rect = entry?.rect ?? pixels.map { opaqueBounds($0).offsetBy(dx: frame.minX, dy: frame.minY) } ?? .zero
         // A mask over an adjustment covers the canvas; otherwise the pixels.
         let maskRect = adjustment == nil ? rect : CGRect(origin: .zero, size: canvasSize)
 

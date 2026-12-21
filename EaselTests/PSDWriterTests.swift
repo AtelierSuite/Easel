@@ -42,6 +42,43 @@ struct PSDWriterTests {
         #expect(roundTrip.layers.first?.mask?.image.precision?.planes.first == Data(alpha))
     }
 
+    @Test(arguments: [16, 32], [false, true])
+    func placeNativePixelsAndMasks(depth: Int, large: Bool) throws {
+        let size = CGSize(width: 2, height: 2)
+        let values = depth == 16 ? [0x4001, 0x4003, 0x4005, 0x4007].map { Double($0) / 65535 } : [3.125, -0.25, 0.5, 2]
+        let format = PrecisionRaster(mode: 1, depth: depth, planes: [], profile: nil)
+        func plane(_ samples: [Double]) -> Data {
+            var bytes = [UInt8](repeating: 0, count: samples.count * depth / 8)
+            for i in samples.indices { format.store(samples[i], in: &bytes, at: i) }
+            return Data(bytes)
+        }
+        func image(_ samples: [Double]) -> LayerImage {
+            let source = PrecisionRaster(mode: 1, depth: depth, planes: [plane(samples)], profile: nil)
+            return LayerImage(Bitmap.solid(size: size, color: .white), precision: source)
+        }
+        var layer = Layer(name: "Placed", image: image(values), canvasSize: size)
+        let mask = [0.125, 0.25, 0.5, 0.75]
+        layer.mask = LayerMask(image: image(mask))
+        layer.transform.rotation = .pi / 2
+        let data = try PSDWriter.data(for: Composition(size: size, layers: [layer]), large: large)
+        let rotated = try #require(PSDReader.composition(from: data).layers.first)
+        let order = [2, 0, 3, 1]
+        #expect(rotated.image.precision?.planes.first == plane(order.map { values[$0] }))
+        #expect(rotated.mask?.image.precision?.planes.first == plane(order.map { mask[$0] }))
+        layer.transform.rotation = 0
+        layer.transform.scaleX = -1
+        #expect(layer.aligned(in: size).image.precision?.planes.first == plane([1, 0, 3, 2].map { values[$0] }))
+        layer.transform.scaleX = 1
+        layer.transform.position.x += 0.5
+        let shifted = try #require(layer.aligned(in: size).image.precision)
+        #expect(shifted.planes[0].prefix(depth / 4) == plane([values[0], (values[0] + values[1]) / 2]))
+        #expect(shifted.planes[1] == plane([0.5, 1, 0.5, 1]))
+        layer.transform.position.x = 1
+        layer.transform.scaleX = 2
+        let scaled = try #require(layer.aligned(in: size).image.precision)
+        #expect(scaled.planes[1] == plane([1, 1, 1, 1]))
+    }
+
     @Test func brushCompositesNativeValuesAndErasesOnlyAlpha() throws {
         let plane = Data(Array(repeating: [UInt8(0x40), 1], count: 400).flatMap { $0 })
         let source = PrecisionRaster(mode: 3, depth: 16, planes: [plane, plane, plane], profile: nil)

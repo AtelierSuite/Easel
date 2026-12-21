@@ -999,6 +999,30 @@ await test("round brushes blend into native planes and preserve untouched pixels
   }
 });
 
+await test("quarter turns preserve native samples in PSB layers and merged pixels", () => {
+  for (const depth of [16, 32]) {
+    const stride = depth / 8;
+    const input = Buffer.alloc(40 + 4 * stride);
+    input.write("8BPS");
+    for (const [offset, value] of [[4, 1], [12, 1], [16, 2], [20, 2], [22, depth], [24, 1]]) input.writeUInt16BE(value, offset);
+    const samples = depth === 16 ? [16385, 16386, 16387, 16388] : [3.125, -0.25, 1.5, 0.125];
+    samples.forEach((v, i) => depth === 16 ? input.writeUInt16BE(v, 40 + i * stride) : input.writeFloatBE(v, 40 + i * stride));
+    const { doc, rows } = call({ op: "open", name: "rotate.psd" }, input).response;
+    call({ op: "place", doc, action: "rotate", layer: rows[0].id });
+    let id = doc;
+    for (const format of ["psb", "psd"]) {
+      const file = Buffer.from(call({ op: "export", doc: id, format, snapshot: true }).payload);
+      assert.equal(file[23], depth);
+      assert.equal(file[25], 1);
+      const pixels = file.subarray(-8 * stride);
+      assert.deepEqual([0, 1, 2, 3].map(i => depth === 16 ? pixels.readUInt16BE(i * stride) : pixels.readFloatBE(i * stride)),
+        [2, 0, 3, 1].map(i => samples[i]));
+      call({ op: "close", doc: id });
+      if (format === "psb") id = call({ op: "open", name: "rotated.psb" }, file).response.doc;
+    }
+  }
+});
+
 await test("exposure and per-channel edits retain native depth, grayscale and CMYK in merged and layer data", () => {
   for (const [mode, depth] of [[1, 16], [1, 32], [3, 16], [3, 32], [4, 8], [4, 16]]) {
     const stride = depth / 8;
