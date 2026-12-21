@@ -109,11 +109,10 @@ package struct Composition: Equatable, Sendable {
     }
 
     /// A transparent layer the size of the canvas.
-    package func emptyLayer(named name: String? = nil) -> Layer {
-        Layer(
-            name: name ?? nextLayerName(),
-            image: LayerImage(Bitmap.solid(size: size, color: .clear)), canvasSize: size
-        )
+    package func emptyLayer(named name: String? = nil, inheritPrecision: Bool = false) -> Layer {
+        let pixels = Bitmap.solid(size: size, color: .clear)
+        let source = inheritPrecision ? layers.first?.image.precision?.blank(width: pixels.width, height: pixels.height) : nil
+        return Layer(name: name ?? nextLayerName(), image: LayerImage(pixels, precision: source), canvasSize: size)
     }
 
     /// An adjustment layer the size of the canvas, changing everything

@@ -9,6 +9,24 @@ import Testing
 struct PSDWriterTests {
     private let size = CGSize(width: 20, height: 10)
 
+    @Test func brushCompositesNativeValuesAndErasesOnlyAlpha() throws {
+        let plane = Data(Array(repeating: [UInt8(0x40), 1], count: 400).flatMap { $0 })
+        let source = PrecisionRaster(mode: 3, depth: 16, planes: [plane, plane, plane], profile: nil)
+        var stroke = Stroke(points: [StrokePoint(location: CGPoint(x: 8, y: 10)), StrokePoint(location: CGPoint(x: 16, y: 10))],
+                            settings: BrushSettings(size: 6, opacity: 0.5, color: .white), kind: .paint)
+        let result = try #require(source.painting([stroke], width: 20, height: 20))
+        let painted = try #require(result.precision)
+        let index = (10 * 20 + 12) * 2
+        #expect(painted.planes[0].prefix(2) == Data([0x40, 1]))
+        #expect(painted.planes[0][index] == 0xa0)
+        #expect(painted.planes[0][index + 1] == 0)
+        stroke.kind = .erase
+        let erased = try #require(painted.painting([stroke], width: 20, height: 20)?.precision)
+        #expect(erased.planes[0] == painted.planes[0])
+        #expect(erased.planes[3][index] == 128)
+        #expect(erased.planes[3][index + 1] == 0)
+    }
+
     @Test(arguments: [16, 32], [false, true])
     func sourcePrecisionSurvivesExposureArchiveAndLayeredExport(depth: Int, large: Bool) throws {
         var file = PSDBinaryWriter(isLarge: large)

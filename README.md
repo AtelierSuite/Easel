@@ -18,3 +18,11 @@ These optional commands use a model you run with the [AUTOMATIC1111 API](https:/
 Check the destination before generating. Easel sends the prompt, mask and a flattened image over unencrypted HTTP. Fill includes surrounding pixels for context. Expansion includes the whole visible canvas. Use only a server and network you trust. Cancelling discards the result in Easel, but the server may continue processing it.
 
 The result appears on a separate layer with an editable mask. The longest generated edge is at most 1024 pixels before scaling back to the document. Undo removes the result and restores the previous canvas size.
+
+## Photoshop color and precision
+
+Easel keeps the source planes of supported 16-bit and 32-bit RGB and grayscale layers, 8-bit grayscale layers, and 8-bit and 16-bit CMYK layers. The editor shows an 8-bit RGB preview. On a supported pixel layer, open the color mode and bit depth menu in the layer controls to adjust exposure or an individual channel. In CMYK, a positive channel adjustment adds ink.
+
+Save an Easel copy to keep the original samples and adjustable settings. Painting with the standard round brush or eraser on a canvas-aligned layer applies the current adjustments to the samples before blending the stroke. Undo restores the previous samples and settings. New empty layers inherit the bottom layer’s format.
+
+PSD and PSB export keeps the source format for stacks of matching pixel layers with normal blending, visibility, opacity, whole-pixel positioning and optional masks. The masks and extra saved channels use 8-bit coverage. Other brush tips, pixel operations, transforms, mixed formats, groups, clipping, filters and effects can cause conversion to 8-bit RGB. Keep the original file for features outside this workflow. CMYK previews and brush conversion without a suitable color profile are approximate.

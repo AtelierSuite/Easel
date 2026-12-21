@@ -898,6 +898,43 @@ await test("foreground selection, layer mask and editable image trace", () => {
   call({ op: "close", doc });
 });
 
+await test("round brushes blend into native planes and preserve untouched pixels after undo", () => {
+  for (const [mode, depth] of [[1, 16], [3, 16], [3, 32], [4, 16]]) {
+    const stride = depth / 8, count = 40 * 30, index = 15 * 40 + 24;
+    const input = Buffer.alloc(40 + mode * count * stride);
+    input.set([56, 66, 80, 83, 0, 1, 0, 0, 0, 0, 0, 0, 0, mode, 0, 0, 0, 30, 0, 0, 0, 40, 0, depth, 0, mode]);
+    for (let i = 0; i < mode * count; i++) {
+      if (depth === 32) input.writeFloatBE(3.25, 40 + i * stride);
+      else input.writeUInt16BE(0x4001, 40 + i * stride);
+    }
+    const { doc, rows } = call({ op: "open", name: "brush.psd" }, input).response;
+    const stroke = { op: "stroke", doc, layer: rows[0].id, points: [20, 15, 1, 32, 15, 1],
+      opacity: 0.5, kind: "paint", color: [1, 1, 1, 1], size: 6 };
+    const read = () => {
+      const out = Buffer.from(call({ op: "export", doc, format: "psb", snapshot: true }).payload);
+      assert.equal(out[23], depth);
+      assert.equal(out[25], mode);
+      const data = out.subarray(-(mode + 1) * count * stride);
+      return i => depth === 32 ? data.readFloatBE(i * stride) : data.readUInt16BE(i * stride);
+    };
+    call(stroke);
+    const painted = read();
+    assert.equal(painted(0), depth === 32 ? 3.25 : 0x4001);
+    assert.equal(painted(index), depth === 32 ? 2.125 : 0xa000);
+    call({ ...stroke, kind: "erase" });
+    const erased = read();
+    assert.equal(erased(index), painted(index));
+    assert.equal(erased(mode * count + index), depth === 32 ? 0.5 : 32768);
+    call({ op: "undo", doc });
+    assert.equal(read()(mode * count + index), depth === 32 ? 1 : 65535);
+    const upper = call({ op: "layers", doc, action: "add", layer: rows[0].id }).response.rows.find(r => r.id !== rows[0].id);
+    assert.equal(upper.precision, rows[0].precision);
+    call({ ...stroke, layer: upper.id });
+    assert.equal(read()(index), depth === 32 ? 1.5625 : 0xd000);
+    call({ op: "close", doc });
+  }
+});
+
 await test("exposure and per-channel edits retain native depth, grayscale and CMYK in merged and layer data", () => {
   for (const [mode, depth] of [[1, 16], [1, 32], [3, 16], [3, 32], [4, 8], [4, 16]]) {
     const stride = depth / 8;

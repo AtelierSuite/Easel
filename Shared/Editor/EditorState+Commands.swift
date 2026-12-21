@@ -6,7 +6,7 @@ import SwiftUI
 
 extension EditorState {
     func addEmptyLayer() {
-        let layer = read().emptyLayer()
+        let layer = read().emptyLayer(inheritPrecision: true)
         update { $0.insert(layer, above: activeLayerID) }
         activeLayerID = layer.id
     }

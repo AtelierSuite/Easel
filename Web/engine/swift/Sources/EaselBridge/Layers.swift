@@ -175,7 +175,7 @@ enum LayerActions {
             }
             composition[layer.id] = layer
         case "add":
-            let layer = composition.emptyLayer()
+            let layer = composition.emptyLayer(inheritPrecision: true)
             composition.insert(layer, above: id)
             return layer.id
         case "addAdjustment":

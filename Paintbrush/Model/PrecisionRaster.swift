@@ -169,3 +169,68 @@ struct PrecisionStack {
         return planes
     }
 }
+
+extension PrecisionRaster {
+    func blank(width: Int, height: Int) -> PrecisionRaster {
+        let channel = Data(repeating: 0, count: width * height * (depth / 8))
+        return PrecisionRaster(mode: mode, depth: depth, planes: Array(repeating: channel, count: mode + 1), profile: profile)
+    }
+
+    private func samples(for color: RGBAColor) -> [Double] {
+        if let profile, let space = CGColorSpace(iccData: profile as CFData),
+           let components = color.cgColor.converted(to: space, intent: .defaultIntent, options: nil)?.components,
+           components.count == mode + 1 {
+            return components.prefix(mode).map { mode == 4 ? 1 - Double($0) : Double($0) }
+        }
+        let rgb = [color.red, color.green, color.blue]
+        if mode == 4 {
+            let paper = max(color.red, color.green, color.blue)
+            guard paper > 0 else { return [1, 1, 1, 0] }
+            return rgb.map { $0 / paper } + [paper]
+        }
+        let light = depth == 32 ? rgb.map { pow(max(0, $0), 2.2) } : rgb
+        if mode == 1 { return [0.2126 * light[0] + 0.7152 * light[1] + 0.0722 * light[2]] }
+        return light
+    }
+
+    package func painting(_ strokes: [Stroke], width: Int, height: Int) -> LayerImage? {
+        guard !strokes.isEmpty, matches(width: width, height: height),
+              strokes.allSatisfy({ $0.kind.isPaint && $0.settings.tip == .round && $0.settings.dynamics.colorJitter == 0 })
+        else { return nil }
+        let size = CGSize(width: width, height: height)
+        var channels = developed()
+        for stroke in strokes {
+            let area = stroke.bounds.integral.intersection(CGRect(origin: .zero, size: size))
+            guard !area.isEmpty else { continue }
+            let color = samples(for: stroke.settings.color)
+            var brush = stroke.asMask
+            brush.settings.opacity = 1
+            let coverage = Bitmap.render(size: area.size) { context in
+                context.translateBy(x: -area.minX, y: -area.minY)
+                brush.paint(in: context, canvasSize: size)
+            }
+            guard let mask = Bitmap.pixels(of: coverage) else { return nil }
+            for y in 0..<mask.height {
+                for x in 0..<mask.width {
+                    let value = mask.bytes[(y * mask.width + x) * 4 + 3]
+                    guard value > 0 else { continue }
+                    let i = (y + Int(area.minY)) * width + x + Int(area.minX)
+                    let amount = Double(value) / 255 * min(1, max(0, stroke.settings.opacity))
+                    let previous = min(1, max(0, sample(channels[mode], i)))
+                    let remaining = previous * (1 - amount)
+                    let alpha = stroke.isEraser ? remaining : remaining + amount
+                    if !stroke.isEraser && alpha > 0 {
+                        for c in 0..<mode {
+                            let mixed = (color[c] * amount + sample(channels[c], i) * remaining) / alpha
+                            store(mixed, in: &channels[c], at: i)
+                        }
+                    }
+                    store(alpha, in: &channels[mode], at: i)
+                }
+            }
+        }
+        let painted = PrecisionRaster(mode: mode, depth: depth, planes: channels.map { Data($0) }, profile: profile)
+        guard let image = PSDReader.preview(painted, width: width, height: height) else { return nil }
+        return LayerImage(image, precision: painted)
+    }
+}

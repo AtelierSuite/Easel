@@ -1570,7 +1570,7 @@ final class EditorState {
     /// its pixels line up with the canvas. The layer is read when the work
     /// starts, so queued edits build on each other. Its filters stay.
     func editPixels(
-        of layerID: Layer.ID, mask: Bool = false, finally: @escaping @MainActor () -> Void = {},
+        of layerID: Layer.ID, mask: Bool = false, strokes: [Stroke] = [], finally: @escaping @MainActor () -> Void = {},
         _ edit: @escaping @Sendable (CGImage, CGSize) -> CGImage?
     ) {
         let previous = queue
@@ -1586,6 +1586,8 @@ final class EditorState {
                     if mask {
                         guard let target = aligned.mask, let image = edit(target.image.cgImage, size) else { return nil }
                         edited.mask?.image = LayerImage(image)
+                    } else if let image = aligned.image.precision?.painting(strokes, width: aligned.image.width, height: aligned.image.height) {
+                        edited.image = image
                     } else {
                         guard let image = edit(aligned.image.cgImage, size) else { return nil }
                         edited.image = LayerImage(image)
@@ -1706,7 +1708,7 @@ final class EditorState {
             let pending = strokes.map { PendingStroke(layerID: layerID, stroke: $0) }
             pendingStrokes.append(contentsOf: pending)
             let ids = Set(pending.map(\.id))
-            editPixels(of: layerID, finally: { [weak self] in
+            editPixels(of: layerID, strokes: strokes, finally: { [weak self] in
                 self?.strokesLanded(ids)
             }) { image, _ in
                 strokes.reduce(image) { Painter.paint($1, onto: $0) }
@@ -1718,7 +1720,7 @@ final class EditorState {
         // The blurred or tiled layer worked out for showing the stroke, if
         // it is still for these pixels; otherwise it is made again.
         let prepared = retouchEffect
-        editPixels(of: layerID, finally: { [weak self] in
+        editPixels(of: layerID, strokes: [stroke], finally: { [weak self] in
             self?.strokesLanded([pending.id])
         }) { image, _ in
             switch stroke.kind {

@@ -87,7 +87,7 @@ enum Painting {
         default: kind = .paint
         }
         let strokes = mirrored(Stroke(points: points, settings: settings, kind: kind, clip: selection))
-        editPixels(of: layerID, in: &composition) { image in
+        editPixels(of: layerID, in: &composition, strokes: strokes) { image in
             strokes.reduce(image) { image, stroke in
                 switch kind {
                 case .paint, .erase: return Painter.paint(stroke, onto: image)
@@ -272,11 +272,15 @@ enum Painting {
         return id
     }
 
-    private static func editPixels(of id: Layer.ID, in composition: inout Composition, _ edit: (CGImage) -> CGImage?) {
+    private static func editPixels(of id: Layer.ID, in composition: inout Composition, strokes: [Stroke] = [], _ edit: (CGImage) -> CGImage?) {
         guard let layer = composition[id] else { return }
         var aligned = layer.aligned(in: composition.size)
-        guard let image = edit(aligned.image.cgImage) else { return }
-        aligned.image = LayerImage(image)
+        if let image = aligned.image.precision?.painting(strokes, width: aligned.image.width, height: aligned.image.height) {
+            aligned.image = image
+        } else {
+            guard let image = edit(aligned.image.cgImage) else { return }
+            aligned.image = LayerImage(image)
+        }
         aligned.text = nil
         aligned.vector = nil
         aligned.smartObject = nil
