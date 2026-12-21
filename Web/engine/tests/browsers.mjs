@@ -160,6 +160,7 @@ try {
       await page.locator("#new-height").fill("3");
       await page.locator(".ds-sheet [type=submit]").click();
       await page.waitForFunction(() => easel.info.width === 30000 && easel.info.height === 3);
+      await page.locator("#extend").waitFor({ state: "detached" });
       await page.evaluate(() => easel.perform("undo"));
       await page.waitForFunction(() => easel.info.width === 160 && easel.info.height === 96);
       await page.evaluate(() => easel.newImage("canvas"));
