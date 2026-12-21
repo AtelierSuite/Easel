@@ -439,6 +439,10 @@ package enum PSDReader {
             } else {
                 layer.mask = userMask(record, planes: planes, frame: record, canvas: canvas)
             }
+            if layer.vector == nil, record.blocks["SoLd"] == nil, record.blocks["SoLE"] == nil,
+               let type = record.extras.blocks.first(where: { $0.key == "TySh" }) {
+                layer.text = try? PSDText.read(Array(type.data))
+            }
             layer.groupID = open.last
             layer.isClipped = record.isClipped
             layer.fillOpacity = Double(record.fillOpacity) / 255

@@ -132,7 +132,7 @@ enum Arranging {
                 composition.layers.removeAll { $0.id == id }
                 return nil
             }
-            text.string = string
+            text.setString(string)
             if let color = request["color"] { text.color = Painting.color(color) }
             layer.text = text
             layer.image = LayerImage(TextRenderer.render(text))

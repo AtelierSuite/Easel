@@ -387,7 +387,11 @@ package enum PSDWriter {
 
         if layer.isLocked { blocks.append(("lspf", PSDDocumentInfo.lockBlock)) }
         blocks += extraBlocks
-        blocks += kept(layer.photoshop?.blocks(for: layer) ?? [], besides: blocks)
+        let preserved = original?.blocks(for: layer) ?? []
+        if !preserved.contains(where: { $0.key == "TySh" }), let type = PSDText.block(for: layer) {
+            blocks.append(("TySh", type))
+        }
+        blocks += kept(preserved, besides: blocks)
         var extra = PSDBinaryWriter(isLarge: large)
         if let mask {
             let body = maskRecord(mask, defaultColor: 255, parameters: layer.photoshop?.maskParameters.map { [UInt8]($0) } ?? [])

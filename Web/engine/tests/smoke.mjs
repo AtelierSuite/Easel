@@ -690,6 +690,25 @@ await test("filter masks stay separate and previews leave no edits", () => {
   call({ op: "close", doc });
 }
 
+await test("Photoshop type layers stay editable across PSD and PSB saves", () => {
+  const { doc, rows } = call({ op: "new", width: 300, height: 120 }).response;
+  const string = "Easel (絵)\\🎨";
+  call({ op: "text", doc, layer: rows[0].id, x: 150, y: 60, string, color: [1, 0, 0, 1] });
+  for (const format of ["psd", "psb"]) {
+    const name = "Type." + format;
+    const file = call({ op: "export", doc, format }).payload;
+    const copy = call({ op: "open", name }, file).response;
+    const layer = copy.rows.find(row => row.type === "text").id;
+    assert.equal(call({ op: "hit", doc: copy.doc, x: 150, y: 60, text: true }).response.string, string);
+    call({ op: "text", doc: copy.doc, layer, edit: true, string: "Updated" });
+    const saved = call({ op: "export", doc: copy.doc, format }).payload;
+    const reopened = call({ op: "open", name }, saved).response;
+    assert.equal(call({ op: "hit", doc: reopened.doc, x: 150, y: 60, text: true }).response.string, "Updated");
+    for (const id of [copy.doc, reopened.doc]) call({ op: "close", doc: id });
+  }
+  call({ op: "close", doc });
+});
+
 await test("saved channels survive archive, resize, delete and undo", () => {
   const { doc } = call({ op: "new", width: 32, height: 24 }).response;
   call({ op: "select", doc, shape: "rectangle", rect: [3, 4, 10, 10] });

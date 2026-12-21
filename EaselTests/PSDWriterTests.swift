@@ -9,6 +9,44 @@ import Testing
 struct PSDWriterTests {
     private let size = CGSize(width: 20, height: 10)
 
+    @Test(arguments: [false, true])
+    func editableText(large: Bool) throws {
+        let canvas = CGSize(width: 400, height: 200)
+        var text = TextContent(string: "A(絵)\\🎨\nTitle", fontName: "ArialMT", isBold: false,
+                               fontSize: 24, color: .black, alignment: .trailing, tracking: 0.025, boxWidth: 300)
+        text.restyle(NSRange(location: 5, length: 2)) {
+            $0.isBold = true
+            $0.isUnderlined = true
+            $0.sizeScale = 1.5
+            $0.color = .white
+        }
+        var layer = Layer(name: "Type", image: LayerImage(TextRenderer.render(text)), canvasSize: canvas)
+        layer.text = text
+        func roundTrip(_ layer: Layer) throws -> Layer {
+            let data = try PSDWriter.data(for: Composition(size: canvas, layers: [layer]), large: large)
+            let read = try PSDReader.composition(from: data)
+            return try #require(read.layers.first)
+        }
+        var reopened = try roundTrip(layer)
+        let result = try #require(reopened.text)
+        #expect(result.string == text.string)
+        #expect(result.runs == text.runs)
+        #expect(result.alignment == text.alignment)
+        #expect(result.tracking == text.tracking)
+        #expect(result.boxWidth == text.boxWidth)
+        #expect(result.fontName == text.fontName)
+        let original = try #require(reopened.photoshop?.blocks.first(where: { $0.key == "TySh" }))
+        let preserved = try roundTrip(reopened)
+        #expect(preserved.photoshop?.blocks.first(where: { $0.key == "TySh" }) == original)
+        text.setString("Changed")
+        reopened.text = text
+        reopened.image = LayerImage(TextRenderer.render(text))
+        let edited = try roundTrip(reopened)
+        #expect(edited.text?.string == "Changed")
+        #expect(edited.photoshop?.blocks.filter { $0.key == "TySh" }.count == 1)
+        #expect((try? PSDText.read(Array(original.data.prefix(64)))) == nil)
+    }
+
     private func sample() -> Composition {
         let group = LayerGroup(name: "Folder", opacity: 0.5)
         var back = Layer(name: "Back", image: LayerImage(TestImages.solid(RGBAColor(red: 1, green: 0, blue: 0), width: 20, height: 10)), canvasSize: size)
