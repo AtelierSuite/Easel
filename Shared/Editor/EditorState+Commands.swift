@@ -62,14 +62,21 @@ extension EditorState {
     }
 
     func moveLayer(_ id: Layer.ID, by offset: Int) {
+        let before = composition
         update { $0.move(id, by: offset) }
+        if before != composition { actionDraft.recordMove(id, by: offset, rows: false, root: recordingLayer) }
     }
 
     /// Reorders from a list shown top layer first, the reverse of the order
     /// layers are stored in.
     func moveLayers(fromDisplayed source: IndexSet, toDisplayed destination: Int) {
-        guard let first = source.first else { return }
+        let before = composition
+        let rows = before.layerListRows
+        guard let first = source.first, rows.indices.contains(first), case .layer(let layer, _) = rows[first] else { return }
         update { $0.moveLayer(fromRow: first, toRow: destination) }
+        if before != composition {
+            actionDraft.recordMove(layer.id, by: destination - first - (destination > first ? 1 : 0), rows: true, root: recordingLayer)
+        }
     }
 
     func setVisibility(_ isVisible: Bool, of id: Layer.ID) {

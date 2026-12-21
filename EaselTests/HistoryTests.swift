@@ -7,6 +7,26 @@ import Testing
 @Suite("History")
 struct HistoryTests {
     @Test(arguments: [true, false])
+    func recordedLayerOrderIsRelative(drag: Bool) throws {
+        var document = Composition.blank(size: CGSize(width: 16, height: 16))
+        let root = document.layers[0].id
+        _ = document.duplicate(root)
+        _ = document.duplicate(root)
+        let state = EditorState()
+        state.attach(to: document) { _ in }
+        state.recordingLayer = root
+        if drag { state.moveLayers(fromDisplayed: [2], toDisplayed: 0) }
+        else { state.moveLayer(root, by: 1) }
+        state.finishAction(save: true)
+        let saved = try CompositionArchive.composition(fromZip: CompositionArchive.zipped(state.composition))
+        #expect(saved.recordedAction?.count == 1)
+        document.recordedAction = saved.recordedAction
+        let target = document.layers[1].id
+        document.playAction(on: target, batch: false)
+        #expect(document.layers.last?.id == target)
+    }
+
+    @Test(arguments: [true, false])
     func recordedSelectionRestoresWithTheArtwork(editOpacity: Bool) throws {
         let source = EditorState()
         source.attach(to: Composition.blank(size: CGSize(width: 20, height: 10))) { _ in }

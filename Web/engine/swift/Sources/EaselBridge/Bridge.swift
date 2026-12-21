@@ -616,6 +616,22 @@ final class Bridge {
                     recordings[documentID]?.draft.record(fill, canvas: before.size, selection: selections[documentID], on: id)
                 }
                 recordings[documentID]?.draft.record(from: before, to: composition, root: recording.layer)
+                if request["op"] as? String == "layers" {
+                    switch request["action"] as? String {
+                    case "moveBy":
+                        if let id = (request["layer"] as? String).flatMap(UUID.init(uuidString:)), let offset = request["offset"] as? Int {
+                            recordings[documentID]?.draft.recordMove(id, by: offset, rows: false, root: recording.layer)
+                        }
+                    case "moveRow":
+                        let rows = before.layerListRows
+                        if let from = request["from"] as? Int, let to = request["to"] as? Int,
+                           rows.indices.contains(from), case .layer(let moved, _) = rows[from] {
+                            let offset = to - from - (to > from ? 1 : 0)
+                            recordings[documentID]?.draft.recordMove(moved.id, by: offset, rows: true, root: recording.layer)
+                        }
+                    default: break
+                    }
+                }
             }
             let label: String = switch request["op"] as? String {
             case "stroke", "gradient", "fill", "clear", "withSelection": "History.EditPixels"

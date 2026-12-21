@@ -1572,6 +1572,27 @@ await test("recorded flood fill follows the new image boundary and skips locked 
   call({ op: "close", doc });
 });
 
+await test("actions replay both drag and command reordering relative to the target", () => {
+  for (const drag of [true, false]) {
+    const { doc, rows } = call({ op: "new", width: 16, height: 16 }).response;
+    const layer = rows[0].id;
+    const run = (action, extra = {}) => call({ op: "layers", doc, layer, action, ...extra }).response;
+    run("duplicate");
+    const initial = run("duplicate").rows.map(row => row.id);
+    run("recordAction");
+    if (drag) run("moveRow", { from: 2, to: 0 });
+    else run("moveBy", { offset: 1 });
+    const stopped = run("stopAction");
+    assert.equal(stopped.actionSteps, 1);
+    assert.equal(stopped.rows[drag ? 0 : 1].id, layer);
+    const target = initial[1];
+    const played = run("playAction", { layer: target });
+    assert.equal(played.rows[drag ? 0 : 1].id, target);
+    assert.deepEqual(call({ op: "undo", doc }).response.rows.map(row => row.id), stopped.rows.map(row => row.id));
+    call({ op: "close", doc });
+  }
+});
+
 await test("recorded selection masks scale, invert once across a batch and leave the document clean", () => {
   const { doc, rows } = call({ op: "new", width: 24, height: 20 }).response;
   const layer = rows[0].id;

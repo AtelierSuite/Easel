@@ -231,11 +231,13 @@ enum LayerActions {
             composition.rasterize(layer.id)
             return nil
         case "moveBy":
-            guard let id else { return nil }
-            composition.move(id, by: request["offset"] as? Int ?? 0)
+            guard let id, let offset = request["offset"] as? Int else { return nil }
+            let limit = composition.layers.count + 2 * composition.groups.count
+            composition.move(id, by: min(limit, max(-limit, offset)))
             return nil
         case "moveRow":
-            guard let from = request["from"] as? Int, let to = request["to"] as? Int else { return nil }
+            guard let from = request["from"] as? Int, let to = request["to"] as? Int,
+                  (0...composition.layerListRows.count).contains(to) else { return nil }
             composition.moveLayer(fromRow: from, toRow: to)
             return nil
         case "clip":

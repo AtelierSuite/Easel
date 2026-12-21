@@ -8,6 +8,7 @@ package struct RecordedAction: Equatable, Codable, Sendable {
         case selection(RecordedSelection?, CGSize)
         case invertSelection
         case remove(UUID)
+        case reorder(Int, rows: Bool)
         case folder(UUID, String, Double, LayerBlendMode?, Bool)
         case visibility(Bool)
         case clipped(Bool)
@@ -162,6 +163,12 @@ package struct RecordedAction: Equatable, Codable, Sendable {
         steps.append(.create(kind, parent, id))
     }
 
+    package mutating func recordMove(_ id: UUID, by offset: Int, rows: Bool, root: UUID?) {
+        guard tracks(id, root: root), offset != 0 else { return }
+        focus(id == root ? nil : id)
+        steps.append(.reorder(offset, rows: rows))
+    }
+
     package mutating func removeCreated(_ id: UUID) {
         if created.contains(id) { steps.append(.remove(id)) }
     }
@@ -262,7 +269,7 @@ package struct RecordedAction: Equatable, Codable, Sendable {
         var changedType = false
         for step in steps {
             switch step {
-            case .create, .focus, .remove, .folder, .selection, .invertSelection: continue
+            case .create, .focus, .remove, .folder, .selection, .invertSelection, .reorder: continue
             case .visibility(let value): result.isVisible = value
             case .clipped(let value): result.isClipped = value
             case .rename(let name): result.name = name
@@ -364,6 +371,20 @@ package struct RecordedAction: Equatable, Codable, Sendable {
                 document.groups[index].opacity = min(1, max(0, opacity))
                 document.groups[index].blendMode = mode
                 document.groups[index].isVisible = visible
+            case .reorder(let offset, let rows):
+                flush()
+                guard let active, let layer = document[active], !document.isLocked(layer) else { continue }
+                if rows {
+                    let list = document.layerListRows
+                    guard let index = list.firstIndex(where: { $0.id == active }) else { continue }
+                    let position = min(list.count - 1, max(0, index + min(list.count, max(-list.count, offset))))
+                    if position != index {
+                        document.moveLayer(fromRow: index, toRow: position > index ? position + 1 : position)
+                    }
+                } else {
+                    let limit = document.layers.count + document.groups.count * 2
+                    document.move(active, by: min(limit, max(-limit, offset)))
+                }
             case .remove(let id):
                 flush()
                 guard let target = targets[id], target != root, document[target] != nil else { continue }
