@@ -139,7 +139,7 @@ struct PrecisionStack {
                 layer.transform = mask.transform
                 guard let placement = PrecisionPlacement(layer, frame: CGRect(origin: .zero, size: composition.size)) else { return nil }
                 let plane = Array(retained.planes[0])
-                masks[group.id] = placement.render(retained, planes: [plane, plane], mask: nil).planes[1]
+                masks[group.id] = placement.render(retained, planes: [plane], mask: nil, singlePlane: true).planes[0]
             } else {
                 guard let pixels = Bitmap.pixels(of: mask.canvasImage(size: composition.size)) else { return nil }
                 let alpha = stride(from: 3, to: pixels.bytes.count, by: 4).map { pixels.bytes[$0] }

@@ -1058,10 +1058,38 @@ await test("flattened files keep named alpha planes distinct from transparency",
       if (depth === 16) {
         const exported = Buffer.from(call({ op: "export", doc, format: "psb", snapshot: true }).payload);
         assert.deepEqual(exported.subarray(-4), samples.subarray(-4));
+        call({ op: "turnCanvas", doc, horizontal: true });
+        call({ op: "turnCanvas", doc, clockwise: true });
+        const save = () => Buffer.from(call({ op: "export", doc, format: "psd", snapshot: true }).payload);
+        assert.deepEqual([...save().subarray(-4)], [64, 2, 64, 1]);
+        call({ op: "resize", doc, width: 3, height: 2, canvas: true, extend: true });
+        const extended = save();
+        assert.equal(extended[23], depth);
+        assert.equal(extended[25], mode);
+        assert.deepEqual([...extended.subarray(-12)], [0, 0, 64, 2, 0, 0, 0, 0, 64, 1, 0, 0]);
+        call({ op: "crop", doc, quad: [1, 0, 3, 0, 3, 2, 1, 2] });
+        assert.deepEqual([...save().subarray(-8)], [64, 2, 0, 0, 64, 1, 0, 0]);
+        call({ op: "crop", doc, rect: [0, 1, 1, 1] });
+        assert.deepEqual([...save().subarray(-2)], [64, 1]);
       }
       call({ op: "close", doc });
     }
   }
+});
+
+await test("projective crops interpolate layer and alpha samples before 16-bit rounding", () => {
+  const samples = Buffer.alloc(32);
+  for (let i = 0; i < 16; i++) samples.writeUInt16BE(10000 + (i % 4) * 1000 + (i % 8 >= 4 ? 100 : 0), 2 * i);
+  const file = Buffer.concat([Buffer.from("8BPS"), Buffer.from([0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 4,
+    0, 16, 0, 1, 0, 0, 0, 0, 0, 0, 0, 16]), Buffer.from("8BIM"), Buffer.from([3, 238, 0, 0, 0, 0, 0, 4, 3]),
+    Buffer.from("Sky"), Buffer.alloc(6), samples]);
+  const { doc } = call({ op: "open", name: "projective.psd" }, file).response;
+  call({ op: "crop", doc, quad: [0, 0, 4, 0, 3, 2, 1, 2] });
+  const out = Buffer.from(call({ op: "export", doc, format: "psd", snapshot: true }).payload);
+  assert.equal(out[23], 16);
+  assert.equal(out.readUInt16BE(out.length - 46), 11130);
+  assert.equal(out.readUInt16BE(out.length - 14), 11130);
+  call({ op: "close", doc });
 });
 
 await test("spot ink and coverage survive Easel, PSD and PSB exchange", () => {

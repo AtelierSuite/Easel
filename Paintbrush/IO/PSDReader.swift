@@ -123,6 +123,7 @@ package enum PSDReader {
                 savedChannels[index].displayInfo = displays[index]
                 if savedChannels[index].isSpot {
                     let original = savedChannels[index].photoshopSamples
+                    savedChannels[index].photoshopSamples = nil
                     savedChannels[index].samples = Data(savedChannels[index].samples.map { 255 - $0 })
                     savedChannels[index].photoshopSamples = original
                 }

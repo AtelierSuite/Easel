@@ -281,11 +281,41 @@ package struct SavedChannel: Codable, Equatable, Identifiable, Sendable {
     package var id = UUID()
     package var name: String
     package var samples: Data {
-        didSet { photoshopSamples = nil }
+        didSet {
+            guard let raw = photoshopSamples else { return }
+            guard oldValue.count == samples.count, let format = sampleFormat else {
+                photoshopSamples = nil
+                return
+            }
+            var bytes = Array(raw)
+            for i in 0..<samples.count {
+                let value = samples[samples.startIndex + i]
+                guard value != oldValue[oldValue.startIndex + i] else { continue }
+                format.store(Double(isSpot ? 255 - value : value) / 255, in: &bytes, at: i)
+            }
+            photoshopSamples = Data(bytes)
+        }
     }
     package var displayInfo: Data?
     var photoshopSamples: Data?
     package var isSpot: Bool { displayInfo?.last == 2 }
+
+    private var sampleFormat: PrecisionRaster? {
+        guard let raw = photoshopSamples, !samples.isEmpty,
+              raw.count == 2 * samples.count || raw.count == 4 * samples.count else { return nil }
+        return PrecisionRaster(mode: 1, depth: raw.count / samples.count * 8, planes: [raw], profile: nil)
+    }
+
+    func moved(by placement: PrecisionPlacement) -> SavedChannel? {
+        guard let format = sampleFormat, samples.count == placement.sourceWidth * placement.sourceHeight else { return nil }
+        let bytes = placement.render(format, planes: [Array(format.planes[0])], mask: nil,
+                                     singlePlane: true, outside: isSpot ? 1 : 0).planes[0]
+        let preview = (0..<(placement.width * placement.height)).map { i -> UInt8 in
+            let value = format.depth == 16 ? bytes[i * 2] : UInt8((min(1, max(0, format.sample(bytes, i))) * 255).rounded())
+            return isSpot ? 255 - value : value
+        }
+        return SavedChannel(id: id, name: name, samples: Data(preview), displayInfo: displayInfo, photoshopSamples: Data(bytes))
+    }
 
     static func display(_ color: RGBAColor, spot: Bool) -> Data {
         var bytes = Data([0, 0])

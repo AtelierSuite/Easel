@@ -264,8 +264,11 @@ package struct Composition: Equatable, Sendable {
     /// Changes the canvas, carrying layers and their placement with it.
     private mutating func transformCanvas(to newSize: CGSize, by transform: CGAffineTransform, rotation: Double = 0,
                                           flipX: Bool = false, flipY: Bool = false) {
+        let placement = PrecisionPlacement(source: size, frame: CGRect(origin: .zero, size: newSize), transform: transform)
         channels = channels.map { channel in
+            if let placement, let native = channel.moved(by: placement) { return native }
             var moved = channel
+            moved.photoshopSamples = nil
             let mask = channel.selection(in: size)?.applying(transform, canvasSize: newSize)
             moved.samples = Data(mask?.coverage(width: Int(newSize.width), height: Int(newSize.height)) ?? [UInt8](repeating: 0, count: Int(newSize.width) * Int(newSize.height)))
             return moved
@@ -397,6 +400,10 @@ package struct Composition: Equatable, Sendable {
     package mutating func resizeCanvas(to newSize: CGSize, anchor: CGPoint = CGPoint(x: 0.5, y: 0.5), extend: Bool = false) {
         let expands = newSize.width > size.width || newSize.height > size.height
         let source = extend && expands ? Bitmap.pixels(of: CompositionRenderer.render(self)) : nil
+        let native = source.flatMap { pixels -> (PrecisionRaster, [[UInt8]])? in
+            guard let stack = PrecisionStack(self) else { return nil }
+            return (stack.format, stack.merged(self, width: pixels.width, height: pixels.height))
+        }
         let dx = (newSize.width - size.width) * anchor.x
         let dy = (newSize.height - size.height) * anchor.y
         transformCanvas(to: newSize, by: CGAffineTransform(translationX: dx, y: dy))
@@ -407,6 +414,8 @@ package struct Composition: Equatable, Sendable {
             return min(index, side * 2 - 1 - index)
         }
         var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        let stride = (native?.0.depth ?? 8) / 8
+        var planes = [[UInt8]](repeating: [UInt8](repeating: 0, count: native == nil ? 0 : w * h * stride), count: native?.1.count ?? 0)
         let left = Int(dx.rounded()), top = Int(dy.rounded())
         for y in 0..<h {
             let sy = mirror(y - top, source.height)
@@ -416,10 +425,16 @@ package struct Composition: Equatable, Sendable {
                 let from = (sy * source.width + mirror(x - left, source.width)) * 4
                 let to = (y * w + x) * 4
                 for c in 0..<4 { bytes[to + c] = source.bytes[from + c] }
+                if let native {
+                    for c in planes.indices {
+                        for b in 0..<stride { planes[c][to / 4 * stride + b] = native.1[c][from / 4 * stride + b] }
+                    }
+                }
             }
         }
         guard let image = PixelBuffer(width: w, height: h, bytes: bytes).makeImage() else { return }
-        layers.insert(Layer(name: String(localized: "Canvas.Extend"), image: LayerImage(image), canvasSize: size), at: 0)
+        let precision = native.map { PrecisionRaster(mode: $0.0.mode, depth: $0.0.depth, planes: planes.map { Data($0) }, profile: $0.0.profile) }
+        layers.insert(Layer(name: String(localized: "Canvas.Extend"), image: LayerImage(image, precision: precision), canvasSize: size), at: 0)
     }
 
     /// Keeps only `rect` of the canvas.
@@ -465,26 +480,60 @@ package struct Composition: Equatable, Sendable {
               newSize.width <= Double(Bitmap.maximumDimension), newSize.height <= Double(Bitmap.maximumDimension)
         else { return }
         let oldSize = size
+        guard let placement = PrecisionPlacement(source: oldSize, frame: CGRect(origin: .zero, size: newSize), quad: quad) else { return }
         func flattened(_ image: CGImage) -> CGImage {
             Self.flatten(image, quad: quad, canvasSize: oldSize, to: newSize)
         }
+        func corrected(_ image: LayerImage, mask: Bool = false) -> LayerImage {
+            guard let source = image.precision, source.matches(width: placement.sourceWidth, height: placement.sourceHeight),
+                  !mask || source.mode == 1 else { return LayerImage(flattened(image.cgImage)) }
+            let planes = mask ? [Array(source.planes[0])] : source.developed()
+            let moved = placement.render(source, planes: planes, mask: nil, singlePlane: mask)
+            let raster = PrecisionRaster(mode: source.mode, depth: source.depth, planes: moved.planes.map { Data($0) }, profile: source.profile)
+            if mask {
+                var bytes: [UInt8] = []
+                bytes.reserveCapacity(placement.width * placement.height * 4)
+                for i in 0..<(placement.width * placement.height) {
+                    let value = UInt8((min(1, max(0, raster.sample(moved.planes[0], i))) * 255).rounded())
+                    bytes.append(contentsOf: [value, value, value, value])
+                }
+                if let pixels = PixelBuffer(width: placement.width, height: placement.height, bytes: bytes).makeImage() {
+                    return LayerImage(pixels, precision: raster)
+                }
+            } else if let pixels = PSDReader.preview(raster, width: placement.width, height: placement.height) {
+                return LayerImage(pixels, precision: raster)
+            }
+            return LayerImage(flattened(image.cgImage))
+        }
         layers = layers.map { layer in
             var flat = layer.aligned(in: oldSize)
-            flat.image = LayerImage(flattened(flat.image.cgImage))
-            if let mask = flat.mask { flat.mask?.image = LayerImage(flattened(mask.image.cgImage)) }
-            if let mask = flat.filterMask { flat.filterMask?.image = LayerImage(flattened(mask.image.cgImage)) }
+            flat.image = corrected(flat.image)
+            if let mask = flat.mask { flat.mask?.image = corrected(mask.image, mask: true) }
+            if let mask = flat.filterMask { flat.filterMask?.image = corrected(mask.image, mask: true) }
             flat.transform = LayerTransform(position: CGPoint(x: newSize.width / 2, y: newSize.height / 2))
             return flat
         }
         for index in groups.indices {
             guard let mask = groups[index].mask else { continue }
+            var precision: PrecisionRaster?
+            if let source = mask.image.precision, source.mode == 1, source.matches(width: mask.image.width, height: mask.image.height),
+               let canvas = PrecisionPlacement(source: mask.image.size, frame: CGRect(origin: .zero, size: oldSize),
+                                               transform: mask.transform.affineTransform(for: mask.image.size)) {
+                let samples = canvas.render(source, planes: [Array(source.planes[0])], mask: nil, singlePlane: true)
+                precision = PrecisionRaster(mode: 1, depth: source.depth, planes: [Data(samples.planes[0])], profile: nil)
+            }
             groups[index].mask = GroupMask(
-                image: LayerImage(flattened(mask.canvasImage(size: oldSize))),
+                image: corrected(LayerImage(mask.canvasImage(size: oldSize), precision: precision), mask: true),
                 transform: LayerTransform(position: CGPoint(x: newSize.width / 2, y: newSize.height / 2)),
                 isEnabled: mask.isEnabled
             )
         }
         for index in channels.indices {
+            if let moved = channels[index].moved(by: placement) {
+                channels[index] = moved
+                continue
+            }
+            channels[index].photoshopSamples = nil
             if let mask = channels[index].selection(in: oldSize)?.mask(canvasSize: oldSize),
                let pixels = Bitmap.pixels(of: flattened(mask.image(inverted: false))) {
                 channels[index].samples = Data(stride(from: 0, to: pixels.bytes.count, by: 4).map { pixels.bytes[$0] })

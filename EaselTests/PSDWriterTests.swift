@@ -100,9 +100,57 @@ struct PSDWriterTests {
         let exported = try PSDWriter.data(for: copy, large: !large)
         #expect(exported.suffix(bytes.count * 2) == bytes + spot)
         copy.channels[1].samples[0] = 255
-        #expect(copy.channels[1].photoshopSamples == nil)
+        let updated = Data(count: depth / 8) + spot.suffix(depth / 8)
+        #expect(copy.channels[1].photoshopSamples == updated)
         let edited = try PSDWriter.data(for: copy)
-        #expect(edited.suffix(bytes.count).prefix(depth / 8) == Data(count: depth / 8))
+        #expect(edited.suffix(bytes.count) == updated)
+        copy.flip(horizontal: true)
+        let flipped = try PSDWriter.data(for: copy)
+        #expect(flipped.suffix(bytes.count * 2) == spot + Data(spot.suffix(depth / 8)) + Data(count: depth / 8))
+        copy.rotate(clockwise: true)
+        copy.resizeCanvas(to: CGSize(width: 3, height: 2), anchor: .zero)
+        let empty = Data(count: depth / 4)
+        let paper = depth == 16 ? Data(repeating: 255, count: 4) : Data([63, 128, 0, 0, 63, 128, 0, 0])
+        let alpha = Data(spot.prefix(depth / 8)) + empty + Data(spot.suffix(depth / 8)) + empty
+        let ink = Data(spot.suffix(depth / 8)) + paper + Data(count: depth / 8) + paper
+        let enlarged = try PSDWriter.data(for: copy, large: large)
+        #expect(enlarged.suffix(alpha.count + ink.count) == alpha + ink)
+        copy.crop(to: CGRect(x: 0, y: 1, width: 1, height: 1))
+        #expect(copy.channels.first?.photoshopSamples == Data(spot.suffix(depth / 8)))
+    }
+
+    @Test(arguments: [16, 32])
+    func perspectiveAndMirrorKeepChannelsAndMasks(depth: Int) throws {
+        let size = CGSize(width: 3, height: 2)
+        let step = depth / 8
+        func plane(_ values: [UInt8]) -> Data {
+            var data = Data()
+            for v in values {
+                data.append(contentsOf: depth == 16 ? [64, v] : [62, 128, 0, v])
+            }
+            return data
+        }
+        let source = plane([1, 2, 3, 4, 5, 6])
+        let raster = PrecisionRaster(mode: 1, depth: depth, planes: [source], profile: nil)
+        let image = LayerImage(Bitmap.solid(size: size, color: .white), precision: raster)
+        var layer = Layer(name: "Gray", image: image, canvasSize: size)
+        layer.mask = LayerMask(image: image)
+        var folder = LayerGroup(name: "Masked")
+        folder.mask = GroupMask(image: image, transform: layer.transform)
+        layer.groupID = folder.id
+        var doc = Composition(size: size, layers: [layer], groups: [folder])
+        doc.channels = [SavedChannel(name: "Alpha", samples: Data(repeating: 64, count: 6), photoshopSamples: source)]
+        doc.perspectiveCrop(to: [CGPoint(x: 1, y: 0), CGPoint(x: 3, y: 0), CGPoint(x: 3, y: 2), CGPoint(x: 1, y: 2)])
+        let expected = plane([2, 3, 5, 6])
+        #expect(doc.layers.first?.image.precision?.planes.first == expected)
+        #expect(doc.layers.first?.mask?.image.precision?.planes.first == expected)
+        #expect(doc.groups.first?.mask?.image.precision?.planes.first == expected)
+        #expect(doc.channels.first?.photoshopSamples == expected)
+        doc.resizeCanvas(to: CGSize(width: 4, height: 2), extend: true)
+        let file = try PSDWriter.data(for: doc)
+        #expect(file[23] == UInt8(depth))
+        #expect(file.suffix(step * 8) == Data(count: step) + plane([2, 3]) + Data(count: step * 2) + plane([5, 6]) + Data(count: step))
+        #expect(doc.layers.first?.image.precision?.planes.first?.prefix(step) == plane([2]))
     }
 
     @Test(arguments: [16, 32], [false, true])

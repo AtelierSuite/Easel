@@ -11,16 +11,22 @@ struct PrecisionPlacement {
     private let horizontal: Double
     private let vertical: Double
 
+    private let quad: [CGPoint]?
+
     init?(_ layer: Layer, frame: CGRect? = nil) {
-        let t = layer.affineTransform
+        self.init(source: layer.image.size, frame: frame ?? layer.bounds, transform: layer.affineTransform)
+    }
+
+    init?(source: CGSize, frame bounds: CGRect, transform t: CGAffineTransform = .identity, quad: [CGPoint]? = nil) {
+        guard quad == nil || quad?.count == 4, source.width >= 1, source.height >= 1 else { return nil }
+        self.quad = quad
         let determinant = t.a * t.d - t.b * t.c
         guard determinant.isFinite, abs(determinant) > 1e-12 else { return nil }
         inverse = t.inverted()
         horizontal = hypot(t.a, t.b)
         vertical = hypot(t.c, t.d)
-        sourceWidth = layer.image.width
-        sourceHeight = layer.image.height
-        let bounds = frame ?? layer.bounds
+        sourceWidth = Int(source.width)
+        sourceHeight = Int(source.height)
         func snap(_ x: Double) -> Double { abs(x - x.rounded()) < 1e-7 ? x.rounded() : x }
         guard let left = Int32(exactly: floor(snap(bounds.minX))), let top = Int32(exactly: floor(snap(bounds.minY))),
               let right = Int32(exactly: ceil(snap(bounds.maxX))), let bottom = Int32(exactly: ceil(snap(bounds.maxY))) else { return nil }
@@ -31,11 +37,11 @@ struct PrecisionPlacement {
         rect = CGRect(x: Int(left), y: Int(top), width: width, height: height)
     }
 
-    func render(_ format: PrecisionRaster, planes: [[UInt8]], mask: [UInt8]?) -> (planes: [[UInt8]], mask: [UInt8]?) {
-        let channels = format.mode
+    func render(_ format: PrecisionRaster, planes: [[UInt8]], mask: [UInt8]?, singlePlane: Bool = false, outside: Double = 0) -> (planes: [[UInt8]], mask: [UInt8]?) {
+        let channels = singlePlane ? 0 : format.mode
         let bytes = format.depth / 8
         let first = CGPoint(x: rect.minX + 0.5, y: rect.minY + 0.5).applying(inverse)
-        if width == sourceWidth, height == sourceHeight, inverse.a == 1, inverse.d == 1, inverse.b == 0, inverse.c == 0,
+        if quad == nil, width == sourceWidth, height == sourceHeight, inverse.a == 1, inverse.d == 1, inverse.b == 0, inverse.c == 0,
            first.x == 0.5, first.y == 0.5 { return (planes, mask) }
         var result = [[UInt8]](repeating: [UInt8](repeating: 0, count: width * height * bytes), count: channels + 1)
         var coverage = mask == nil ? nil : [UInt8](repeating: 0, count: width * height * bytes)
@@ -43,12 +49,20 @@ struct PrecisionPlacement {
         for y in 0..<height {
             for x in 0..<width {
                 let i = y * width + x
-                let u = first.x + Double(x) * inverse.a + Double(y) * inverse.c - 0.5
-                let v = first.y + Double(x) * inverse.b + Double(y) * inverse.d - 0.5
+                let u: Double, v: Double
+                if let quad {
+                    let point = WarpShape.projective(quad, (Double(x) + 0.5) / Double(width), (Double(y) + 0.5) / Double(height))
+                    u = point.x - 0.5
+                    v = point.y - 0.5
+                } else {
+                    u = first.x + Double(x) * inverse.a + Double(y) * inverse.c - 0.5
+                    v = first.y + Double(x) * inverse.b + Double(y) * inverse.d - 0.5
+                }
                 let edgeX = min(1, max(0, min(u + 0.5, lastX + 0.5 - u) * horizontal + 0.5))
                 let edgeY = min(1, max(0, min(v + 0.5, lastY + 0.5 - v) * vertical + 0.5))
                 let edge = edgeX * edgeY
-                guard edge > 1e-9 else {
+                guard u.isFinite, v.isFinite, edge > 1e-9 else {
+                    if singlePlane, outside != 0 { format.store(outside, in: &result[0], at: i) }
                     if mask != nil { format.store(1, in: &coverage!, at: i) }
                     continue
                 }
@@ -72,6 +86,11 @@ struct PrecisionPlacement {
                 func mix(_ plane: [UInt8], _ aa: Double, _ ab: Double, _ ac: Double, _ ad: Double) -> Double {
                     format.sample(plane, a) * aa + format.sample(plane, b) * ab
                         + format.sample(plane, c) * ac + format.sample(plane, d) * ad
+                }
+                if singlePlane {
+                    let value = mix(planes[0], wa, wb, wc, wd)
+                    format.store(value * edge + outside * (1 - edge), in: &result[0], at: i)
+                    continue
                 }
                 if let mask { format.store(mix(mask, wa, wb, wc, wd), in: &coverage!, at: i) }
                 let alpha = planes[channels]
