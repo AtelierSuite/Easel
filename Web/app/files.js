@@ -8,6 +8,7 @@ import { decodeHEIC, isHEIF } from "./heic.js";
 
 const DOCUMENT_TYPES = {
   "image/vnd.adobe.photoshop": [".psd", ".psb"],
+  "image/x-adobe-dng": [".dng"],
   "application/pdf": [".pdf", ".ai"],
   "application/zip": [".zip"],
   "application/octet-stream": [".pxd", ".easel"],
@@ -24,7 +25,7 @@ const DOCUMENT_TYPES = {
 /** The longest side the engine keeps a picture at, as `Bitmap.maximumDimension`. */
 const MAX_SIDE = 8192;
 
-const ENGINE_READS = new Set(["pdf", "ai", "psd", "psb", "pxd", "easel", "zip", "png", "jpg", "jpeg", "gif"]);
+const ENGINE_READS = new Set(["dng", "pdf", "ai", "psd", "psb", "pxd", "easel", "zip", "png", "jpg", "jpeg", "gif"]);
 
 const extension = (name) => (name.includes(".") ? name.slice(name.lastIndexOf(".") + 1).toLowerCase() : "");
 

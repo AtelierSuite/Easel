@@ -22,6 +22,11 @@ enum Documents {
             // A zipped Easel package.
             return try CompositionArchive.composition(fromZip: data)
         }
+        if lower.hasSuffix(".dng") {
+            let image = try BayerDNG.develop(LayerImage.RawSource(data: data))
+            let layer = Layer(name: name, image: image, canvasSize: image.size)
+            return Composition(size: image.size, layers: [layer])
+        }
         let image = try ImageCodec.decode(data)
         return Composition(image: image, name: String(localized: "Layer.DefaultName.Background"))
     }

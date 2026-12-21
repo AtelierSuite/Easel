@@ -84,6 +84,7 @@ public sealed partial class MainWindow
             case "clear": _ = Edit("clear", new JsonObject()); break;
             case "actionFiles": _ = ActionFiles(); break;
             case "recordAction" or "stopAction" or "cancelAction" or "playAction" or "batchAction": LayerAction(command); break;
+            case "rawBrighter" or "rawDarker" or "rawCooler" or "rawWarmer" or "rawReset": LayerAction(command); break;
             case "autoNoise" or "saveFilters" or "replayFilters" or "batchFilters": LayerAction(command); break;
             case "subject": _ = SelectArea(new JsonObject { ["shape"] = "subject", ["mode"] = selectionMode }); break;
             case "removeBackground": LayerAction("removeBackground"); break;
@@ -241,7 +242,7 @@ public sealed partial class MainWindow
     async Task OpenChosen()
     {
         var picker = Initialize(new FileOpenPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary });
-        foreach (var type in DocumentTypes.Append(".zip").Append(".pdf").Append(".ai").Concat(PictureTypes)) picker.FileTypeFilter.Add(type);
+        foreach (var type in DocumentTypes.Append(".zip").Append(".pdf").Append(".ai").Append(".dng").Concat(PictureTypes)) picker.FileTypeFilter.Add(type);
         var file = await picker.PickSingleFileAsync();
         if (file != null) await ConfirmDiscard(() => Open(file.Path));
     }

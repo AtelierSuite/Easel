@@ -591,6 +591,11 @@ export class LayersInspector {
           { label: t("Action.Files"), disabled: !this.info.actionSteps, action: () => this.window.actionFiles() },
           { label: t("Action.Batch"), disabled: !this.info.actionSteps, action: () => this.layers({ ...at, action: "batchAction" }) });
       }
+      if (row.raw) items.push({
+        label: `RAW · ${row.rawExposure} EV · ${row.rawTemperature} K`,
+        submenu: [["rawDarker", "−0.5 EV"], ["rawBrighter", "+0.5 EV"], ["rawCooler", "−500 K"], ["rawWarmer", "+500 K"],
+          ["rawReset", t("Adjust.Reset")]].map(([action, label]) => ({ label, action: () => this.layers({ ...at, action }) })),
+      });
       items.push({ label: t("Filters.AutoNoise"), action: () => this.layers({ ...at, action: "autoNoise" }) },
         { label: t("Filters.SaveAction"), disabled: !row.filters, action: () => this.layers({ ...at, action: "saveFilters" }) },
         { label: t("Filters.Replay"), disabled: !this.info.hasSavedFilters, action: () => this.layers({ ...at, action: "replayFilters" }) },

@@ -11,6 +11,19 @@ enum LayerActions {
         let id = (request["layer"] as? String).flatMap(UUID.init(uuidString:))
         let group = (request["group"] as? String).flatMap(UUID.init(uuidString:))
         switch request["action"] as? String {
+        case "rawDarker", "rawBrighter", "rawCooler", "rawWarmer", "rawReset":
+            let layer = try unlocked(id, in: composition)
+            guard var settings = layer.image.rawSource else { throw BayerDNG.Failure.unsupported }
+            switch request["action"] as? String {
+            case "rawDarker": settings.exposure = max(-5, settings.exposure - 0.5)
+            case "rawBrighter": settings.exposure = min(5, settings.exposure + 0.5)
+            case "rawCooler": settings.temperature = max(2200, (settings.temperature ?? 5500) - 500)
+            case "rawWarmer": settings.temperature = min(11000, (settings.temperature ?? 5500) + 500)
+            default: settings.exposure = 0; settings.temperature = nil
+            }
+            let image = try BayerDNG.develop(settings)
+            guard image.size == layer.image.size else { throw BayerDNG.Failure.unsupported }
+            composition[layer.id]?.image = image
         case "playAction", "batchAction":
             if let id { composition.playAction(on: id, batch: request["action"] as? String == "batchAction") }
         case "autoNoise", "saveFilters", "replayFilters", "batchFilters":

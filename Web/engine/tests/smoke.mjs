@@ -728,6 +728,45 @@ await test("refinement previews preserve selection and produce an undoable layer
   assert.ok(!call({ op: "undo", doc }).response.rows[0].masked);
 });
 
+await test("16-bit Bayer development keeps source samples through ZIP and reset", () => {
+  const tags = [[256, 4, 1, 12], [257, 4, 1, 8], [258, 3, 1, 16], [259, 3, 1, 1], [262, 3, 1, 32803],
+    [273, 4, 1, 512], [278, 4, 1, 8], [279, 4, 1, 192], [33421, 3, 2, 0x20002], [33422, 1, 4, 0x02010100],
+    [50706, 1, 4, 0x0401], [50721, 10, 9, 256]];
+  const data = Buffer.alloc(704);
+  data.write("II");
+  data.writeUInt16LE(42, 2);
+  data.writeUInt32LE(8, 4);
+  data.writeUInt16LE(tags.length, 8);
+  tags.forEach(([key, kind, count, value], i) => {
+    const p = 10 + i * 12;
+    data.writeUInt16LE(key, p);
+    data.writeUInt16LE(kind, p + 2);
+    data.writeUInt32LE(count, p + 4);
+    data.writeUInt32LE(value, p + 8);
+  });
+  [324, -154, -50, -97, 188, 4, 6, -20, 106].forEach((v, i) => {
+    data.writeInt32LE(v, 256 + i * 8);
+    data.writeUInt32LE(100, 260 + i * 8);
+  });
+  for (let i = 0; i < 96; i++) data.writeUInt16LE(12000 + 10 * i, 512 + i * 2);
+  const { doc, rows } = call({ op: "open", name: "sensor.dng" }, data).response;
+  assert.ok(rows[0].raw);
+  const render = doc => Array.from(call({ op: "render", doc }).payload);
+  const original = render(doc);
+  call({ op: "layers", doc, layer: rows[0].id, action: "rawBrighter" });
+  const brighter = render(doc);
+  assert.ok(brighter[0] > original[0]);
+  call({ op: "layers", doc, layer: rows[0].id, action: "rawWarmer" });
+  assert.ok(render(doc)[0] > brighter[0]);
+  const bytes = call({ op: "export", doc, format: "easel" }).payload;
+  const copy = call({ op: "open", name: "copy.easel.zip" }, bytes).response;
+  assert.equal(copy.rows[0].rawExposure, 0.5);
+  assert.equal(copy.rows[0].rawTemperature, 6000);
+  call({ op: "layers", doc: copy.doc, layer: copy.rows[0].id, action: "rawReset" });
+  assert.deepEqual(render(copy.doc), original);
+  assert.equal(engine.call({ op: "open", name: "broken.dng" }, data.subarray(0, 550)).response.ok, false);
+});
+
 await test("spot ink and coverage survive Easel, PSD and PSB exchange", () => {
   const { doc } = call({ op: "new", width: 32, height: 24 }).response;
   call({ op: "select", doc, shape: "rectangle", rect: [3, 4, 10, 10] });

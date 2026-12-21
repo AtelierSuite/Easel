@@ -162,6 +162,13 @@ public sealed partial class MainWindow : Window
             Command("Canvas.FlipHorizontal", "flipHorizontal"), Command("Canvas.FlipVertical", "flipVertical"), Line(),
             Command("Layers.Flatten", "flatten"));
 
+        var raw = Sub("RAW");
+        foreach (var (command, label) in new[] { ("rawDarker", "−0.5 EV"), ("rawBrighter", "+0.5 EV"),
+            ("rawCooler", "−500 K"), ("rawWarmer", "+500 K"), ("rawReset", Loc.T("Adjust.Reset")) })
+        {
+            layerCommands[command] = Item(label, () => Run(command));
+            raw.Items.Add(layerCommands[command]);
+        }
         var adjustment = Sub(Loc.T("Layers.NewAdjustment"));
         adjustmentMenu = adjustment;
         var layer = Bar("Menu.Layer",
@@ -171,7 +178,7 @@ public sealed partial class MainWindow : Window
             LayerCommand("Action.Record", "recordAction"), LayerCommand("Action.Stop", "stopAction"),
             LayerCommand("Action.Files", "actionFiles"),
             LayerCommand("Action.Cancel", "cancelAction"), LayerCommand("Action.Play", "playAction"), LayerCommand("Action.Batch", "batchAction"), Line(),
-            LayerCommand("Filters.AutoNoise", "autoNoise"), LayerCommand("Filters.SaveAction", "saveFilters"),
+            raw, LayerCommand("Filters.AutoNoise", "autoNoise"), LayerCommand("Filters.SaveAction", "saveFilters"),
             LayerCommand("Filters.Replay", "replayFilters"), LayerCommand("Filters.Batch", "batchFilters"), Line(),
             LayerCommand("Trace.Title", "trace"), LayerCommand("Mask.RemoveBackground", "removeBackground"), Line(),
             LayerCommand("Windows.Relink", "relink"), LayerCommand("Layers.Rasterize", "rasterize"), Line(),
@@ -440,6 +447,10 @@ public sealed partial class MainWindow : Window
         layerCommands["stopAction"].IsEnabled = layerCommands["cancelAction"].IsEnabled = recording;
         layerCommands["actionFiles"].IsEnabled = !recording && playable;
         layerCommands["playAction"].IsEnabled = layerCommands["batchAction"].IsEnabled = !recording && playable && layerCommands["trace"].IsEnabled;
+        var hasRaw = row is { GroupLocked: false, Locked: false } && CurrentLayer is { } rawLayer &&
+            rawLayer.TryGetProperty("raw", out var rawFlag) && rawFlag.GetBoolean();
+        foreach (var command in new[] { "rawBrighter", "rawDarker", "rawCooler", "rawWarmer", "rawReset" })
+            layerCommands[command].IsEnabled = hasRaw;
         layerCommands["autoNoise"].IsEnabled = layerCommands["trace"].IsEnabled;
         layerCommands["saveFilters"].IsEnabled = layerCommands["batchFilters"].IsEnabled = row?.Filters > 0;
         layerCommands["replayFilters"].IsEnabled = layerCommands["trace"].IsEnabled && Info is { } filterInfo && filterInfo.GetProperty("hasSavedFilters").GetBoolean();

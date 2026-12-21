@@ -610,6 +610,8 @@ final class Bridge {
                     "kind": "layer", "id": layer.id.uuidString, "name": layer.name, "depth": depth,
                     "visible": layer.isVisible, "opacity": layer.opacity, "blendMode": layer.blendMode.rawValue,
                     "locked": layer.isLocked, "clipped": layer.isClipped, "masked": layer.mask != nil,
+                    "raw": layer.image.rawSource != nil, "rawExposure": layer.image.rawSource?.exposure ?? 0,
+                    "rawTemperature": layer.image.rawSource?.temperature ?? 5500,
                     "type": Self.type(of: layer), "effects": layer.effects.count, "filters": layer.filters.count,
                     "filterMask": layer.filterMask != nil, "filterMaskEnabled": layer.filterMask?.isEnabled ?? false,
                     "missingLink": layer.missingLink?.fileName ?? NSNull(),
