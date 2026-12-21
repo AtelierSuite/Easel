@@ -75,6 +75,20 @@ extension Layer {
         let rendered = VectorRenderer.render(content)
         let size = CGSize(width: rendered.image.width, height: rendered.image.height)
         let center = CGPoint(x: rendered.origin.x + size.width / 2, y: rendered.origin.y + size.height / 2)
+        if rendered.origin != .zero || size != image.size {
+            let oldRect = CGRect(x: -rendered.origin.x, y: -rendered.origin.y, width: image.size.width, height: image.size.height)
+            func reposition(_ mask: LayerMask) -> LayerMask {
+                let bitmap = Bitmap.render(size: size) { context in
+                    context.setFillColor(RGBAColor.white.cgColor)
+                    context.fill(CGRect(origin: .zero, size: size))
+                    context.clear(oldRect)
+                    Bitmap.draw(mask.image.cgImage, in: oldRect, context: context)
+                }
+                return LayerMask(image: LayerImage(bitmap), isEnabled: mask.isEnabled)
+            }
+            mask = mask.map(reposition)
+            filterMask = filterMask.map(reposition)
+        }
         vector = rendered.content
         image = LayerImage(rendered.image)
         transform.position = center.applying(oldAffine)

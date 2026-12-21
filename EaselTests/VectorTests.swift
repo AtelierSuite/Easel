@@ -15,6 +15,29 @@ struct VectorLayerTests {
         return Layer.vector(VectorPath.shape(spec), name: "Square")
     }
 
+    @Test func changingVectorBoundsKeepsBothMasksAligned() throws {
+        var layer = square()
+        let selection = Selection(shape: .rectangle(CGRect(x: 0, y: 0, width: 20, height: 40)))
+        layer.mask = .revealing(selection, of: layer, canvasSize: CGSize(width: 40, height: 40))
+        layer.filterMask = layer.mask?.inverted()
+        layer.filterMask?.isEnabled = false
+        var content = try #require(layer.vector)
+        content.paths[0].nodes[0].point.x -= 8
+        layer.setVector(content)
+        let mask = try #require(layer.mask)
+        let filter = try #require(layer.filterMask)
+        #expect(mask.image.size == layer.image.size)
+        #expect(filter.image.size == layer.image.size)
+        #expect(!filter.isEnabled)
+        for x in [18, 21] {
+            let point = layer.localPoint(CGPoint(x: x, y: 20))
+            let a = TestImages.pixel(mask.image.cgImage, x: Int(point.x), y: Int(point.y)).alpha
+            let b = TestImages.pixel(filter.image.cgImage, x: Int(point.x), y: Int(point.y)).alpha
+            #expect(a == (x < 20 ? 255 : 0))
+            #expect(b == 255 - a)
+        }
+    }
+
     @Test func shapesBecomeVectorLayersInPlace() {
         let layer = square()
         #expect(layer.isVector)
