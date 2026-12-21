@@ -10,6 +10,7 @@ import Paintbrush
 final class Bridge {
     static let shared = Bridge()
 
+    private var recordings: [Int: (layer: UUID, draft: RecordedAction)] = [:]
     private var documents: [Int: Composition] = [:]
     private var pixelmatorSources: [Int: Data] = [:]
     private var histories: [Int: History] = [:]
@@ -79,6 +80,7 @@ final class Bridge {
             return add(Sample.composition())
 
         case "close":
+            recordings[try id(request)] = nil
             pixelmatorSources[try id(request)] = nil
             documents[try id(request)] = nil
             checkpoints[try id(request)] = nil
@@ -215,8 +217,29 @@ final class Bridge {
         case "update":
             return try edit(request, undoable: request["expanded"] == nil) { Edits.apply(request, to: &$0) }
 
+        case "actionImage":
+            guard let action = try document(request).recordedAction, let payload else { throw ImageCodec.Failure.unwritable }
+            output = try action.png(from: payload)
+            return [:]
+
         case "layers":
-            let selection = selections[try id(request)]
+            let key = try id(request)
+            switch request["action"] as? String {
+            case "recordAction":
+                guard let id = (request["layer"] as? String).flatMap(UUID.init(uuidString:)),
+                      let picture = documents[key], let layer = picture[id], !picture.isLocked(layer), !layer.isAdjustment
+                else { throw Failure(message: String(localized: "Error.LayerLocked")) }
+                recordings[key] = (id, RecordedAction())
+                return describe(key)
+            case "cancelAction":
+                recordings[key] = nil
+                return describe(key)
+            case "stopAction":
+                guard let draft = recordings.removeValue(forKey: key)?.draft, draft.count > 0 else { return describe(key) }
+                return try edit(request) { $0.recordedAction = draft }
+            default: break
+            }
+            let selection = selections[key]
             var picked: UUID?
             var result = try edit(request) { picked = try LayerActions.perform(request, in: &$0, selection: selection, payload: payload) }
             result["added"] = picked?.uuidString
@@ -398,7 +421,7 @@ final class Bridge {
             let format = request["format"] as? String ?? "png"
             if format == "pxd" {
                 guard let data = pixelmatorSources[try id(request)], !composition.needsCopyBeforeEditing,
-                      composition.channels.isEmpty && composition.slices.isEmpty else { throw PXDReader.Failure.notPixelmator }
+                      composition.channels.isEmpty && composition.slices.isEmpty && composition.recordedAction == nil else { throw PXDReader.Failure.notPixelmator }
                 let original = FileWrapper(regularFileWithContents: data)
                 let file = try PXDWriter.fileWrapper(for: composition, original: original)
                 guard let bytes = file.regularFileContents else { throw PXDReader.Failure.notPixelmator }
@@ -489,6 +512,9 @@ final class Bridge {
         }
         documents[documentID] = composition
         if undoable && composition != before {
+            if let id = recordings[documentID]?.layer, before.size == composition.size, let old = before[id], let new = composition[id] {
+                recordings[documentID]?.draft.record(from: old, to: new)
+            }
             let label: String = switch request["op"] as? String {
             case "stroke", "gradient", "fill", "clear", "withSelection": "History.EditPixels"
             case "place", "move", "transform": "History.Move"
@@ -527,7 +553,9 @@ final class Bridge {
         guard let composition = documents[documentID] else { return [:] }
         var result = describe(composition)
         let history = histories[documentID] ?? History()
-        result["canExportPXD"] = pixelmatorSources[documentID] != nil && !composition.needsCopyBeforeEditing && composition.channels.isEmpty && composition.slices.isEmpty
+        result["canExportPXD"] = pixelmatorSources[documentID] != nil && !composition.needsCopyBeforeEditing && composition.channels.isEmpty && composition.slices.isEmpty && composition.recordedAction == nil
+        result["recordingAction"] = recordings[documentID] != nil
+        result["actionSteps"] = recordings[documentID]?.draft.count ?? composition.recordedAction?.count ?? 0
         result["checkpoints"] = checkpoints[documentID]?.keys.sorted() ?? []
         result["historyLabels"] = history.labels
         result["historyIndex"] = history.undos.count

@@ -58,12 +58,34 @@ try {
       await page.waitForFunction(() => window.batchBytes && !easel.saving);
       assert.deepEqual(await page.evaluate(() => {
         const text = new TextDecoder().decode(window.batchBytes);
-        delete window.showSaveFilePicker;
         return ["Web.jpg", "Thumbnail.jpg", "FullPNG.png"].map(name => text.includes(name));
       }), [true, true, true]);
       assert.equal(await page.evaluate(() => easel.edited), true);
       await page.evaluate(() => easel.perform("undo"));
       await page.waitForFunction(() => easel.info.width === 160 && easel.info.rows.length === 1);
+      const image = await page.evaluate(async () => {
+        const { payload } = await easel.engine.call("export", { doc: easel.doc, format: "png", snapshot: true });
+        await easel.edit("layers", { action: "recordAction" });
+        await easel.edit("update", { id: easel.selected, opacity: 0.5 });
+        await easel.edit("layers", { action: "stopAction" });
+        delete window.batchBytes;
+        return [...new Uint8Array(payload)];
+      });
+      assert.equal(await page.evaluate(() => easel.info.actionSteps), 1);
+      const chooser = page.waitForEvent("filechooser", { timeout: 10000 });
+      await page.evaluate(() => easel.actionFiles());
+      await (await chooser).setFiles(["One.png", "Two.png"].map(name => ({ name, mimeType: "image/png", buffer: Buffer.from(image) })));
+      await page.waitForFunction(() => window.batchBytes && !easel.saving);
+      assert.deepEqual(await page.evaluate(() => {
+        const text = new TextDecoder().decode(window.batchBytes);
+        delete window.showSaveFilePicker;
+        return ["1-One.png", "2-Two.png"].map(name => text.includes(name));
+      }), [true, true]);
+      await page.evaluate(async () => {
+        await easel.perform("undo");
+        await easel.perform("undo");
+      });
+      await page.waitForFunction(() => easel.info.rows[0].opacity === 1 && !easel.info.actionSteps);
       if (type === chromium) await page.evaluate(async () => {
         const { savePackage, choosePackage, writePackage } = await import("/app/files.js");
         const root = await navigator.storage.getDirectory();

@@ -611,6 +611,40 @@ export class EaselWindow {
     input.focus();
   }
 
+  actionFiles() {
+    const doc = this.doc;
+    if (doc == null || this.saving || !this.info?.actionSteps || this.info.recordingAction) return;
+    const picker = document.createElement("input");
+    picker.type = "file";
+    picker.accept = "image/png,image/jpeg";
+    picker.multiple = true;
+    picker.addEventListener("change", async () => {
+      if (!picker.files.length || this.saving || this.doc !== doc) return;
+      this.saving = true;
+      this.setBusy(t("Web.Exporting"));
+      try {
+        const entries = [];
+        let total = 0;
+        for (const file of picker.files) {
+          if (doc !== this.doc) return;
+          const { payload } = await this.engine.call("actionImage", { doc }, new Uint8Array(await file.arrayBuffer()));
+          total += payload.byteLength;
+          if (total > 256 * 1024 * 1024 || entries.length >= 1000) throw new Error(t("Error.ImageUnwritable"));
+          const stem = file.name.replace(/\.[^.]*$/, "").replace(/[/\\:*?"<>|%\x00-\x1f]/g, "-").slice(0, 80);
+          entries.push({ path: String(entries.length + 1) + "-" + stem + ".png", bytes: new Uint8Array(payload) });
+        }
+        this.setBusy(null);
+        await saveFile(zip(entries), "Easel.zip", "application/zip");
+      } catch (error) {
+        if (error.name !== "AbortError") this.alert(t("Web.Error.Export %@", error.message));
+      } finally {
+        this.saving = false;
+        this.setBusy(null);
+      }
+    }, { once: true });
+    picker.click();
+  }
+
   exportPresets() {
     const doc = this.doc, info = this.info, name = this.name;
     if (doc == null || this.saving) return;

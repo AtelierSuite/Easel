@@ -8,6 +8,10 @@ import UniformTypeIdentifiers
 /// into a different order, swiped away, or painted in for good.
 struct LayerFiltersPanel: View {
     @Bindable var state: EditorState
+    @State private var choosingFiles = false
+    @State private var exportingBatch = false
+    @State private var processing = false
+    @State private var batch: ActionArchive?
 
     var body: some View {
         Group {
@@ -18,6 +22,49 @@ struct LayerFiltersPanel: View {
             }
         }
         .panelActions(confirm: { state.presentedPanel = nil })
+        .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.png, .jpeg], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result, !urls.isEmpty, let action = state.composition.recordedAction else { return }
+            processing = true
+            Task {
+                defer { processing = false }
+                do {
+                    batch = try await ActionArchive.process(urls, with: action)
+                    exportingBatch = true
+                } catch { state.errorMessage = error.localizedDescription }
+            }
+        }
+        .fileExporter(isPresented: $exportingBatch, document: batch, contentType: .zip, defaultFilename: "Easel") { result in
+            batch = nil
+            if case .failure(let error) = result { state.errorMessage = error.localizedDescription }
+        }
+        .overlay { if processing { ProgressView() } }
+    }
+
+    private struct ActionArchive: FileDocument {
+        static let readableContentTypes: [UTType] = [.zip]
+        let data: Data
+        init(data: Data) { self.data = data }
+        init(configuration: ReadConfiguration) throws {
+            guard let bytes = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+            data = bytes
+        }
+        func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
+
+        @concurrent static func process(_ urls: [URL], with action: RecordedAction) async throws -> Self {
+            var entries: [ZipArchive.Entry] = []
+            var total = 0
+            for (index, url) in urls.enumerated() {
+                let accessing = url.startAccessingSecurityScopedResource()
+                defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+                let image = try action.png(from: Data(contentsOf: url))
+                total += image.count
+                guard total <= 256 * 1024 * 1024, index < 1000 else { throw ImageCodec.Failure.unwritable }
+                let name = url.deletingPathExtension().lastPathComponent
+                    .components(separatedBy: CharacterSet(charactersIn: "/:\\?%*|\"<>").union(.controlCharacters)).joined(separator: "-")
+                entries.append(.init(name: "\(index + 1)-\(name.prefix(80)).png", contents: image))
+            }
+            return Self(data: ZipArchive.archive(entries))
+        }
     }
 
     private func filterList(_ layer: Layer) -> some View {
@@ -124,6 +171,21 @@ struct LayerFiltersPanel: View {
                 }
                 Button("Adjust.Reset") { state.developRaw(layer, reset: true) }
             }.disabled(state.composition.isLocked(layer))
+        }
+        if state.recordingLayer != nil {
+            Button { state.finishAction(save: true) } label: {
+                HStack { Text("Action.Stop"); Text(verbatim: "(\(state.actionDraft.count))") }
+            }
+            Button("Action.Cancel") { state.finishAction(save: false) }
+        } else {
+            Button("Action.Record") { state.recordingLayer = layer.id }
+                .disabled(state.composition.isLocked(layer) || layer.isAdjustment)
+            Button("Action.Play") { state.update { $0.playAction(on: layer.id, batch: false) } }
+                .disabled(state.composition.recordedAction == nil || state.composition.isLocked(layer) || layer.isAdjustment)
+            Button("Action.Files") { choosingFiles = true }
+                .disabled(processing || state.composition.recordedAction == nil)
+            Button("Action.Batch") { state.update { $0.playAction(on: layer.id, batch: true) } }
+                .disabled(state.composition.recordedAction == nil || state.composition.layers.count < 2)
         }
         Button("Filters.AutoNoise") { state.update { $0.runFilters("autoNoise", on: layer.id) } }
             .disabled(state.composition.isLocked(layer))

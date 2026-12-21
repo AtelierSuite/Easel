@@ -21,6 +21,7 @@ package struct Composition: Equatable, Sendable {
     package var patterns: [PatternSwatch] = []
     /// Saved arrangements of the layers; see `LayerComp`.
     package var layerComps: [LayerComp] = []
+    package var recordedAction: RecordedAction?
     package var savedFilters: [LayerFilter] = []
     package var channels: [SavedChannel] = []
     /// Parts of the canvas exported as pictures of their own.

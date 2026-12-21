@@ -82,6 +82,8 @@ public sealed partial class MainWindow
             case "copy": _ = CopyPicture(cut: false); break;
             case "paste": _ = Paste(); break;
             case "clear": _ = Edit("clear", new JsonObject()); break;
+            case "actionFiles": _ = ActionFiles(); break;
+            case "recordAction" or "stopAction" or "cancelAction" or "playAction" or "batchAction": LayerAction(command); break;
             case "autoNoise" or "saveFilters" or "replayFilters" or "batchFilters": LayerAction(command); break;
             case "subject": _ = SelectArea(new JsonObject { ["shape"] = "subject", ["mode"] = selectionMode }); break;
             case "removeBackground": LayerAction("removeBackground"); break;
@@ -343,6 +345,41 @@ public sealed partial class MainWindow
         documentName = Path.GetFileNameWithoutExtension(file.Path);
         ShowTitle();
         return !dirty;
+    }
+
+    async Task ActionFiles()
+    {
+        if (doc is not int id || writing) return;
+        writing = true;
+        try
+        {
+            var picker = Initialize(new FileOpenPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary });
+            foreach (var type in new[] { ".png", ".jpeg", ".jpg" }) picker.FileTypeFilter.Add(type);
+            var files = await picker.PickMultipleFilesAsync();
+            if (files.Count == 0 || doc != id) return;
+            var destination = Initialize(new FileSavePicker { SuggestedFileName = "Easel" });
+            destination.FileTypeChoices.Add("ZIP", [".zip"]);
+            var output = await destination.PickSaveFileAsync();
+            if (output == null || doc != id) return;
+            var stamp = await Task.Run(() => DocumentStore.Stamp(output.Path));
+            using var bytes = new MemoryStream();
+            using (var zip = new ZipArchive(bytes, ZipArchiveMode.Create, true))
+            {
+                var index = 0;
+                foreach (var file in files)
+                {
+                    if (doc != id) return;
+                    var result = await engine.Call("actionImage", new JsonObject { ["doc"] = id }, await File.ReadAllBytesAsync(file.Path));
+                    var png = result.Payload ?? throw new InvalidDataException();
+                    if (index >= 1000 || bytes.Length + png.Length > 256 * 1024 * 1024) throw new InvalidDataException(Loc.T("Error.ImageUnwritable"));
+                    using var entry = zip.CreateEntry($"{++index}-{Path.GetFileNameWithoutExtension(file.Name)}.png", CompressionLevel.NoCompression).Open();
+                    await entry.WriteAsync(png);
+                }
+            }
+            await Task.Run(() => DocumentStore.Write(output.Path, bytes.ToArray(), false, stamp));
+        }
+        catch (Exception error) { await Alert(error.Message); }
+        finally { writing = false; }
     }
 
     async Task ExportPresets()

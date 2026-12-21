@@ -582,6 +582,15 @@ export class LayersInspector {
         : { label: t("Layers.ClipToBelow"), disabled: !row.canClip, action: () => this.layers({ ...at, action: "clip", clipped: true }, { select: false }) },
     ];
     if (row.type !== "adjustment" && !row.locked) {
+      if (this.info.recordingAction) {
+        items.push({ label: t("Action.Stop") + " (" + this.info.actionSteps + ")", action: () => this.layers({ ...at, action: "stopAction" }) },
+          { label: t("Action.Cancel"), action: () => this.layers({ ...at, action: "cancelAction" }) });
+      } else {
+        items.push({ label: t("Action.Record"), action: () => this.layers({ ...at, action: "recordAction" }) },
+          { label: t("Action.Play"), disabled: !this.info.actionSteps, action: () => this.layers({ ...at, action: "playAction" }) },
+          { label: t("Action.Files"), disabled: !this.info.actionSteps, action: () => this.window.actionFiles() },
+          { label: t("Action.Batch"), disabled: !this.info.actionSteps, action: () => this.layers({ ...at, action: "batchAction" }) });
+      }
       items.push({ label: t("Filters.AutoNoise"), action: () => this.layers({ ...at, action: "autoNoise" }) },
         { label: t("Filters.SaveAction"), disabled: !row.filters, action: () => this.layers({ ...at, action: "saveFilters" }) },
         { label: t("Filters.Replay"), disabled: !this.info.hasSavedFilters, action: () => this.layers({ ...at, action: "replayFilters" }) },

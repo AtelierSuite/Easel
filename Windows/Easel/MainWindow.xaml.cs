@@ -167,6 +167,9 @@ public sealed partial class MainWindow : Window
             Command("Layers.NewLayer", "newLayer", "Ctrl+Shift+N", Ctrl | Shift, VirtualKey.N), adjustment,
             Command("Layers.Duplicate", "duplicate", "Ctrl+J", Ctrl, VirtualKey.J), LayerCommand("Layers.Delete", "deleteLayer"), Line(),
             Command("Layers.MergeDown", "mergeDown", "Ctrl+E", Ctrl, VirtualKey.E), Command("Groups.Group", "group", "Ctrl+G", Ctrl, VirtualKey.G),
+            LayerCommand("Action.Record", "recordAction"), LayerCommand("Action.Stop", "stopAction"),
+            LayerCommand("Action.Files", "actionFiles"),
+            LayerCommand("Action.Cancel", "cancelAction"), LayerCommand("Action.Play", "playAction"), LayerCommand("Action.Batch", "batchAction"), Line(),
             LayerCommand("Filters.AutoNoise", "autoNoise"), LayerCommand("Filters.SaveAction", "saveFilters"),
             LayerCommand("Filters.Replay", "replayFilters"), LayerCommand("Filters.Batch", "batchFilters"), Line(),
             LayerCommand("Trace.Title", "trace"), LayerCommand("Mask.RemoveBackground", "removeBackground"), Line(),
@@ -429,6 +432,12 @@ public sealed partial class MainWindow : Window
             selected.TryGetProperty("missingLink", out var link) && link.ValueKind == System.Text.Json.JsonValueKind.String;
         layerCommands["deleteLayer"].IsEnabled = CanDelete(row);
         layerCommands["trace"].IsEnabled = row is { IsGroup: false, GroupLocked: false, Type: not "adjustment" };
+        bool recording = Info is { } actionInfo && actionInfo.TryGetProperty("recordingAction", out var active) && active.GetBoolean();
+        bool playable = Info is { } playbackInfo && playbackInfo.TryGetProperty("actionSteps", out var steps) && steps.GetInt32() > 0;
+        layerCommands["recordAction"].IsEnabled = !recording && layerCommands["trace"].IsEnabled;
+        layerCommands["stopAction"].IsEnabled = layerCommands["cancelAction"].IsEnabled = recording;
+        layerCommands["actionFiles"].IsEnabled = !recording && playable;
+        layerCommands["playAction"].IsEnabled = layerCommands["batchAction"].IsEnabled = !recording && playable && layerCommands["trace"].IsEnabled;
         layerCommands["autoNoise"].IsEnabled = layerCommands["trace"].IsEnabled;
         layerCommands["saveFilters"].IsEnabled = layerCommands["batchFilters"].IsEnabled = row?.Filters > 0;
         layerCommands["replayFilters"].IsEnabled = layerCommands["trace"].IsEnabled && Info is { } filterInfo && filterInfo.GetProperty("hasSavedFilters").GetBoolean();

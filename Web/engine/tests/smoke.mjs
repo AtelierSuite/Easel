@@ -842,6 +842,36 @@ await test("extending the canvas keeps original layers and fills the border", ()
   call({ op: "close", doc });
 });
 
+await test("recorded moves and opacity replay after reopening and on a separate image", () => {
+  const { doc, rows } = call({ op: "new", width: 16, height: 16 }).response;
+  const layer = rows[0].id;
+  const input = call({ op: "export", doc, format: "png", snapshot: true }).payload;
+  const run = (action, id = layer) => call({ op: "layers", doc, layer: id, action }).response;
+  const target = run("duplicate").added;
+  assert.ok(run("recordAction").recordingAction);
+  call({ op: "move", doc, layer, dx: 2, dy: 0 });
+  call({ op: "move", doc, layer, dx: 2, dy: 0 });
+  call({ op: "update", doc, id: layer, opacity: 0.5 });
+  const stopped = run("stopAction");
+  assert.equal(stopped.recordingAction, false);
+  assert.equal(stopped.actionSteps, 2);
+  assert.equal(run("playAction", target).rows.find(row => row.id === target).opacity, 0.5);
+  assert.equal(call({ op: "undo", doc }).response.rows.find(row => row.id === target).opacity, 1);
+  call({ op: "update", doc, id: target, locked: true });
+  assert.equal(run("batchAction").rows.find(row => row.id === target).opacity, 1);
+  run("recordAction");
+  assert.equal(run("cancelAction").actionSteps, 2);
+  const archive = call({ op: "export", doc, format: "easel" }).payload;
+  const copy = call({ op: "open", name: "action.easel" }, archive).response;
+  assert.equal(copy.actionSteps, 2);
+  const output = call({ op: "actionImage", doc: copy.doc }, input).payload;
+  const image = call({ op: "open", name: "export.png" }, output).response;
+  const pixels = call({ op: "render", doc: image.doc }).payload;
+  assert.equal(pixel(pixels, 16, 1, 5)[3], 0);
+  assert.ok(Math.abs(pixel(pixels, 16, 8, 5)[3] - 128) <= 1);
+  for (const id of [doc, copy.doc, image.doc]) call({ op: "close", doc: id });
+});
+
 await test("saved filters replay across layers and skip locked batch targets", () => {
   const { doc, rows } = call({ op: "new", width: 32, height: 24 }).response;
   const run = (action, layer = rows[0].id) => call({ op: "layers", doc, layer, action }).response;

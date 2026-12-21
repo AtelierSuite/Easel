@@ -7,6 +7,30 @@ import Testing
 
 @Suite("Saving and opening")
 struct ArchiveTests {
+    @Test func actionKeepsRelativeMovesAndStylesAcrossSaves() throws {
+        var document = Composition.blank(size: CGSize(width: 24, height: 12), fill: .white)
+        let layer = document.layers[0]
+        var edited = layer
+        edited.opacity = 0.5
+        edited.transform.position.x += 3
+        edited.transform.scaleX = -1
+        edited.filters = [LayerFilter(kind: .motionBlur)]
+        edited.blendMode = .multiply
+        var action = RecordedAction()
+        action.record(from: layer, to: edited)
+        document.recordedAction = action
+        var reopened = try CompositionArchive.composition(fromZip: CompositionArchive.zipped(document))
+        reopened.playAction(on: layer.id, batch: false)
+        let played = reopened.layers[0]
+        #expect(played.transform == edited.transform)
+        #expect(played.blendMode == .multiply)
+        #expect(played.opacity == 0.5)
+        #expect(played.filters.first?.kind == .motionBlur)
+        #expect(played.filters.first?.id != edited.filters.first?.id)
+        let png = try action.png(from: layer.image.pngData())
+        #expect(try ImageCodec.decode(png).width == 24)
+    }
+
     @Test func rawSourceStaysWithItsRenderedLayer() throws {
         var document = Composition.blank(size: CGSize(width: 6, height: 5), fill: .white)
         let source = LayerImage.RawSource(data: Data([1, 2, 3, 4]), exposure: 0.5, temperature: 4200)

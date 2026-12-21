@@ -36,6 +36,15 @@ final class EditorState {
             if tool == .eraser { tool = previous }
         }
     }
+    var recordingLayer: Layer.ID?
+    var actionDraft = RecordedAction()
+
+    func finishAction(save: Bool) {
+        recordingLayer = nil
+        if save, actionDraft.count > 0 { update { $0.recordedAction = actionDraft } }
+        actionDraft = RecordedAction()
+    }
+
     var movePeers = Set<Layer.ID>()
     var activeLayerID: Layer.ID? {
         didSet {
@@ -399,6 +408,9 @@ final class EditorState {
             isAskingToCopy = true
         }
         let previous = self.composition
+        if let id = recordingLayer, previous.size == composition.size, let old = previous[id], let new = composition[id] {
+            actionDraft.record(from: old, to: new)
+        }
         replaced = previous
         self.composition = composition
         guard unsaved == nil else { return }
@@ -507,6 +519,7 @@ final class EditorState {
     /// Takes in the picture as its file has it, read again, in place of
     /// the one being edited and whatever was held back or handed over.
     func revert(to composition: Composition) {
+        finishAction(save: false)
         heldEdit = nil
         isAskingToCopy = false
         unsaved = nil
