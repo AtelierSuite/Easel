@@ -702,6 +702,24 @@ await test("foreground selection, layer mask and editable image trace", () => {
   call({ op: "close", doc });
 });
 
+await test("a native copy retains the original 16-bit grayscale Photoshop bytes", () => {
+  const input = Buffer.alloc(44);
+  input.write("8BPS");
+  input.writeUInt16BE(1, 4);
+  input.writeUInt16BE(1, 12);
+  input.writeUInt32BE(1, 14);
+  input.writeUInt32BE(1, 18);
+  input.writeUInt16BE(16, 22);
+  input.writeUInt16BE(1, 24);
+  input.writeUInt16BE(0x8123, 40);
+  const { doc, losses } = call({ op: "open", name: "gray.psd" }, input).response;
+  assert.ok(losses.length >= 2);
+  const zip = call({ op: "export", doc, format: "easel" }).payload;
+  const original = execFileSync("python3", ["-c", "import sys,io,zipfile;sys.stdout.buffer.write(zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())).read('Layers/Original.psd'))"], { input: zip });
+  assert.deepEqual(original, input);
+  call({ op: "close", doc });
+});
+
 for (const path of process.argv.slice(2)) {
   await test(`opens ${basename(path)}`, async () => {
     const bytes = new Uint8Array(await readFile(path));

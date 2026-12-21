@@ -99,6 +99,7 @@ package enum PSDReader {
                 resources: resources.kept, colorProfile: mode == .rgb ? resources.colorProfile : nil, losses: losses
             )
             composition.writeBackLosses = losses
+            if !losses.isEmpty { composition.sourcePhotoshop = data }
             return composition
         }
         var composition = Composition(size: canvas, layers: layers, groups: groups)
@@ -146,6 +147,7 @@ package enum PSDReader {
         )
         composition.normalizeGroups()
         composition.writeBackLosses = losses
+        if !losses.isEmpty { composition.sourcePhotoshop = data }
         return composition
     }
 

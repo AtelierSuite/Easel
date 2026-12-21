@@ -27,6 +27,7 @@ package struct Composition: Equatable, Sendable {
     /// Pixels per inch, when the file it came from said.
     package var resolution: Double?
     /// What its Photoshop file had that Easel does not use, to write back.
+    package var sourcePhotoshop: Data?
     package var photoshop: PhotoshopDocumentExtras?
     /// Set by a reader to what the file holds that writing the picture back
     /// to it would lose: such a file is saved as a copy before it is

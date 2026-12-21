@@ -43,6 +43,7 @@ package enum CompositionArchive {
         package var layerComps: [LayerComp]?
         package var channels: [SavedChannel]?
         package var artboards: [Artboard]?
+        package var sourceFile: String?
         package var resolution: Double?
         /// What the Photoshop file it came from had beyond its layers, kept
         /// as a file of its own.
@@ -245,6 +246,12 @@ package enum CompositionArchive {
             try write(file, try pattern.image.pngData())
             patterns.append(PatternRecord(id: pattern.id, name: pattern.name, file: file))
         }
+        var sourceFile: String?
+        if let source = composition.sourcePhotoshop {
+            let name = prefix + (source.prefix(6).last == 2 ? "Original.psb" : "Original.psd")
+            try write(name, source)
+            sourceFile = name
+        }
         var photoshopFile: String?
         if let extras = composition.photoshop {
             photoshopFile = prefix + "photoshop.plist"
@@ -260,6 +267,7 @@ package enum CompositionArchive {
             layerComps: composition.layerComps.isEmpty ? nil : composition.layerComps,
             channels: composition.channels.isEmpty ? nil : composition.channels,
             artboards: composition.artboards.isEmpty ? nil : composition.artboards,
+            sourceFile: sourceFile,
             resolution: composition.resolution,
             photoshopFile: photoshopFile
         )
@@ -336,6 +344,10 @@ package enum CompositionArchive {
         composition.guides = manifest.guides ?? []
         composition.swatches = manifest.swatches ?? []
         composition.layerComps = manifest.layerComps ?? []
+        if let file = manifest.sourceFile {
+            guard let source = read(file), source.starts(with: "8BPS".utf8) else { throw Failure.missingLayer(file) }
+            composition.sourcePhotoshop = source
+        }
         composition.channels = manifest.channels ?? []
         guard composition.channels.allSatisfy({ $0.samples.count == Int(composition.size.width) * Int(composition.size.height) }),
               Set(composition.channels.map(\.id)).count == composition.channels.count else { throw CocoaError(.fileReadCorruptFile) }
