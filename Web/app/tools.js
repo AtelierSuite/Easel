@@ -576,7 +576,6 @@ class SelectTool {
       { label: t("Select.CutToLayer"), disabled: !has, action: act("cut") },
       { label: t("Select.Fill"), disabled: !has, action: act("fill", { color: hexToColor(this.tools.color), ...patternRequest(this.tools) }) },
       { label: t("Pattern.Define"), disabled: !has, action: act("definePattern") },
-      { label: t("Generate.Fill"), disabled: !has, action: () => window.generationPanel() },
       { label: t("Select.FillFromSurroundings"), disabled: !has, action: act("surroundings") },
       { label: t("Select.Clear"), disabled: !has, action: () => window.edit("clear", {}) },
       { separator: true },

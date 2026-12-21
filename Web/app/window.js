@@ -200,7 +200,6 @@ export class EaselWindow {
             { label: t("Edit.Paste"), shortcut: shortcut("V"), disabled: !has(), action: () => self.panel.paste() },
             { label: t("Menu.ImportImage"), disabled: !has(), action: () => self.panel.importFile() },
             { separator: true },
-            { label: t("Generate.Expand"), disabled: !has(), action: () => self.generationPanel(true) },
             { label: t("Canvas.SuperResolution"), disabled: !self.info?.canEnlarge, action: () => self.edit("enlarge", {}, { all: true }) },
             { label: t("Canvas.Resample"), disabled: !has(), action: () => self.newImage("resize") },
             { label: t("Panel.ImageSize.Title"), disabled: !has(), action: () => self.newImage("canvas") },
@@ -226,7 +225,6 @@ export class EaselWindow {
             { label: t("Select.Deselect"), shortcut: shortcut("D"), disabled: !selected, action: () => self.selectArea({ shape: "none" }) },
             { label: t("Select.Invert"), shortcut: isMac ? "⇧⌘I" : "Ctrl+Shift+I", disabled: !selected, action: () => self.selectArea({ shape: "invert" }) },
             { separator: true },
-            { label: t("Generate.Fill"), disabled: !selected, action: () => self.generationPanel() },
             { label: t("Select.Clear"), shortcut: isMac ? "⌫" : "Del", disabled: !selected, action: () => self.edit("clear", {}) },
           ];
         },
@@ -1211,92 +1209,6 @@ export class EaselWindow {
       });
       input.select();
     });
-  }
-
-  generationPanel(expand = false) {
-    const doc = this.doc;
-    if (doc === null || (!expand && !this.info.selection)) return;
-    const host = "http://127.0.0.1:7860";
-    const dimension = (key, label) => `<label>${escapeHTML(t(label))}
-      <input class="ds-text-input ds-numeric" type="number" name="${key}" min="${this.info[key]}" max="${MAX_SIDE}"
-        value="${Math.min(MAX_SIDE, Math.ceil(this.info[key] * 1.25))}" required></label>`;
-    const backdrop = this.sheet(`
-      <form class="ds-sheet" role="dialog" aria-labelledby="generate-title">
-        <div class="ds-sheet__body app__generation">
-          <h2 class="ds-sheet__title" id="generate-title">${escapeHTML(t(expand ? "Generate.Expand" : "Generate.Fill"))}</h2>
-          <fieldset>
-            ${expand ? dimension("width", "ImageSize.Width") + dimension("height", "ImageSize.Height") : ""}
-            <label>${escapeHTML(t("Generate.Prompt"))}
-              <textarea class="ds-text-input app__text-input" rows="3" required maxlength="1024"></textarea>
-            </label>
-            <strong>${host}</strong>
-            <p class="ds-sheet__message">${escapeHTML(t("Generate.Disclosure"))}</p>
-          </fieldset>
-          <div role="status"></div>
-        </div>
-        <div class="ds-sheet__buttons">
-          <button class="ds-button" type="button" data-cancel>${escapeHTML(t("Common.Cancel"))}</button>
-          <button class="ds-button ds-button--primary" type="submit">${escapeHTML(t("Generate.Start"))}</button>
-        </div>
-      </form>`);
-    const form = backdrop.querySelector("form"), fieldset = form.querySelector("fieldset");
-    const status = form.querySelector('[role="status"]'), button = form.querySelector('[type="submit"]');
-    const input = form.querySelector("textarea");
-    const controller = new AbortController();
-    const { signal } = controller;
-    form.querySelector("[data-cancel]").addEventListener("click", () => controller.abort());
-    const observer = new MutationObserver(() => {
-      if (backdrop.isConnected) return;
-      observer.disconnect();
-      controller.abort();
-    });
-    observer.observe(this.root, { childList: true });
-    input.focus();
-    form.onsubmit = async event => {
-      event.preventDefault();
-      if (button.disabled || signal.aborted || doc !== this.doc) return;
-      const size = expand ? { width: form.elements.width.valueAsNumber, height: form.elements.height.valueAsNumber } : {};
-      if (!input.value.trim() || (expand && size.width === this.info.width && size.height === this.info.height)) {
-        status.textContent = t("Generate.Invalid");
-        return;
-      }
-      fieldset.disabled = button.disabled = true;
-      status.textContent = t("Generate.Wait");
-      let token;
-      try {
-        const plan = await this.engine.call("generationRequest", { doc, prompt: input.value, ...size });
-        token = plan.response.token;
-        if (signal.aborted || doc !== this.doc) return;
-        const reply = await fetch(host + "/sdapi/v1/img2img", {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: plan.payload,
-          credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store", signal,
-        });
-        if (!reply.ok || !reply.body) throw new Error();
-        const reader = reply.body.getReader(), chunks = [];
-        let sizeRead = 0;
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          sizeRead += value.byteLength;
-          if (sizeRead > 24 * 1024 * 1024) {
-            await reader.cancel();
-            throw new Error();
-          }
-          chunks.push(value);
-        }
-        const payload = new Uint8Array(await new Blob(chunks).arrayBuffer());
-        if (signal.aborted || doc !== this.doc) return;
-        const applied = this.edit("generationApply", { token }, { payload, all: true });
-        token = null;
-        dismissSheet(backdrop);
-        await applied;
-      } catch {
-        if (!signal.aborted) status.textContent = t("Generate.Response");
-      } finally {
-        if (token) await this.engine.call("generationCancel", { doc, token }).catch(() => {});
-        fieldset.disabled = button.disabled = false;
-      }
-    };
   }
 
   refinePanel() {

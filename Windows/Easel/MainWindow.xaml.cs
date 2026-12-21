@@ -156,7 +156,6 @@ public sealed partial class MainWindow : Window
             Command("Select.All", "selectAll", "Ctrl+A", Ctrl, VirtualKey.A));
 
         var image = Bar("Menu.Image",
-            Command("Generate.Expand", "generateExpand"),
             LayerCommand("Canvas.SuperResolution", "enlarge"),
             Command("Windows.ImageSize", "imageSize"), Item(Loc.T("Panel.ImageSize.Title"), () => _ = ImageSize(true)),
             Item(Loc.T("Windows.Histogram"), () => _ = Histogram()), Line(),
@@ -194,7 +193,6 @@ public sealed partial class MainWindow : Window
             Command("Select.All", "selectAll"), Command("Select.Subject", "subject"), NeedsSelection(Command("Select.Deselect", "deselect", "Ctrl+D", Ctrl, VirtualKey.D)),
             NeedsSelection(Command("Select.Invert", "invertSelection", "Ctrl+Shift+I", Ctrl | Shift, VirtualKey.I)), Line(),
             NeedsSelection(Command("Select.CopyToLayer", "copyToLayer")), NeedsSelection(Command("Select.CutToLayer", "cutToLayer")),
-            NeedsSelection(Command("Generate.Fill", "generateFill")),
             NeedsSelection(Command("Select.Fill", "fillSelection")), NeedsSelection(Command("Select.FillFromSurroundings", "fillFromSurroundings")),
             NeedsSelection(Command("Pattern.Define", "definePattern")), Line(),
             NeedsSelection(Command("Select.CropToSelection", "cropToSelection")));

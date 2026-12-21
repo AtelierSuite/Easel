@@ -2,34 +2,13 @@ import { sensor } from "./dng.mjs";
 import { mappedPDF, typePDF } from "./pdf.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { createServer } from "node:http";
 import { once } from "node:events";
 import { chromium, firefox, webkit } from "playwright";
 
 const port = 18000 + process.pid % 10000;
 const server = spawn(process.execPath, ["design/serve.mjs", port], { cwd: new URL("../../", import.meta.url) });
-const requests = [];
-const generator = createServer(async (request, response) => {
-  const origin = `http://127.0.0.1:${port}`;
-  if (request.headers.origin !== origin || request.url !== "/sdapi/v1/img2img") {
-    response.writeHead(403).end();
-    return;
-  }
-  response.setHeader("Access-Control-Allow-Origin", origin);
-  if (request.method === "OPTIONS") {
-    response.writeHead(204, { "Access-Control-Allow-Headers": "content-type", "Access-Control-Allow-Methods": "POST" }).end();
-    return;
-  }
-  const chunks = [];
-  for await (const chunk of request) chunks.push(chunk);
-  const body = JSON.parse(Buffer.concat(chunks).toString());
-  requests.push(body);
-  response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ images: [body.mask] }));
-});
 try {
   await once(server.stdout, "data");
-  generator.listen(7860, "127.0.0.1");
-  await once(generator, "listening");
   for (const type of [chromium, webkit, firefox]) {
     console.log(type.name());
     const browser = await type.launch({ timeout: 120000 });
@@ -279,25 +258,6 @@ try {
       await page.waitForFunction(() => [...document.querySelectorAll(".app__channels img")].filter(i => i.naturalWidth).length === 5);
       await page.locator(".app__channels [data-load]").last().click();
       await page.waitForFunction(() => !!easel.info.selection);
-      requests.length = 0;
-      for (const expand of [false, true]) {
-        await page.evaluate(expand => easel.generationPanel(expand), expand);
-        await page.locator(".app__generation textarea").fill("Blue sky");
-        await page.locator("form.ds-sheet [type=submit]").click();
-        await page.waitForFunction(() => easel.info.layerCount === 2 || document.querySelector(".app__generation [role=status]")?.textContent.startsWith("No matching"));
-        assert.equal(await page.evaluate(() => easel.info.layerCount), 2);
-        assert.equal(await page.evaluate(() => easel.info.width), expand ? 200 : 160);
-        assert.equal(requests.at(-1).prompt, "Blue sky");
-        assert.ok(requests.at(-1).init_images[0].startsWith("iVBOR"));
-        await page.evaluate(() => easel.perform("undo"));
-        await page.waitForFunction(() => easel.info.layerCount === 1 && easel.info.width === 160);
-      }
-      await page.evaluate(async () => {
-        await easel.selectArea({ shape: "rectangle", rect: [2, 3, 10, 8] });
-        easel.generationPanel();
-      });
-      await page.locator("form.ds-sheet [data-cancel]").click();
-      assert.equal(requests.length, 2);
       await page.evaluate(() => easel.refinePanel());
       const preview = page.locator(".app__refine img");
       await page.waitForFunction(() => document.querySelector(".app__refine img")?.naturalWidth === 160);
@@ -495,6 +455,5 @@ try {
     }
   }
 } finally {
-  generator.close();
   server.kill();
 }

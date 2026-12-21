@@ -1972,54 +1972,6 @@ await test("2x super resolution preserves opacity and stays undoable", () => {
   call({ op: "close", doc: large.doc });
 });
 
-await test("generative fill and expand clip model results, reject stale replies and undo atomically", () => {
-  const { doc, rows } = call({ op: "new", width: 96, height: 64, fill: [1, 0, 0, 1] }).response;
-  const plan = (extra = {}) => {
-    const { response, payload } = call({ op: "generationRequest", doc, prompt: " sky ", ...extra });
-    const request = JSON.parse(new TextDecoder().decode(payload));
-    assert.equal(request.prompt, "sky");
-    assert.equal(request.save_images, false);
-    assert.ok(request.mask.startsWith("iVBOR"));
-    assert.ok(request.init_images[0].startsWith("iVBOR"));
-    const image = call({ op: "new", width: request.width, height: request.height, fill: [0, 0, 1, 1] }).response.doc;
-    const png = call({ op: "export", doc: image, format: "png" }).payload;
-    const reply = new TextEncoder().encode(JSON.stringify({ images: [Buffer.from(png).toString("base64")] }));
-    call({ op: "close", doc: image });
-    return { action: { op: "generationApply", doc, token: response.token }, reply };
-  };
-  assert.equal(engine.call({ op: "generationRequest", doc, prompt: "sky" }).response.ok, false);
-  const select = x => call({ op: "select", doc, shape: "rectangle", rect: [x, 6, 20, 18] });
-  select(4);
-  const stale = plan();
-  select(5);
-  assert.equal(engine.call(stale.action, stale.reply).response.ok, false);
-  const bad = plan();
-  assert.equal(engine.call(bad.action, new TextEncoder().encode('{"images":[]}')).response.ok, false);
-  const cancelled = plan();
-  call({ ...cancelled.action, op: "generationCancel" });
-  assert.equal(engine.call(cancelled.action, cancelled.reply).response.ok, false);
-  assert.equal(call({ op: "describe", doc }).response.canUndo, false);
-  const fill = plan();
-  const updated = call(fill.action, fill.reply).response;
-  assert.equal(updated.rows.length, 2);
-  assert.equal(updated.rows[0].masked, true);
-  assert.equal(updated.rows[1].id, rows[0].id);
-  const render = () => call({ op: "render", doc }).payload;
-  near(pixel(render(), 96, 12, 12), [0, 0, 255, 255]);
-  near(pixel(render(), 96, 12, 54), [255, 0, 0, 255]);
-  assert.equal(call({ op: "undo", doc }).response.rows.length, 1);
-  const grow = plan({ width: 119, height: 90 });
-  const expanded = call(grow.action, grow.reply).response;
-  assert.equal(expanded.width, 119);
-  assert.equal(expanded.rows[1].masked, true);
-  near(pixel(render(), 119, 2, 2), [0, 0, 255, 255]);
-  near(pixel(render(), 119, 12, 13), [255, 0, 0, 255]);
-  const before = call({ op: "undo", doc }).response;
-  assert.equal(before.width, 96);
-  assert.equal(before.rows.length, 1);
-  call({ op: "close", doc });
-});
-
 await test("type actions replay changed fields on whole characters and keep the destination text", () => {
   const { doc, rows } = call({ op: "new", width: 320, height: 120 }).response;
   const type = string => call({ op: "text", doc, layer: rows[0].id, x: 100, y: 50, string, color: [0, 0, 0, 1] }).response.rows.find(r => r.text?.string === string).id;

@@ -1,41 +1,6 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "NSLocalNetworkUsageDescription" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Connect to your local Stable Diffusion WebUI server to generate image layers."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "画像レイヤーを生成するためにローカルのStable Diffusion WebUIサーバに接続します。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이미지 레이어를 생성하기 위해 로컬 Stable Diffusion WebUI 서버에 연결합니다."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "连接到本地 Stable Diffusion WebUI 服务器以生成图像图层。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "連線至本機 Stable Diffusion WebUI 伺服器以生成影像圖層。"
-          }
-        }
-      }
-    },
     "CFBundleDisplayName": {
       "extractionState": "manual",
       "localizations": {
