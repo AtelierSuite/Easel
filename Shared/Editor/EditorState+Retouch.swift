@@ -85,7 +85,7 @@ extension EditorState {
             ? Liquifier(pixels: pixels, settings: currentBrush, selection: selection, start: point)
             : Smudger(pixels: pixels, settings: currentBrush, selection: selection, start: point)
         smudge = SmudgeSession(layerID: layer.id, smudger: pusher, mask: aligned.mask, filterMask: aligned.filterMask)
-        if recordingLayer == layer.id {
+        if actionDraft.tracks(layer.id, root: recordingLayer) {
             smudge?.recorded = Stroke(points: [StrokePoint(location: point)], settings: currentBrush, kind: .paint, clip: selection)
         }
     }
@@ -116,9 +116,9 @@ extension EditorState {
             update { composition in composition[session.layerID]?.filters = filters }
             return
         }
-        if recordingLayer == session.layerID, let stroke = session.recorded,
+        if actionDraft.tracks(session.layerID, root: recordingLayer), let stroke = session.recorded,
            let pass = RecordedStroke([stroke], canvas: size, target: session.smudger is Liquifier ? .liquify : .smudge) {
-            actionDraft.record(pass)
+            actionDraft.record(pass, on: session.layerID)
         }
         update { composition in
             guard var layer = composition[session.layerID] else { return }

@@ -409,9 +409,7 @@ final class EditorState {
             isAskingToCopy = true
         }
         let previous = self.composition
-        if let id = recordingLayer, previous.size == composition.size, let old = previous[id], let new = composition[id] {
-            actionDraft.record(from: old, to: new)
-        }
+        if let id = recordingLayer { actionDraft.record(from: previous, to: composition, root: id) }
         replaced = previous
         self.composition = composition
         guard unsaved == nil else { return }
@@ -1688,9 +1686,9 @@ final class EditorState {
         let ids = Set(pending.map(\.id))
         // The brush hides and the eraser reveals; mirrored copies alike.
         let hides = stroke.kind == .erase
-        if recordingLayer == layerID,
+        if actionDraft.tracks(layerID, root: recordingLayer),
            let pass = RecordedStroke(strokes, canvas: composition.size, target: filters ? .filterMask : .mask, hides: hides) {
-            actionDraft.record(pass)
+            actionDraft.record(pass, on: layerID)
         }
         editMask(of: layerID, hides: hides, filters: filters, finally: { [weak self] in
             self?.strokesLanded(ids)
@@ -1706,8 +1704,8 @@ final class EditorState {
     }
 
     private func commit(_ stroke: Stroke, to layerID: Layer.ID) {
-        if recordingLayer == layerID, let pass = RecordedStroke(mirrored(stroke), canvas: composition.size) {
-            actionDraft.record(pass)
+        if actionDraft.tracks(layerID, root: recordingLayer), let pass = RecordedStroke(mirrored(stroke), canvas: composition.size) {
+            actionDraft.record(pass, on: layerID)
         }
         if stroke.kind.isPaint, symmetry != .off {
             // Every copy in one edit, so one undo takes the whole stroke.
@@ -1752,9 +1750,9 @@ final class EditorState {
         let color = color
         let tolerance = fillTolerance
         let selection = selection
-        if recordingLayer == layerID {
+        if actionDraft.tracks(layerID, root: recordingLayer) {
             let tile = fillsWithPattern ? currentFillPattern.carryingTile(from: composition.patterns) : nil
-            actionDraft.record(.bucket(point, tolerance: tolerance, color, tile), canvas: composition.size, selection: selection)
+            actionDraft.record(.bucket(point, tolerance: tolerance, color, tile), canvas: composition.size, selection: selection, on: layerID)
         }
         if fillsWithPattern {
             let pattern = currentFillPattern
@@ -1779,9 +1777,9 @@ final class EditorState {
             : PaintGradient(kind: gradientKind, stops: gradientStopsShown)
         let opacity = gradientOpacity
         let selection = selection
-        if recordingLayer == layerID {
+        if actionDraft.tracks(layerID, root: recordingLayer) {
             let target: RecordedStroke.Target = onFilterMask ? .filterMask : onMask ? .mask : .pixels
-            actionDraft.record(.gradient(gradient, start, end, opacity: opacity, target: target), canvas: composition.size, selection: selection)
+            actionDraft.record(.gradient(gradient, start, end, opacity: opacity, target: target), canvas: composition.size, selection: selection, on: layerID)
         }
         if onMask {
             editMask(of: layerID, hides: true, filters: onFilterMask) { size in

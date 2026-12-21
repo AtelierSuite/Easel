@@ -8,6 +8,7 @@ extension EditorState {
     func addEmptyLayer() {
         let layer = read().emptyLayer(inheritPrecision: true)
         update { $0.insert(layer, above: activeLayerID) }
+        actionDraft.create(.blank, id: layer.id, above: activeLayerID, root: recordingLayer)
         activeLayerID = layer.id
     }
 
@@ -16,6 +17,7 @@ extension EditorState {
     func addAdjustmentLayer(_ kind: LayerFilter.Kind) {
         let layer = read().adjustmentLayer(kind)
         update { $0.insert(layer, above: activeLayerID) }
+        actionDraft.create(.adjustment(kind), id: layer.id, above: activeLayerID, root: recordingLayer)
         activeLayerID = layer.id
     }
 
@@ -26,6 +28,7 @@ extension EditorState {
     func deleteLayer(_ id: Layer.ID) {
         guard canDelete(id), let index = read().index(of: id) else { return }
         update { $0[id] = nil }
+        actionDraft.removeCreated(id)
         if activeLayerID == id {
             let layers = read().layers
             activeLayerID = layers[max(0, min(index - 1, layers.count - 1))].id
@@ -35,7 +38,10 @@ extension EditorState {
     func duplicateLayer(_ id: Layer.ID) {
         var newID: Layer.ID?
         update { newID = $0.duplicate(id) }
-        if let newID { activeLayerID = newID }
+        if let newID {
+            actionDraft.create(.duplicate, id: newID, above: id, root: recordingLayer)
+            activeLayerID = newID
+        }
     }
 
     func mergeDown(_ id: Layer.ID) {
@@ -288,7 +294,7 @@ extension EditorState {
             errorMessage = blocker
             return
         }
-        if recordingLayer == layerID { actionDraft.record(.clear, canvas: composition.size, selection: selection) }
+        if actionDraft.tracks(layerID, root: recordingLayer) { actionDraft.record(.clear, canvas: composition.size, selection: selection, on: layerID) }
         editPixels(of: layerID) { image, size in
             Painter.clear(selection, in: image)
         }
@@ -302,7 +308,7 @@ extension EditorState {
             errorMessage = blocker
             return
         }
-        if recordingLayer == layerID { actionDraft.record(.heal, canvas: composition.size, selection: selection) }
+        if actionDraft.tracks(layerID, root: recordingLayer) { actionDraft.record(.heal, canvas: composition.size, selection: selection, on: layerID) }
         editPixels(of: layerID) { image, _ in
             Healer.fill(image, selection: selection)
         }
@@ -315,9 +321,9 @@ extension EditorState {
             return
         }
         let color = color
-        if recordingLayer == layerID {
+        if actionDraft.tracks(layerID, root: recordingLayer) {
             let tile = fillsWithPattern ? currentFillPattern.carryingTile(from: composition.patterns) : nil
-            actionDraft.record(.fill(color, tile), canvas: composition.size, selection: selection)
+            actionDraft.record(.fill(color, tile), canvas: composition.size, selection: selection, on: layerID)
         }
         if fillsWithPattern {
             let pattern = currentFillPattern
@@ -942,6 +948,7 @@ extension EditorState {
             composition.normalizeGroups()
             created = group
         }
+        if let created { actionDraft.create(.group, id: created.id, above: layer.id, root: recordingLayer) }
         activeGroupID = created?.id
     }
 

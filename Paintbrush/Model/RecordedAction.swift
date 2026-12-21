@@ -3,6 +3,14 @@ import Foundation
 
 package struct RecordedAction: Equatable, Codable, Sendable {
     private enum Step: Equatable, Codable, Sendable {
+        case create(Creation, UUID, UUID)
+        case focus(UUID?)
+        case remove(UUID)
+        case folder(UUID, String, Double, LayerBlendMode?, Bool)
+        case visibility(Bool)
+        case clipped(Bool)
+        case rename(String)
+        case adjustment(LayerFilter)
         case brush(RecordedStroke)
         case paint(RecordedFill)
         case opacity(Double)
@@ -101,20 +109,84 @@ package struct RecordedAction: Equatable, Codable, Sendable {
         }
     }
 
+    package enum Creation: Equatable, Codable, Sendable {
+        case blank, duplicate, group
+        case adjustment(LayerFilter.Kind)
+    }
+
     private var steps: [Step] = []
-    package var count: Int { steps.count }
+    private var origin: UUID?
+    private var created: [UUID] {
+        steps.compactMap { if case .create(_, _, let id) = $0 { return id }; return nil }
+    }
+
+    package var count: Int {
+        steps.reduce(0) { total, step in
+            if case .focus = step { return total }
+            return total + 1
+        }
+    }
+
     package init() {}
 
-    package mutating func record(_ operation: RecordedFill.Operation, canvas: CGSize, selection: Selection?) {
+    package func tracks(_ id: UUID, root: UUID?) -> Bool {
+        guard let root else { return false }
+        return id == root || created.contains(id)
+    }
+
+    package mutating func create(_ kind: Creation, id: UUID, above parent: UUID?, root: UUID?) {
+        guard let root, let parent, tracks(parent, root: root), !created.contains(id) else { return }
+        origin = root
+        steps.append(.create(kind, parent, id))
+    }
+
+    package mutating func removeCreated(_ id: UUID) {
+        if created.contains(id) { steps.append(.remove(id)) }
+    }
+
+    private mutating func focus(_ id: UUID?) {
+        let next = id == origin ? nil : id
+        for step in steps.reversed() {
+            if case .focus(let current) = step {
+                if current != next { steps.append(.focus(next)) }
+                return
+            }
+        }
+        if let next { steps.append(.focus(next)) }
+    }
+
+    package mutating func record(from before: Composition, to after: Composition, root: UUID) {
+        guard before.size == after.size else { return }
+        for id in [root] + created {
+            if let old = before[id], let new = after[id], old != new {
+                var changes = RecordedAction()
+                changes.record(from: old, to: new)
+                if !changes.steps.isEmpty {
+                    focus(id == root ? nil : id)
+                    for step in changes.steps { append(step) }
+                }
+            } else if let old = before.group(id), let new = after.group(id),
+                      old.opacity != new.opacity || old.blendMode != new.blendMode || old.isVisible != new.isVisible || old.name != new.name {
+                append(.folder(id, new.name, new.opacity, new.blendMode, new.isVisible))
+            }
+        }
+    }
+
+    package mutating func record(_ operation: RecordedFill.Operation, canvas: CGSize, selection: Selection?, on id: UUID? = nil) {
+        focus(origin == nil ? nil : id)
         append(.paint(RecordedFill(operation: operation, canvas: canvas, clip: selection.map(RecordedSelection.init))))
     }
 
-    package mutating func record(_ stroke: RecordedStroke) {
+    package mutating func record(_ stroke: RecordedStroke, on id: UUID? = nil) {
+        focus(origin == nil ? nil : id)
         append(.brush(stroke))
     }
-
     package mutating func record(from old: Layer, to new: Layer) {
-        guard old.id == new.id, !old.isAdjustment else { return }
+        guard old.id == new.id else { return }
+        if old.name != new.name { append(.rename(new.name)) }
+        if old.isVisible != new.isVisible { append(.visibility(new.isVisible)) }
+        if old.isClipped != new.isClipped { append(.clipped(new.isClipped)) }
+        if old.adjustment != new.adjustment, let adjustment = new.adjustment { append(.adjustment(adjustment)) }
         if let before = old.text, let after = new.text, before != after, before.string.utf16.elementsEqual(after.string.utf16) {
             append(.typography(Typography(before, after)))
         }
@@ -142,14 +214,18 @@ package struct RecordedAction: Equatable, Codable, Sendable {
         guard count > 0, !ImageCodec.isReadSmaller(data) else { throw ImageCodec.Failure.unwritable }
         let image = try ImageCodec.decode(data)
         var document = Composition(image: image, name: "")
-        apply(to: &document.layers[0], canvas: document.size)
+        guard fits(document.size, targets: 1) else { throw ImageCodec.Failure.unwritable }
+        let root = document.layers[0].id
+        replay(on: root, in: &document)
         return try ImageCodec.encode(CompositionRenderer.render(document), as: .png)
     }
 
     private mutating func append(_ step: Step) {
         // Consecutive events from a single slider or drag are one step.
         switch (steps.last, step) {
-        case (.opacity, .opacity), (.fill, .fill), (.blend, .blend), (.filters, .filters), (.effects, .effects):
+        case let (.folder(id, _, _, _, _), .folder(next, _, _, _, _)) where id == next:
+            steps[steps.count - 1] = step
+        case (.adjustment, .adjustment), (.opacity, .opacity), (.fill, .fill), (.blend, .blend), (.filters, .filters), (.effects, .effects):
             steps[steps.count - 1] = step
         case let (.move(x, y), .move(dx, dy)): steps[steps.count - 1] = .move(x + dx, y + dy)
         case let (.scale(x, y), .scale(dx, dy)): steps[steps.count - 1] = .scale(x * dx, y * dy)
@@ -159,11 +235,19 @@ package struct RecordedAction: Equatable, Codable, Sendable {
     }
 
     package func apply(to layer: inout Layer, canvas: CGSize? = nil) {
-        guard !layer.isLocked, !layer.isAdjustment else { return }
+        guard !layer.isLocked else { return }
         var result = layer
         var changedType = false
         for step in steps {
             switch step {
+            case .create, .focus, .remove, .folder: continue
+            case .visibility(let value): result.isVisible = value
+            case .clipped(let value): result.isClipped = value
+            case .rename(let name): result.name = name
+            case .adjustment(var filter):
+                guard let existing = result.adjustment else { continue }
+                filter.id = existing.id
+                result.adjustment = filter
             case .paint(let fill):
                 fill.apply(to: &result, canvas: canvas ?? layer.image.size)
             case .brush(let stroke):
@@ -200,18 +284,92 @@ package struct RecordedAction: Equatable, Codable, Sendable {
         }
         layer = result
     }
+
+    private func fits(_ size: CGSize, targets: Int) -> Bool {
+        var images = 0, folders = 0
+        for step in steps {
+            switch step {
+            case .create(.group, _, _): folders += 1
+            case .create: images += 1
+            default: break
+            }
+        }
+        guard targets > 0 else { return true }
+        return folders <= 128 && images + folders <= 4096 / targets &&
+            Double(images) * Double(targets) * size.width * size.height <= 268435456
+    }
+
+    private func replay(on root: UUID, in document: inout Composition) {
+        var targets: [UUID: UUID] = [:]
+        if let origin { targets[origin] = root }
+        var active: UUID? = root
+        var edits = RecordedAction()
+        func flush() {
+            defer { edits = RecordedAction() }
+            guard !edits.steps.isEmpty, let active, let index = document.index(of: active),
+                  !document.isLocked(document.layers[index]) else { return }
+            let size = document.size
+            edits.apply(to: &document.layers[index], canvas: size)
+        }
+        for step in steps {
+            switch step {
+            case .focus(let id):
+                flush()
+                active = id == nil ? root : id.flatMap { targets[$0] }
+            case .create(let kind, let parent, let id):
+                flush()
+                guard targets[id] == nil, let base = targets[parent], let layer = document[base], !document.isLocked(layer) else { continue }
+                switch kind {
+                case .duplicate:
+                    targets[id] = document.duplicate(base)
+                case .blank, .adjustment:
+                    let added: Layer
+                    if case .adjustment(let kind) = kind { added = document.adjustmentLayer(kind) }
+                    else { added = document.emptyLayer(inheritPrecision: true) }
+                    document.insert(added, above: base)
+                    targets[id] = added.id
+                case .group:
+                    let folder = LayerGroup(name: document.nextGroupName(), parentID: layer.groupID)
+                    document.groups.append(folder)
+                    document[base]?.groupID = folder.id
+                    targets[id] = folder.id
+                }
+            case .folder(let id, let name, let opacity, let mode, let visible):
+                flush()
+                guard let target = targets[id], let index = document.groups.firstIndex(where: { $0.id == target }) else { continue }
+                document.groups[index].name = name
+                document.groups[index].opacity = min(1, max(0, opacity))
+                document.groups[index].blendMode = mode
+                document.groups[index].isVisible = visible
+            case .remove(let id):
+                flush()
+                guard let target = targets[id], target != root, document[target] != nil else { continue }
+                document[target] = nil
+            default: edits.steps.append(step)
+            }
+        }
+        flush()
+    }
+
+    func play(on id: UUID, batch: Bool, in document: inout Composition) {
+        let outputs = Set(created)
+        let source = outputs.contains(id) ? origin : id
+        let targets = document.layers.compactMap { layer -> UUID? in
+            guard !layer.isAdjustment, !document.isLocked(layer) else { return nil }
+            if batch {
+                guard layer.id != source, !outputs.contains(layer.id), layer.isVisible,
+                      document.ancestors(of: layer.groupID).allSatisfy(\.isVisible) else { return nil }
+            } else if layer.id != id { return nil }
+            return layer.id
+        }
+        guard fits(document.size, targets: targets.count) else { return }
+        for target in targets { replay(on: target, in: &document) }
+    }
 }
 
 extension Composition {
     package mutating func playAction(on id: UUID, batch: Bool) {
         guard let action = recordedAction else { return }
-        for index in layers.indices {
-            let layer = layers[index]
-            guard !isLocked(layer) else { continue }
-            if batch {
-                guard layer.id != id, layer.isVisible, ancestors(of: layer.groupID).allSatisfy(\.isVisible) else { continue }
-            } else if layer.id != id { continue }
-            action.apply(to: &layers[index], canvas: size)
-        }
+        action.play(on: id, batch: batch, in: &self)
     }
 }

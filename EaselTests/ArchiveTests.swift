@@ -7,6 +7,54 @@ import Testing
 
 @Suite("Saving and opening")
 struct ArchiveTests {
+    @Test func recordedLayersUseEachBatchDestinationAsTheirSource() throws {
+        let size = CGSize(width: 4, height: 4)
+        let base = Layer(name: "Source", image: LayerImage(Bitmap.solid(size: size, color: .white)), canvasSize: size)
+        let target = Layer(name: "Target", image: LayerImage(Bitmap.solid(size: size, color: .black)), canvasSize: size)
+        var locked = target
+        locked.id = UUID()
+        locked.isLocked = true
+        var document = Composition(size: size, layers: [base, target, locked])
+        var action = RecordedAction()
+        let newID = document.duplicate(base.id)
+        let duplicate = try #require(newID)
+        action.create(.duplicate, id: duplicate, above: base.id, root: base.id)
+        let first = document
+        document[duplicate]?.opacity = 0.3
+        document[duplicate]?.isClipped = true
+        document[base.id]?.opacity = 0.8
+        action.record(from: first, to: document, root: base.id)
+        let folder = LayerGroup(name: "Stack")
+        document.groups.append(folder)
+        document[duplicate]?.groupID = folder.id
+        action.create(.group, id: folder.id, above: duplicate, root: base.id)
+        let grouped = document
+        document.groups[0].opacity = 0.6
+        action.record(from: grouped, to: document, root: base.id)
+        let blank = document.emptyLayer()
+        document.insert(blank, above: duplicate)
+        action.create(.blank, id: blank.id, above: duplicate, root: base.id)
+        action.record(.bucket(CGPoint(x: 1, y: 1), tolerance: 0, .white, nil), canvas: size, selection: nil, on: blank.id)
+        document.recordedAction = action
+        var copy = try CompositionArchive.composition(fromZip: CompositionArchive.zipped(document))
+        copy.playAction(on: blank.id, batch: true)
+        try #require(copy.layers.count == 7)
+        let index = try #require(copy.index(of: target.id))
+        let child = copy.layers[index + 1]
+        #expect(copy.layers[index].opacity == 0.8)
+        #expect(child.image === copy.layers[index].image)
+        #expect(child.opacity == 0.3)
+        #expect(child.isClipped)
+        #expect(child.id != duplicate)
+        #expect(copy.group(child.groupID)?.opacity == 0.6)
+        #expect(copy.layers[index + 2].groupID == child.groupID)
+        let expected = try #require(Painter.floodFill(blank.image.cgImage, at: CGPoint(x: 1, y: 1), with: RGBAColor.white, tolerance: 0, clip: nil))
+        let actual = try #require(Bitmap.pixels(of: copy.layers[index + 2].image.cgImage))
+        #expect(actual.bytes == Bitmap.pixels(of: expected)?.bytes)
+        #expect(actual.bytes[3] > 250)
+        #expect(copy[locked.id]?.opacity == 1)
+    }
+
     @Test func losslessSensorDataSurvivesArchiveAndRedevelopment() async throws {
         let data = try #require(Data(base64Encoded: """
             SUkqAAgAAAARAAABBAABAAAABAAAAAEBBAABAAAABAAAAAIBAwABAAAADAAAAAMBAwABAAAABwAAAAYBAwABAAAAI4AA

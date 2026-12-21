@@ -266,13 +266,31 @@ final class Bridge {
             let selection = selections[key]
             var picked: UUID?
             var result = try edit(request) { picked = try LayerActions.perform(request, in: &$0, selection: selection, payload: payload) }
+            if let root = recordings[key]?.layer, let parent = (request["layer"] as? String).flatMap(UUID.init(uuidString:)) {
+                let action = request["action"] as? String
+                if action == "delete", documents[key]?[parent] == nil {
+                    recordings[key]?.draft.removeCreated(parent)
+                } else if let picked {
+                    let kind: RecordedAction.Creation?
+                    switch action {
+                    case "duplicate": kind = .duplicate
+                    case "add": kind = .blank
+                    case "addAdjustment": kind = documents[key]?[picked]?.adjustment.map { .adjustment($0.kind) }
+                    case "group": kind = .group
+                    default: kind = nil
+                    }
+                    if let kind { recordings[key]?.draft.create(kind, id: picked, above: parent, root: root) }
+                }
+                result["actionSteps"] = recordings[key]?.draft.count
+            }
             result["added"] = picked?.uuidString
             return result
 
         case "stroke":
             let key = try id(request)
             let selection = selections[key]
-            guard let layer = recordings[key]?.layer, (request["layer"] as? String).flatMap(UUID.init(uuidString:)) == layer else {
+            guard let layer = (request["layer"] as? String).flatMap(UUID.init(uuidString:)),
+                  let recording = recordings[key], recording.draft.tracks(layer, root: recording.layer) else {
                 return try edit(request) { try Painting.stroke(request, in: &$0, selection: selection) }
             }
             var recorded: RecordedStroke?
@@ -283,7 +301,7 @@ final class Bridge {
                 }
             }
             guard let recorded else { return response }
-            recordings[key]?.draft.record(recorded)
+            recordings[key]?.draft.record(recorded, on: layer)
             var updated = response
             updated["actionSteps"] = recordings[key]?.draft.count
             return updated
@@ -580,12 +598,12 @@ final class Bridge {
         }
         documents[documentID] = composition
         if undoable && composition != before {
-            if let id = recordings[documentID]?.layer, before.size == composition.size, let old = before[id], let new = composition[id] {
-                if (request["layer"] as? String).flatMap(UUID.init(uuidString:)) == id,
-                   let fill = Painting.recordedFill(request, in: before) {
-                    recordings[documentID]?.draft.record(fill, canvas: before.size, selection: selections[documentID])
+            if let recording = recordings[documentID], before.size == composition.size {
+                if let id = (request["layer"] as? String).flatMap(UUID.init(uuidString:)),
+                   recording.draft.tracks(id, root: recording.layer), let fill = Painting.recordedFill(request, in: before) {
+                    recordings[documentID]?.draft.record(fill, canvas: before.size, selection: selections[documentID], on: id)
                 }
-                recordings[documentID]?.draft.record(from: old, to: new)
+                recordings[documentID]?.draft.record(from: before, to: composition, root: recording.layer)
             }
             let label: String = switch request["op"] as? String {
             case "stroke", "gradient", "fill", "clear", "withSelection": "History.EditPixels"

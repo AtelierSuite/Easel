@@ -1634,6 +1634,45 @@ await test("recorded brush symmetry, selection and erasing survive archive and b
   for (const id of [doc, copy.doc, larger.doc, saved.doc]) call({ op: "close", doc: id });
 });
 
+await test("actions rebuild folders, duplicates and painted layers on each destination", () => {
+  const { doc, rows } = call({ op: "new", width: 12, height: 10 }).response;
+  const root = rows[0].id;
+  const step = (action, layer, extra = {}) => call({ op: "layers", doc, action, layer, ...extra }).response;
+  const input = call({ op: "export", doc, format: "png", snapshot: true }).payload;
+  const target = step("duplicate", root).added;
+  const locked = step("duplicate", target).added;
+  call({ op: "update", doc, id: locked, locked: true });
+  step("recordAction", root);
+  const folder = step("group", root).added;
+  call({ op: "update", doc, id: folder, opacity: 0.75 });
+  const copy = step("duplicate", root).added;
+  call({ op: "update", doc, id: copy, opacity: 0.4 });
+  step("clip", copy, { clipped: true });
+  const paint = step("add", copy).added;
+  call({ op: "fill", doc, layer: paint, x: 1, y: 1, color: [1, 0, 0, 1] });
+  call({ op: "update", doc, id: root, opacity: 0.6 });
+  const stopped = step("stopAction", paint);
+  assert.equal(stopped.actionSteps, 8);
+  const result = step("batchAction", paint);
+  assert.equal(result.rows.length, stopped.rows.length + 3);
+  assert.equal(result.rows.find(r => r.id === locked).opacity, 1);
+  const original = result.rows.find(r => r.id === target);
+  assert.equal(original.opacity, 0.6);
+  assert.notEqual(original.groupID, folder);
+  assert.equal(result.rows.find(r => r.id === original.groupID).opacity, 0.75);
+  const children = result.rows.filter(r => r.groupID === original.groupID);
+  assert.equal(children.length, 3);
+  assert.equal(children.find(r => r.clipped).opacity, 0.4);
+  assert.equal(call({ op: "undo", doc }).response.rows.length, stopped.rows.length);
+  const archive = call({ op: "export", doc, format: "easel", snapshot: true }).payload;
+  const saved = call({ op: "open", name: "recording.easel" }, archive).response;
+  const output = call({ op: "actionImage", doc: saved.doc }, input).payload;
+  const image = call({ op: "open", name: "output.png" }, output).response;
+  const rgba = pixel(call({ op: "render", doc: image.doc }).payload, 12, 5, 5);
+  assert.ok(rgba[0] > 180 && rgba[1] < 3 && Math.abs(rgba[3] - 191) <= 1);
+  for (const id of [doc, saved.doc, image.doc]) call({ op: "close", doc: id });
+});
+
 await test("recorded moves and opacity replay after reopening and on a separate image", () => {
   const { doc, rows } = call({ op: "new", width: 16, height: 16 }).response;
   const layer = rows[0].id;
