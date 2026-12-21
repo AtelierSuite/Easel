@@ -73,8 +73,8 @@ package struct RecordedStroke: Codable, Equatable, Sendable {
                     stroke.paint(in: context, canvasSize: size)
                 }
             }
-            let image = Painter.apply(coverage: coverage, toMask: mask.image.cgImage, of: layer, hides: hides)
-            layer[keyPath: key]?.image = LayerImage(image)
+            let image = Painter.apply(coverage: coverage, toMask: mask.image, of: layer, hides: hides)
+            layer[keyPath: key]?.image = image
             return
         }
         guard layer.text == nil, layer.vector == nil, !layer.isSmartObject, !layer.isAdjustment else { return }

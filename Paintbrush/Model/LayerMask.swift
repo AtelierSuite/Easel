@@ -45,7 +45,17 @@ package struct LayerMask: Equatable, Sendable {
             }
         }
         var copy = self
-        if let made = pixels.makeImage() { copy.image = LayerImage(made) }
+        if let made = pixels.makeImage() {
+            var inverted: PrecisionRaster?
+            if let source = image.precision, source.mode == 1, source.matches(width: image.width, height: image.height) {
+                var values = Array(source.planes[0])
+                for i in 0..<(image.width * image.height) {
+                    source.store(1 - source.sample(values, i), in: &values, at: i)
+                }
+                inverted = PrecisionRaster(mode: 1, depth: source.depth, planes: [Data(values)], profile: nil)
+            }
+            copy.image = LayerImage(made, precision: inverted)
+        }
         return copy
     }
 

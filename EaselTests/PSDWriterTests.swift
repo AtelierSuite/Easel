@@ -9,6 +9,39 @@ import Testing
 struct PSDWriterTests {
     private let size = CGSize(width: 20, height: 10)
 
+    @Test(arguments: [16, 32], [false, true])
+    func retainMaskSamplesThroughArchiveInversionAndExport(depth: Int, large: Bool) throws {
+        let size = CGSize(width: 2, height: 1)
+        let mask = depth == 16 ? Data([0x40, 1, 0x40, 2]) : Data([0x3e, 0x80, 0, 4, 0x3e, 0x80, 0, 8])
+        let channel = PrecisionRaster(mode: 1, depth: depth, planes: [mask], profile: nil)
+        let source = PrecisionRaster(mode: 3, depth: depth, planes: [mask, mask, mask], profile: nil)
+        let image = LayerImage(Bitmap.solid(size: size, color: .white), precision: source)
+        var layer = Layer(name: "Masked", image: image, canvasSize: size)
+        layer.mask = LayerMask(image: LayerImage(Bitmap.solid(size: size, color: .white.withAlpha(0.25)), precision: channel))
+        let original = Composition(size: size, layers: [layer])
+        let saved = try PSDWriter.data(for: original, large: large)
+        #expect(Data(saved.suffix(mask.count)) == mask)
+        let imported = try PSDReader.composition(from: saved)
+        var copy = try CompositionArchive.composition(fromZip: CompositionArchive.zipped(imported))
+        let restored = try #require(copy.layers[0].mask)
+        #expect(restored.image.precision?.planes.first == mask)
+        let coverage = Bitmap.render(size: size) { context in
+            context.setFillColor(RGBAColor.white.cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        let painted = Painter.apply(coverage: coverage, toMask: restored.image, of: copy.layers[0], hides: true)
+        let values = try #require(painted.precision?.planes.first)
+        #expect(channel.sample(Array(values), 0) == 0)
+        #expect(values.suffix(depth / 8) == mask.suffix(depth / 8))
+        copy.layers[0].mask = restored.inverted()
+        let updated = try PSDWriter.data(for: copy, large: large)
+        let alpha = Array(updated.suffix(mask.count))
+        #expect(channel.sample(alpha, 0) == 1 - channel.sample(Array(mask), 0))
+        #expect(channel.sample(alpha, 1) == 1 - channel.sample(Array(mask), 1))
+        let roundTrip = try PSDReader.composition(from: updated)
+        #expect(roundTrip.layers.first?.mask?.image.precision?.planes.first == Data(alpha))
+    }
+
     @Test func brushCompositesNativeValuesAndErasesOnlyAlpha() throws {
         let plane = Data(Array(repeating: [UInt8(0x40), 1], count: 400).flatMap { $0 })
         let source = PrecisionRaster(mode: 3, depth: 16, planes: [plane, plane, plane], profile: nil)

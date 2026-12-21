@@ -60,8 +60,8 @@ package struct RecordedFill: Codable, Equatable, Sendable {
             guard let mask = layer[keyPath: key] else { return }
             let coverage = Painter.gradient(gradient, from: start.applying(scale), to: end.applying(scale),
                                             opacity: opacity, clip: selection, onto: Bitmap.solid(size: size, color: .clear))
-            let result = Painter.apply(coverage: coverage, toMask: mask.image.cgImage, of: layer, hides: true)
-            layer[keyPath: key]?.image = LayerImage(result)
+            let result = Painter.apply(coverage: coverage, toMask: mask.image, of: layer, hides: true)
+            layer[keyPath: key]?.image = result
             return
         }
         guard layer.text == nil, layer.vector == nil, !layer.isSmartObject, !layer.isAdjustment else { return }

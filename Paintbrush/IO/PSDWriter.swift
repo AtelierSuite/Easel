@@ -386,8 +386,8 @@ package enum PSDWriter {
         }
 
         var mask: WrittenMask?
-        if let native, let alpha = entry?.mask {
-            let data = [UInt8](arrayLiteral: 0, 0) + native.expanded(alpha)
+        if let alpha = entry?.mask {
+            let data = [UInt8](arrayLiteral: 0, 0) + alpha
             mask = (maskRect, data, layer.mask?.isEnabled != true)
             channels.append((-2, data))
         } else if let layerMask = layer.mask {

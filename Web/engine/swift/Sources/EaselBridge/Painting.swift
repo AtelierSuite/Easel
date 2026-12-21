@@ -293,7 +293,7 @@ enum Painting {
 
     private static func editMask(of id: Layer.ID, in composition: inout Composition, hides: Bool, coverage: (CGSize) -> CGImage?) {
         guard let layer = composition[id], let mask = layer.mask, let painted = coverage(composition.size) else { return }
-        composition[id]?.mask?.image = LayerImage(Painter.apply(coverage: painted, toMask: mask.image.cgImage, of: layer, hides: hides))
+        composition[id]?.mask?.image = Painter.apply(coverage: painted, toMask: mask.image, of: layer, hides: hides)
     }
 
     /// The layer named in the request, if it can be painted on; otherwise why not.

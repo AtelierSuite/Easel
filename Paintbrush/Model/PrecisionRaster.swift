@@ -119,7 +119,13 @@ struct PrecisionStack {
             var mask: [UInt8]?
             if let value = layer.mask {
                 guard value.image.size == image.size, let pixels = Bitmap.pixels(of: value.image.cgImage) else { return nil }
-                mask = stride(from: 3, to: pixels.bytes.count, by: 4).map { pixels.bytes[$0] }
+                if let retained = value.image.precision, retained.depth == source.depth, retained.mode == 1,
+                   retained.matches(width: image.width, height: image.height) {
+                    mask = Array(retained.planes[0])
+                } else {
+                    let alpha = stride(from: 3, to: pixels.bytes.count, by: 4).map { pixels.bytes[$0] }
+                    mask = Self.expanded(alpha, format: source)
+                }
             }
             layers[layer.id] = Entry(layer: layer, x: Int(left), y: Int(top), planes: source.developed(), mask: mask)
         }
@@ -127,7 +133,9 @@ struct PrecisionStack {
         entries = layers
     }
 
-    func expanded(_ bytes: [UInt8]) -> [UInt8] {
+    func expanded(_ bytes: [UInt8]) -> [UInt8] { Self.expanded(bytes, format: format) }
+
+    private static func expanded(_ bytes: [UInt8], format: PrecisionRaster) -> [UInt8] {
         if format.depth == 8 { return bytes }
         var result = [UInt8](repeating: 0, count: bytes.count * (format.depth / 8))
         for i in bytes.indices { format.store(Double(bytes[i]) / 255, in: &result, at: i) }
@@ -152,7 +160,7 @@ struct PrecisionStack {
                     guard u >= 0, v >= 0, u < layer.image.width, v < layer.image.height else { continue }
                     let i = v * layer.image.width + u
                     var a = format.sample(entry.planes[count], i) * layer.opacity * layer.fillOpacity
-                    if let mask = entry.mask, layer.mask?.isEnabled == true { a *= Double(mask[i]) / 255 }
+                    if let mask = entry.mask, layer.mask?.isEnabled == true { a *= format.sample(mask, i) }
                     a = min(1, max(0, a))
                     for c in 0..<count {
                         color[c] = format.sample(entry.planes[c], i) * a + color[c] * (1 - a)

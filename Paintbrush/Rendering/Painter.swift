@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 /// Pixel edits on a layer whose pixels line up with the canvas. Each takes
 /// the layer's image and returns a new one; nothing is changed in place.
@@ -24,6 +25,23 @@ package enum Painter {
             context.setBlendMode(hides ? .destinationOut : .normal)
             Bitmap.draw(coverage, in: CGRect(origin: .zero, size: canvas), context: context)
         }
+    }
+
+    package static func apply(coverage: CGImage, toMask mask: LayerImage, of layer: Layer, hides: Bool) -> LayerImage {
+        let preview = apply(coverage: coverage, toMask: mask.cgImage, of: layer, hides: hides)
+        guard let source = mask.precision, source.mode == 1, source.planes.count == 1,
+              source.matches(width: mask.width, height: mask.height) else { return LayerImage(preview) }
+        let clear = Bitmap.solid(size: mask.size, color: .clear)
+        let local = apply(coverage: coverage, toMask: clear, of: layer, hides: false)
+        guard let pixels = Bitmap.pixels(of: local) else { return LayerImage(preview) }
+        var samples = Array(source.planes[0])
+        for i in 0..<(mask.width * mask.height) where pixels.bytes[i * 4 + 3] > 0 {
+            let amount = Double(pixels.bytes[i * 4 + 3]) / 255
+            let old = source.sample(samples, i)
+            source.store(old * (1 - amount) + (hides ? 0 : amount), in: &samples, at: i)
+        }
+        let edited = PrecisionRaster(mode: 1, depth: source.depth, planes: [Data(samples)], profile: nil)
+        return LayerImage(preview, precision: edited)
     }
 
     /// Fills the selected area.

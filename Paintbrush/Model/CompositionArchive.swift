@@ -93,6 +93,7 @@ package enum CompositionArchive {
         /// A linked file a Photoshop smart object is waiting for.
         package var missingLink: SmartObjectLink?
         package var maskFile: String?
+        package var maskPrecisionFile: String?
         package var maskEnabled: Bool?
         /// The filter mask's pixels, and whether it is on.
         package var filterMaskFile: String?
@@ -205,10 +206,16 @@ package enum CompositionArchive {
                 smartFile = name
             }
             var maskFile: String?
+            var maskPrecisionFile: String?
             if let mask = layer.mask {
                 let name = prefix + "\(layer.id.uuidString)-mask.png"
                 try write(name, try mask.image.pngData())
                 maskFile = name
+                if let precision = mask.image.precision {
+                    let samples = name + ".plist"
+                    try write(samples, try PropertyListEncoder.binary.encode(precision))
+                    maskPrecisionFile = samples
+                }
             }
             var filterMaskFile: String?
             if let mask = layer.filterMask {
@@ -239,7 +246,7 @@ package enum CompositionArchive {
                 effects: layer.effects.isEmpty ? nil : layer.effects,
                 adjustment: layer.adjustment,
                 smartFile: smartFile, smartWarp: layer.smartObject?.warp, missingLink: layer.missingLink,
-                maskFile: maskFile, maskEnabled: layer.mask.map(\.isEnabled),
+                maskFile: maskFile, maskPrecisionFile: maskPrecisionFile, maskEnabled: layer.mask.map(\.isEnabled),
                 filterMaskFile: filterMaskFile, filterMaskEnabled: layer.filterMask.map(\.isEnabled), transform: layer.transform,
                 opacity: layer.opacity, fillOpacity: layer.fillOpacity < 1 ? layer.fillOpacity : nil,
                 blendMode: layer.blendMode, isClipped: layer.isClipped ? true : nil,
@@ -325,9 +332,16 @@ package enum CompositionArchive {
             var mask: LayerMask?
             if let maskFile = record.maskFile {
                 guard let data = read(maskFile) else { throw Failure.missingLayer(maskFile) }
-                mask = LayerMask(
-                    image: LayerImage(try ImageCodec.decode(data), encoded: data), isEnabled: record.maskEnabled ?? true
-                )
+                let pixels = try ImageCodec.decode(data)
+                var precision: PrecisionRaster?
+                if let file = record.maskPrecisionFile {
+                    guard let bytes = read(file) else { throw Failure.missingLayer(file) }
+                    let samples = try PropertyListDecoder().decode(PrecisionRaster.self, from: bytes)
+                    guard samples.mode == 1, samples.planes.count == 1, samples.matches(width: pixels.width, height: pixels.height)
+                    else { throw Failure.missingLayer(file) }
+                    precision = samples
+                }
+                mask = LayerMask(image: LayerImage(pixels, encoded: data, precision: precision), isEnabled: record.maskEnabled ?? true)
             }
             var layer = Layer(
                 id: record.id, name: record.name, image: image, text: record.text, vector: record.vector,

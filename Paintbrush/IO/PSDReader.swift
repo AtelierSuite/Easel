@@ -318,7 +318,7 @@ package enum PSDReader {
                 let h = channel.id < -1 ? (mask?.height ?? 0) : record.height
                 if channel.length >= 2, fitsBitmap(width: w, height: h) {
                     if let raw = try? readChannel(&reader, length: channel.length, width: w, height: h, format: format, isLarge: isLarge) {
-                        if format.retainsSamples && channel.id >= -1 { samples[channel.id] = Data(raw) }
+                        if format.retainsSamples && channel.id >= -3 { samples[channel.id] = Data(raw) }
                         planes[channel.id] = toBytes(raw, width: w, height: h, format: format, linear: channel.id < 0)
                     }
                 }
@@ -454,7 +454,7 @@ package enum PSDReader {
                 layer.image = shape.image
                 layer.transform = shape.transform
             } else {
-                layer.mask = userMask(record, planes: planes, frame: record, canvas: canvas)
+                layer.mask = userMask(record, planes: planes, frame: record, canvas: canvas, samples: samples, depth: format.depth)
             }
             if layer.vector == nil, record.blocks["SoLd"] == nil, record.blocks["SoLE"] == nil,
                let type = record.extras.blocks.first(where: { $0.key == "TySh" }) {
@@ -1075,7 +1075,8 @@ package enum PSDReader {
 
     /// A Photoshop user mask as an Easel mask over the layer's pixels:
     /// the mask's own rectangle, and its default colour everywhere else.
-    private static func makeMask(_ mask: MaskRecord, plane: [UInt8]?, layer: LayerRecord) -> LayerMask? {
+    private static func makeMask(_ mask: MaskRecord, plane: [UInt8]?, layer: LayerRecord,
+                                 raw: Data? = nil, depth: Int = 8) -> LayerMask? {
         let size = CGSize(width: layer.width, height: layer.height)
         let outside = RGBAColor.white.withAlpha(Double(mask.defaultColor) / 255)
         let image = Bitmap.render(size: size) { context in
@@ -1099,17 +1100,43 @@ package enum PSDReader {
             context.clear(rect)
             Bitmap.draw(maskImage, in: rect, context: context)
         }
-        return LayerMask(image: LayerImage(image), isEnabled: !mask.isDisabled)
+        var precision: PrecisionRaster?
+        if let raw, depth > 8, fitsBitmap(width: mask.width, height: mask.height),
+           raw.count == mask.width * mask.height * (depth / 8) {
+            var source = PrecisionRaster(mode: 1, depth: depth, planes: [raw], profile: nil)
+            let x = mask.left - layer.left, y = mask.top - layer.top
+            if x != 0 || y != 0 || mask.width != layer.width || mask.height != layer.height {
+                let stride = depth / 8
+                var bytes = [UInt8](repeating: 0, count: layer.width * layer.height * stride)
+                if mask.defaultColor > 0 {
+                    let outside = Double(mask.defaultColor) / 255
+                    for i in 0..<(layer.width * layer.height) { source.store(outside, in: &bytes, at: i) }
+                }
+                let first = max(0, x), last = min(layer.width, x + mask.width)
+                if first < last {
+                    let length = (last - first) * stride
+                    for row in 0..<layer.height where row >= y && row < y + mask.height {
+                        let from = ((row - y) * mask.width + first - x) * stride
+                        let to = (row * layer.width + first) * stride
+                        bytes.replaceSubrange(to..<(to + length), with: raw[from..<(from + length)])
+                    }
+                }
+                source = PrecisionRaster(mode: 1, depth: depth, planes: [Data(bytes)], profile: nil)
+            }
+            precision = source
+        }
+        return LayerMask(image: LayerImage(image, precision: precision), isEnabled: !mask.isDisabled)
     }
 
     /// A layer's masks as one, over `frame`: its user mask, and its vector
     /// mask drawn out. Photoshop keeps the two together as well, when it
     /// has both, which is taken as it is.
-    private static func userMask(_ record: LayerRecord, planes: [Int: [UInt8]], frame: LayerRecord, canvas: CGSize) -> LayerMask? {
+    private static func userMask(_ record: LayerRecord, planes: [Int: [UInt8]], frame: LayerRecord, canvas: CGSize,
+                                 samples: [Int: Data] = [:], depth: Int = 8) -> LayerMask? {
         if let real = record.realMask, let plane = planes[-3] {
-            return makeMask(real, plane: plane, layer: frame)
+            return makeMask(real, plane: plane, layer: frame, raw: samples[-3], depth: depth)
         }
-        let user = record.mask.flatMap { makeMask($0, plane: planes[-2], layer: frame) }
+        let user = record.mask.flatMap { makeMask($0, plane: planes[-2], layer: frame, raw: samples[-2], depth: depth) }
         guard let block = record.blocks["vmsk"] ?? record.blocks["vsms"],
               let coverage = PSDVectorMask.coverage(block, width: Int(canvas.width), height: Int(canvas.height))
         else { return user }

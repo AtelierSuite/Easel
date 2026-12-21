@@ -1657,14 +1657,14 @@ final class EditorState {
             let composition = read()
             if let layer = composition[layerID], let mask = layer[keyPath: target] {
                 let size = composition.size
-                let result = await Task.detached(priority: .userInitiated) { () -> CGImage? in
+                let result = await Task.detached(priority: .userInitiated) { () -> LayerImage? in
                     guard let painted = coverage(size) else { return nil }
-                    return Painter.apply(coverage: painted, toMask: mask.image.cgImage, of: layer, hides: hides)
+                    return Painter.apply(coverage: painted, toMask: mask.image, of: layer, hides: hides)
                 }.value
                 if let result {
                     update { composition in
                         guard var current = composition[layerID], current[keyPath: target] != nil else { return }
-                        current[keyPath: target]?.image = LayerImage(result)
+                        current[keyPath: target]?.image = result
                         composition[layerID] = current
                     }
                 }
