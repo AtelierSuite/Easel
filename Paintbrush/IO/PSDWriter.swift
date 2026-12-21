@@ -294,7 +294,7 @@ package enum PSDWriter {
             ?? layer.adjustment.flatMap(PSDAdjustments.blocks(for:))
         var blocks = adjustment?.blocks ?? []
         let preserved = original?.blocks(for: layer) ?? []
-        if !preserved.contains(where: { $0.key == "vmsk" || $0.key == "vsms" }),
+        if !preserved.contains(where: { ["vmsk", "vsms", "SoCo", "GdFl"].contains($0.key) }),
            let shape = PSDVectorMask.shape(layer, canvas: canvasSize) { blocks += shape }
         // Styles go as Photoshop's own effects, so the pixels go without them.
         // Photoshop keeps one of a kind, as Easel does when it draws.
@@ -426,7 +426,7 @@ package enum PSDWriter {
         header.uint8(Int((min(max(opacity, 0), 1) * 255).rounded()))
         header.uint8(layer.isClipped ? 1 : 0)
         let shape = layer.vector != nil && (blocks.contains { $0.key == "vmsk" || $0.key == "vsms" }
-            || preserved.contains { $0.key == "vmsk" || $0.key == "vsms" })
+            || preserved.contains { ["vmsk", "vsms", "SoCo", "GdFl"].contains($0.key) })
         // Bits 3 and 4 identify the stored pixels as a preview of the shape.
         header.uint8((layer.isVisible ? 0 : 2) | (shape ? 0x18 : 0))
         header.uint8(0)

@@ -1809,6 +1809,32 @@ await test("Photoshop strokes preserve open lines and outlined gradients as edit
   }
 });
 
+await test("Unmasked Photoshop color and gradient fills stay editable across saves", () => {
+  const { doc } = call({ op: "new", width: 40, height: 40 }).response;
+  const path = { closed: true, fill: [1, 0, 0, 1], stroke: null, strokeWidth: 0,
+    nodes: [[5,5],[35,5],[35,35],[5,35]].map(([x,y]) => ({ x, y, in: null, out: null, smooth: false })) };
+  const layer = call({ op: "vector", doc, action: "add", paths: [path] }).response.added;
+  for (const format of ["psd", "psb"]) {
+    if (format === "psb") call({ op: "vector", doc, action: "style", layer, gradient: "linear", angle: 0,
+      stops: [0, 1, 0, 0, 1, 1, 0, 0, 1, 1] });
+    const source = Buffer.from(call({ op: "export", doc, format, snapshot: true }).payload);
+    const mask = source.indexOf("8BIMvmsk");
+    assert.ok(mask > 0);
+    source.write("test", mask + 4);
+    const copy = call({ op: "open", name: "fill." + format }, source).response;
+    const shape = copy.rows.find(r => r.type === "vector");
+    assert.ok(shape);
+    const image = call({ op: "render", doc: copy.doc }).payload;
+    near(pixel(image, 40, 0, 0), [255, 0, 0, 255], 5);
+    near(pixel(image, 40, 39, 39), format === "psd" ? [255, 0, 0, 255] : [0, 0, 255, 255], 5);
+    const saved = Buffer.from(call({ op: "export", doc: copy.doc, format, snapshot: true }).payload);
+    assert.ok(saved.includes(format === "psd" ? "8BIMSoCo" : "8BIMGdFl"));
+    assert.ok(!saved.includes("8BIMvmsk"));
+    call({ op: "close", doc: copy.doc });
+  }
+  call({ op: "close", doc });
+});
+
 await test("Photoshop gradient layers keep editable paths and transparency after a second save", () => {
   const { doc } = call({ op: "new", width: 48, height: 48, fill: [0, 0, 0, 0] }).response;
   const path = { closed: true, fill: [1, 0, 0, 1], stroke: null, strokeWidth: 0,

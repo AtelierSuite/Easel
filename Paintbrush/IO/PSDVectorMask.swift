@@ -192,7 +192,7 @@ package enum PSDVectorMask {
         ]).versionedBytes
     }
 
-    package static func gradientPath(_ block: [UInt8], mask: [UInt8], canvas: CGSize) -> VectorPath? {
+    package static func gradientPath(_ block: [UInt8], mask: [UInt8]?, canvas: CGSize) -> VectorPath? {
         var reader = BigEndianReader(bytes: block)
         guard (try? reader.uint32()) == 16, let settings = try? PSDDescriptor.read(&reader),
               let kind = kinds.first(where: { $0.value == (settings["Type"]?.enumValue ?? "Lnr ") })?.key,
@@ -278,7 +278,12 @@ package enum PSDVectorMask {
         return path
     }
 
-    package static func solidPath(_ block: [UInt8], color: RGBAColor, canvas: CGSize, allowOpen: Bool = false) -> VectorPath? {
+    package static func solidPath(_ block: [UInt8]?, color: RGBAColor, canvas: CGSize, allowOpen: Bool = false) -> VectorPath? {
+        guard let block else {
+            let corners = [CGPoint.zero, CGPoint(x: canvas.width, y: 0),
+                           CGPoint(x: canvas.width, y: canvas.height), CGPoint(x: 0, y: canvas.height)]
+            return VectorPath(nodes: corners.map { VectorNode(point: $0) }, isClosed: true, fill: color, strokeWidth: 0)
+        }
         var reader = BigEndianReader(bytes: block)
         guard (try? reader.uint32()) == 3, (try? reader.uint32()) == 0 else { return nil }
         var count = 0
