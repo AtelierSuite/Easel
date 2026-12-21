@@ -494,7 +494,7 @@ export class EaselWindow {
     }
   }
 
-  /** Whether the document has changes that no export has saved. */
+  /** Whether the document has unsaved changes. */
   get edited() {
     return this.doc !== null && Boolean(this.info?.edited);
   }
@@ -699,13 +699,14 @@ export class EaselWindow {
       pdf: ["pdf", "application/pdf"], assets: ["assets.zip", "application/zip"], pxd: ["pxd", "application/octet-stream"], svg: ["svg", "image/svg+xml"], easel: ["easel.zip", "application/zip"],
     };
     const [ext, type] = kinds[format];
+    const snapshot = format !== "easel" && !options.handle;
     if ((format === "psd" || format === "psb") && this.info.losses.length > 0 && !(await this.showLosses(true))) return;
     this.saving = true;
     this.setBusy(t("Web.Exporting"));
     try {
       const doc = this.doc;
       const parent = options.folder ? await window.showDirectoryPicker({ mode: "readwrite" }) : null;
-      const { payload } = await this.engine.call("export", { doc, format: options.directory ? "package" : format, snapshot: ["assets", "pxd", "pdf"].includes(format), quality: options.quality });
+      const { payload } = await this.engine.call("export", { doc, format: options.directory ? "package" : format, snapshot, quality: options.quality });
       this.setBusy(null);
       if (options.directory) {
         const manifest = await writePackage(options.handle, payload, options.manifest);
@@ -718,7 +719,7 @@ export class EaselWindow {
         if (this.doc === doc) this.originalTimestamp = (await options.handle.getFile()).lastModified;
       } else if (parent) await savePackage(parent, this.name, payload);
       else if (!(await saveFile(payload, `${this.name}.${ext}`, type))) return;
-      if (this.doc !== doc || ["assets", "pxd", "pdf"].includes(format)) return;
+      if (this.doc !== doc || snapshot) return;
       const { response } = await this.engine.call("saved", { doc });
       if (this.doc === doc) {
         this.info = { ...this.info, ...response };
