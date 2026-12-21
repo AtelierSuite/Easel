@@ -535,6 +535,7 @@ package enum PXDFormat {
         /// Top first under each parent, keyed by the parent's identifier, ""
         /// for the top level.
         package var children: [String: [LayerRow]]
+        package var texts: [String: PXDText] = [:]
         package var shapes: [String: PXDShape] = [:]
         package var layers: Set<String> = []
         /// Those colour adjustments layers' filters.
@@ -562,6 +563,11 @@ package enum PXDFormat {
 
             for row in rows where row.type == pixelLayer && info[row.id]?.isMask == false {
                 if PXDFormat.hasPixels(row.identifier, file: file) { layers.insert(row.identifier) }
+            }
+            for row in rows where row.type == textLayer {
+                guard let values = info[row.id], !values.isMask, let text = PXDText(values) else { continue }
+                texts[row.identifier] = text
+                layers.insert(row.identifier)
             }
             for row in rows where row.type == shapeLayer {
                 guard let values = info[row.id], !values.isMask, let shape = PXDShape(values) else { continue }

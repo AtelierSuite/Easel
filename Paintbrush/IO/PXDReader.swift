@@ -92,7 +92,7 @@ package enum PXDReader {
         /// A layer Easel draws, with its mask.
         func read(_ row: PXDFormat.LayerRow, info: PXDFormat.Info) -> Layer? {
             guard var layer = structure.adjustments[row.identifier].map({ adjustmentLayer($0, row: row, info: info, canvas: canvas) })
-                ?? contentLayer(row, info: info, files: files, canvas: canvas, shape: structure.shapes[row.identifier]) else { return nil }
+                ?? contentLayer(row, info: info, files: files, canvas: canvas, structure: structure) else { return nil }
             if let maskID = structure.masks[row.identifier], let maskRow = structure.row(maskID),
                let maskInfo = structure.info[maskRow.id],
                let mask = mask(maskRow, info: maskInfo, of: layer, files: files, canvas: canvas) {
@@ -248,12 +248,16 @@ package enum PXDReader {
     }
 
     private static func contentLayer(
-        _ row: PXDFormat.LayerRow, info: PXDFormat.Info, files: PXDFormat.Files, canvas: CGSize, shape: PXDShape?
+        _ row: PXDFormat.LayerRow, info: PXDFormat.Info, files: PXDFormat.Files, canvas: CGSize, structure: PXDFormat.Structure
     ) -> Layer? {
         let image: CGImage?
+        let shape = structure.shapes[row.identifier]
+        let text = structure.texts[row.identifier]?.content
         let vector = shape.map { VectorContent(paths: [$0.path]) }
         if let shape, let vector {
             image = Bitmap.render(size: shape.size) { VectorRenderer.draw(vector, in: $0) }
+        } else if let text {
+            image = TextRenderer.render(text)
         } else if let buffer = files[PXDFormat.bitmapPath(row.identifier)] {
             image = bitmapBuffer(buffer)
         } else if let original = files[PXDFormat.originalPath(row.identifier)] {
@@ -266,7 +270,7 @@ package enum PXDReader {
         let pixels = LayerImage(image)
         var layer = Layer(
             name: info.name ?? String(localized: "Layer.DefaultName.Layer"),
-            image: pixels, vector: vector,
+            image: pixels, text: text, vector: vector,
             transform: info.placement(imageSize: pixels.size, canvas: canvas),
             opacity: info.opacity,
             blendMode: info.blendTag.map(PSDReader.blendMode) ?? .normal,

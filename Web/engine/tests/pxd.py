@@ -1,5 +1,6 @@
 import base64
 import json
+import plistlib
 import sqlite3
 import struct
 import sys
@@ -26,6 +27,18 @@ with tempfile.NamedTemporaryFile() as file:
         ("size", value(b"PTSz", struct.pack(">dd", 40, 30))),
         ("flags", value(b"UI64", struct.pack("<Q", 65))),
     ])
+    if "--text" in sys.argv:
+        uid = plistlib.UID
+        archive = plistlib.dumps({
+            "$archiver": "NSKeyedArchiver", "$version": 100000, "$top": {"root": uid(1)},
+            "$objects": ["$null", {"NSString": uid(2), "$class": uid(3)},
+                         {"NS.string": "Caption", "$class": uid(4)},
+                         {"$classname": "NSMutableAttributedString"}, {"$classname": "NSMutableString"}],
+        }, fmt=plistlib.FMT_BINARY)
+        fields = {"stringNSCodingData": base64.b64encode(archive).decode()}
+        db.execute("INSERT INTO document_layers VALUES (2, 'caption', NULL, 1, 2)")
+        db.execute("INSERT INTO layer_info VALUES (2, 'text-stringData', ?)", (
+            json.dumps({"version": 1, "versionSpecifiContainer": fields}).encode(),))
     if "--shape" in sys.argv:
         def record(**fields):
             return {"version": 1, "versionSpecifiContainer": fields}

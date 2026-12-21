@@ -55,6 +55,31 @@ struct PXDWriterTests {
         return database.info(for: row.id)
     }
 
+    @Test func editAttributedStringWithoutDroppingArchiveReferences() throws {
+        let text = NSMutableAttributedString(string: "First")
+        let data = try NSKeyedArchiver.archivedData(withRootObject: text, requiringSecureCoding: true)
+        let json = try JSONSerialization.data(withJSONObject: [
+            "version": 1, "versionSpecifiContainer": ["stringNSCodingData": data.base64EncodedString()],
+        ] as [String: Any])
+        let original = try PXDBuilder(canvas: (160, 60), layers: [
+            .init(identifier: "TITLE", index: 0, type: 2, name: "Title", position: CGPoint(x: 80, y: 30),
+                  size: CGSize(width: 100, height: 24), info: ["text-stringData": Array(json)]),
+        ], zipped: true).build()
+        var picture = try PXDReader.composition(from: original)
+        var edited = try #require(picture.layers.first?.text)
+        #expect(edited.string == "First")
+        edited.string = "東京 🌸"
+        picture.layers[0].text = edited
+        picture.layers[0].image = LayerImage(TextRenderer.render(edited))
+        let saved = try PXDWriter.fileWrapper(for: picture, original: original)
+        let bytes = try #require(try info(saved, "TITLE")["text-stringData"])
+        let root = try #require(try JSONSerialization.jsonObject(with: Data(bytes)) as? [String: Any])
+        let fields = try #require(root["versionSpecifiContainer"] as? [String: String])
+        let archive = try #require(Data(base64Encoded: fields["stringNSCodingData"] ?? ""))
+        let decoded = try NSKeyedUnarchiver.unarchivedObject(ofClass: NSAttributedString.self, from: archive)
+        #expect(decoded?.string == edited.string)
+    }
+
     @Test func newShapeStaysEditableAndPreservesOtherRows() throws {
         let original = try document()
         var picture = try PXDReader.composition(from: original)

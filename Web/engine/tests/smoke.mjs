@@ -516,6 +516,18 @@ await test("Pixelmator Pro package and single file", () => {
   }
 });
 
+await test("Pixelmator single-style text stays editable", () => {
+  const database = execFileSync("python3", [web + "engine/tests/pxd.py", "--text"]);
+  const bytes = zip([{ path: "metadata.info", bytes: database }]);
+  const { doc, rows } = call({ op: "open", name: "title.pxd" }, bytes).response;
+  const row = rows.find(item => item.type === "text");
+  assert.equal(row.text.string, "Caption");
+  call({ op: "update", doc, id: row.id, text: { string: "東京 🌸" } });
+  const patched = call({ op: "export", doc, format: "pxd", snapshot: true }).payload;
+  const copy = call({ op: "open", name: "title.pxd" }, patched).response;
+  assert.equal(copy.rows.find(item => item.type === "text").text.string, "東京 🌸");
+});
+
 await test("Pixelmator paths stay editable after recolouring and moving a node", () => {
   const database = execFileSync("python3", [web + "engine/tests/pxd.py", "--shape"]);
   const bytes = zip([{ path: "metadata.info", bytes: database }]);
