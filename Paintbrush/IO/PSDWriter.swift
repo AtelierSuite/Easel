@@ -151,7 +151,11 @@ package enum PSDWriter {
             out.uint16(0)
             for plane in native.merged(composition, width: width, height: height) { out.bytes(plane) }
             for channel in composition.channels {
-                out.bytes(native.expanded(channel.isSpot ? channel.samples.map { 255 - $0 } : Array(channel.samples)))
+                if let raw = channel.photoshopSamples, raw.count == width * height * (native.format.depth / 8) {
+                    out.bytes(Array(raw))
+                } else {
+                    out.bytes(native.expanded(channel.isSpot ? channel.samples.map { 255 - $0 } : Array(channel.samples)))
+                }
             }
             return Data(out.data)
         }

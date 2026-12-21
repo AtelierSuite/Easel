@@ -280,8 +280,11 @@ package enum MaskOutline {
 package struct SavedChannel: Codable, Equatable, Identifiable, Sendable {
     package var id = UUID()
     package var name: String
-    package var samples: Data
+    package var samples: Data {
+        didSet { photoshopSamples = nil }
+    }
     package var displayInfo: Data?
+    var photoshopSamples: Data?
     package var isSpot: Bool { displayInfo?.last == 2 }
 
     static func display(_ color: RGBAColor, spot: Bool) -> Data {

@@ -892,6 +892,7 @@ await test("flattened files keep named alpha planes distinct from transparency",
       const header = Buffer.from("8BPS", "ascii");
       const samples = Buffer.alloc((colors + 1) * 2 * depth / 8, 255);
       samples.fill(0, colors * 2 * depth / 8, (colors * 2 + 1) * depth / 8);
+      if (depth === 16) samples.set([64, 1, 64, 2], samples.length - 4);
       const file = Buffer.concat([header, Buffer.from([0, 1, 0, 0, 0, 0, 0, 0, 0, colors + 1, 0, 0, 0, 1, 0, 0, 0, 2,
         0, depth, 0, mode, 0, 0, 0, 0, 0, 0, 0, 16]), Buffer.from("8BIM"), Buffer.from([3, 238, 0, 0, 0, 0, 0, 4, 3]),
         Buffer.from("Sky"), Buffer.alloc(6), samples]);
@@ -900,6 +901,10 @@ await test("flattened files keep named alpha planes distinct from transparency",
       assert.equal(channels[0].name, "Sky");
       const views = call({ op: "channelPreviews", doc }).response.previews;
       assert.notEqual(views[channels[0].id], views.alpha);
+      if (depth === 16) {
+        const exported = Buffer.from(call({ op: "export", doc, format: "psb", snapshot: true }).payload);
+        assert.deepEqual(exported.subarray(-4), samples.subarray(-4));
+      }
       call({ op: "close", doc });
     }
   }

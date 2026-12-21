@@ -122,7 +122,9 @@ package enum PSDReader {
                 savedChannels[index].name = names[index]
                 savedChannels[index].displayInfo = displays[index]
                 if savedChannels[index].isSpot {
+                    let original = savedChannels[index].photoshopSamples
                     savedChannels[index].samples = Data(savedChannels[index].samples.map { 255 - $0 })
+                    savedChannels[index].photoshopSamples = original
                 }
             }
             composition.channels = savedChannels
@@ -860,8 +862,8 @@ package enum PSDReader {
         let colours = format.mode == .cmyk ? 4 : format.mode == .rgb ? 3 : 1
         var samples: [Int: Data] = [:]
         func accept(_ raw: [UInt8], index: Int) {
-            if format.retainsSamples && (index < colours || (index == colours && transparency)) {
-                samples[index == colours ? -1 : index] = Data(raw)
+            if format.retainsSamples {
+                samples[index == colours && transparency ? -1 : index] = Data(raw)
             }
             planes[index] = toBytes(raw, width: width, height: height, format: format, linear: index >= colours)
         }
@@ -893,7 +895,7 @@ package enum PSDReader {
         let first = colours + (transparency ? 1 : 0)
         if channels > first {
             savedChannels = (first..<channels).compactMap { index in
-                planes[index].map { SavedChannel(name: "", samples: Data($0)) }
+                planes[index].map { SavedChannel(name: "", samples: Data($0), photoshopSamples: format.depth > 8 ? samples[index] : nil) }
             }
         }
         return makeImage(planes, width: width, height: height, format: format)

@@ -399,6 +399,7 @@ package enum CompositionArchive {
         composition.savedFilters = manifest.savedFilters ?? []
         composition.channels = manifest.channels ?? []
         guard composition.channels.allSatisfy({ $0.samples.count == Int(composition.size.width) * Int(composition.size.height)
+            && [nil, $0.samples.count * 2, $0.samples.count * 4].contains($0.photoshopSamples?.count)
             && ($0.displayInfo?.count ?? 13) == 13 && ($0.displayInfo?.last ?? 0) <= 2 }),
               Set(composition.channels.map(\.id)).count == composition.channels.count else { throw CocoaError(.fileReadCorruptFile) }
         composition.artboards = manifest.artboards ?? []

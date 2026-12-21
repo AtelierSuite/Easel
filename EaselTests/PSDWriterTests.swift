@@ -79,6 +79,32 @@ struct PSDWriterTests {
         #expect(scaled.planes[1] == plane([1, 1, 1, 1]))
     }
 
+    @Test(arguments: [16, 32], [false, true])
+    func preserveExtraChannelsThroughRenameAndArchive(depth: Int, large: Bool) throws {
+        let size = CGSize(width: 2, height: 1)
+        let bytes = depth == 16 ? Data([64, 1, 64, 2]) : Data([62, 128, 0, 4, 62, 128, 0, 8])
+        let spot = Data(bytes.suffix(depth / 8)) + Data(bytes.prefix(depth / 8))
+        let source = PrecisionRaster(mode: 3, depth: depth, planes: [bytes, bytes, bytes], profile: nil)
+        let image = LayerImage(Bitmap.solid(size: size, color: .white), precision: source)
+        var document = Composition(size: size, layers: [Layer(name: "RGB", image: image, canvasSize: size)])
+        document.channels = [
+            SavedChannel(name: "Alpha", samples: Data([64, 64]), photoshopSamples: bytes),
+            SavedChannel(name: "Plate", samples: Data([191, 191]), displayInfo: SavedChannel.display(.white, spot: true), photoshopSamples: spot)
+        ]
+        let original = try PSDWriter.data(for: document, large: large)
+        let imported = try PSDReader.composition(from: original)
+        var copy = try CompositionArchive.composition(fromZip: CompositionArchive.zipped(imported))
+        try #require(copy.channels.count == 2)
+        copy.renameChannel(copy.channels[1].id.uuidString, to: "Ink")
+        #expect(copy.channels[1].isSpot)
+        let exported = try PSDWriter.data(for: copy, large: !large)
+        #expect(exported.suffix(bytes.count * 2) == bytes + spot)
+        copy.channels[1].samples[0] = 255
+        #expect(copy.channels[1].photoshopSamples == nil)
+        let edited = try PSDWriter.data(for: copy)
+        #expect(edited.suffix(bytes.count).prefix(depth / 8) == Data(count: depth / 8))
+    }
+
     @Test func brushCompositesNativeValuesAndErasesOnlyAlpha() throws {
         let plane = Data(Array(repeating: [UInt8(0x40), 1], count: 400).flatMap { $0 })
         let source = PrecisionRaster(mode: 3, depth: 16, planes: [plane, plane, plane], profile: nil)
