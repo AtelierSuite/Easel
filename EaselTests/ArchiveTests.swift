@@ -267,6 +267,19 @@ struct ArchiveTests {
         #expect(try ImageCodec.decode(png).width == 24)
     }
 
+    @Test func rawResetComparesAgainstTheAsShotTemperature() {
+        var raw = LayerImage.RawSource(data: Data())
+        #expect(!raw.isAdjusted)
+        raw.asShotTemperature = 6503
+        raw.temperature = 6503.2
+        #expect(!raw.isAdjusted)
+        raw.temperature = 7000
+        #expect(raw.isAdjusted)
+        raw.temperature = nil
+        raw.exposure = 0.5
+        #expect(raw.isAdjusted)
+    }
+
     @Test func rawSourceStaysWithItsRenderedLayer() throws {
         var document = Composition.blank(size: CGSize(width: 6, height: 5), fill: .white)
         let source = LayerImage.RawSource(data: Data([1, 2, 3, 4]), exposure: 0.5, temperature: 4200)
