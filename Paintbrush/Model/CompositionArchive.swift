@@ -41,6 +41,7 @@ package enum CompositionArchive {
         package var swatches: [RGBAColor]?
         package var patterns: [PatternRecord]?
         package var layerComps: [LayerComp]?
+        package var savedFilters: [LayerFilter]?
         package var channels: [SavedChannel]?
         package var artboards: [Artboard]?
         package var sourceFile: String?
@@ -265,6 +266,7 @@ package enum CompositionArchive {
             swatches: composition.swatches.isEmpty ? nil : composition.swatches,
             patterns: patterns.isEmpty ? nil : patterns,
             layerComps: composition.layerComps.isEmpty ? nil : composition.layerComps,
+            savedFilters: composition.savedFilters.isEmpty ? nil : composition.savedFilters,
             channels: composition.channels.isEmpty ? nil : composition.channels,
             artboards: composition.artboards.isEmpty ? nil : composition.artboards,
             sourceFile: sourceFile,
@@ -348,6 +350,7 @@ package enum CompositionArchive {
             guard let source = read(file), source.starts(with: "8BPS".utf8) else { throw Failure.missingLayer(file) }
             composition.sourcePhotoshop = source
         }
+        composition.savedFilters = manifest.savedFilters ?? []
         composition.channels = manifest.channels ?? []
         guard composition.channels.allSatisfy({ $0.samples.count == Int(composition.size.width) * Int(composition.size.height) }),
               Set(composition.channels.map(\.id)).count == composition.channels.count else { throw CocoaError(.fileReadCorruptFile) }

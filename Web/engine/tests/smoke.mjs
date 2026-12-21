@@ -797,6 +797,22 @@ await test("extending the canvas keeps original layers and fills the border", ()
   call({ op: "close", doc });
 });
 
+await test("saved filters replay across layers and skip locked batch targets", () => {
+  const { doc, rows } = call({ op: "new", width: 32, height: 24 }).response;
+  const run = (action, layer = rows[0].id) => call({ op: "layers", doc, layer, action }).response;
+  const to = run("add").added, locked = run("add").added;
+  call({ op: "update", doc, id: locked, locked: true });
+  run("autoNoise");
+  assert.equal(run("saveFilters").hasSavedFilters, true);
+  run("replayFilters", to);
+  const result = run("batchFilters");
+  assert.equal(result.rows.find(r => r.id === to).filters, 2);
+  assert.equal(result.rows.find(r => r.id === locked).filters, 0);
+  const input = call({ op: "export", doc, format: "easel" }).payload;
+  assert.ok(call({ op: "open", name: "filters.easel.zip" }, input).response.hasSavedFilters);
+  call({ op: "close", doc });
+});
+
 for (const path of process.argv.slice(2)) {
   await test(`opens ${basename(path)}`, async () => {
     const bytes = new Uint8Array(await readFile(path));

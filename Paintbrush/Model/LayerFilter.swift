@@ -499,3 +499,58 @@ extension Layer {
         )
     }
 }
+
+extension Composition {
+    package mutating func runFilters(_ action: String, on id: Layer.ID) {
+        guard let layer = self[id], !layer.isAdjustment else { return }
+        if action == "saveFilters" {
+            savedFilters = layer.filters
+            return
+        }
+        let batch = action == "batchFilters"
+        let chain = batch ? layer.filters : savedFilters
+        for index in layers.indices {
+            let target = layers[index]
+            guard !target.isAdjustment, !isLocked(target) else { continue }
+            if batch {
+                guard target.id != id, target.isVisible, ancestors(of: target.groupID).allSatisfy(\.isVisible) else { continue }
+            } else if target.id != id { continue }
+            if action == "autoNoise" {
+                guard let filter = target.adaptiveNoiseFilter() else { continue }
+                layers[index].filters.append(filter)
+            } else {
+                layers[index].filters += chain.map { original in
+                    var copy = original
+                    copy.id = UUID()
+                    return copy
+                }
+            }
+        }
+    }
+}
+
+extension Layer {
+    package func adaptiveNoiseFilter() -> LayerFilter? {
+        guard let pixels = Bitmap.pixels(of: image.cgImage), pixels.width > 1, pixels.height > 1 else { return nil }
+        let step = max(2, max(pixels.width, pixels.height) / 256)
+        var differences: [Double] = []
+        func luma(_ i: Int) -> Double {
+            (Double(pixels.bytes[i]) + 2 * Double(pixels.bytes[i + 1]) + Double(pixels.bytes[i + 2])) / 4
+        }
+        for y in stride(from: 0, to: pixels.height - 1, by: step) {
+            for x in stride(from: 0, to: pixels.width - 1, by: step) {
+                let i = (y * pixels.width + x) * 4
+                let j = i + pixels.width * 4
+                guard pixels.bytes[i + 3] > 240, pixels.bytes[i + 7] > 240,
+                      pixels.bytes[j + 3] > 240, pixels.bytes[j + 7] > 240 else { continue }
+                differences.append(abs(luma(i) - luma(i + 4) - luma(j) + luma(j + 4)) / 2)
+            }
+        }
+        guard !differences.isEmpty else { return nil }
+        differences.sort()
+        let sigma = differences[differences.count / 2] / 0.67449
+        var filter = LayerFilter(kind: .noiseReduction)
+        filter.amount = min(1, max(0.01, sigma / 25.5))
+        return filter
+    }
+}

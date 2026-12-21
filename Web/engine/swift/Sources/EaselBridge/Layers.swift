@@ -11,6 +11,8 @@ enum LayerActions {
         let id = (request["layer"] as? String).flatMap(UUID.init(uuidString:))
         let group = (request["group"] as? String).flatMap(UUID.init(uuidString:))
         switch request["action"] as? String {
+        case "autoNoise", "saveFilters", "replayFilters", "batchFilters":
+            if let id, let action = request["action"] as? String { composition.runFilters(action, on: id) }
         case "removeBackground":
             let layer = try unlocked(id, in: composition)
             guard !layer.isAdjustment, layer.mask == nil else { throw ObjectSelector.Failure.notHere }

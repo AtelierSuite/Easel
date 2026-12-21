@@ -110,6 +110,14 @@ struct LayerFiltersPanel: View {
 
     @ViewBuilder
     private func filterActions(_ layer: Layer) -> some View {
+        Button("Filters.AutoNoise") { state.update { $0.runFilters("autoNoise", on: layer.id) } }
+            .disabled(state.composition.isLocked(layer))
+        Button("Filters.SaveAction") { state.update { $0.runFilters("saveFilters", on: layer.id) } }
+            .disabled(layer.filters.isEmpty)
+        Button("Filters.Replay") { state.update { $0.runFilters("replayFilters", on: layer.id) } }
+            .disabled(state.composition.savedFilters.isEmpty || state.composition.isLocked(layer))
+        Button("Filters.Batch") { state.update { $0.runFilters("batchFilters", on: layer.id) } }
+            .disabled(layer.filters.isEmpty || state.composition.layers.count < 2)
         Button("LayerFilters.ApplyAll", systemImage: "square.and.arrow.down.on.square") {
             state.applyFilters(of: layer.id)
         }

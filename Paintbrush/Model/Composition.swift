@@ -21,8 +21,9 @@ package struct Composition: Equatable, Sendable {
     package var patterns: [PatternSwatch] = []
     /// Saved arrangements of the layers; see `LayerComp`.
     package var layerComps: [LayerComp] = []
-    /// Parts of the canvas exported as pictures of their own.
+    package var savedFilters: [LayerFilter] = []
     package var channels: [SavedChannel] = []
+    /// Parts of the canvas exported as pictures of their own.
     package var artboards: [Artboard] = []
     /// Pixels per inch, when the file it came from said.
     package var resolution: Double?

@@ -582,6 +582,10 @@ export class LayersInspector {
         : { label: t("Layers.ClipToBelow"), disabled: !row.canClip, action: () => this.layers({ ...at, action: "clip", clipped: true }, { select: false }) },
     ];
     if (row.type !== "adjustment" && !row.locked) {
+      items.push({ label: t("Filters.AutoNoise"), action: () => this.layers({ ...at, action: "autoNoise" }) },
+        { label: t("Filters.SaveAction"), disabled: !row.filters, action: () => this.layers({ ...at, action: "saveFilters" }) },
+        { label: t("Filters.Replay"), disabled: !this.info.hasSavedFilters, action: () => this.layers({ ...at, action: "replayFilters" }) },
+        { label: t("Filters.Batch"), disabled: !row.filters, action: () => this.layers({ ...at, action: "batchFilters" }) });
       items.push({ label: t("Trace.Title"), action: async () => {
         const value = await this.window.ask({ title: t("Trace.Title"), type: "number", value: "8", placeholder: "1–32" });
         if (value && Number.isInteger(+value) && +value >= 1 && +value <= 32) this.layers({ ...at, action: "trace", colors: +value });

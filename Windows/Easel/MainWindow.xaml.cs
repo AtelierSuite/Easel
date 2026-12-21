@@ -167,6 +167,8 @@ public sealed partial class MainWindow : Window
             Command("Layers.NewLayer", "newLayer", "Ctrl+Shift+N", Ctrl | Shift, VirtualKey.N), adjustment,
             Command("Layers.Duplicate", "duplicate", "Ctrl+J", Ctrl, VirtualKey.J), LayerCommand("Layers.Delete", "deleteLayer"), Line(),
             Command("Layers.MergeDown", "mergeDown", "Ctrl+E", Ctrl, VirtualKey.E), Command("Groups.Group", "group", "Ctrl+G", Ctrl, VirtualKey.G),
+            LayerCommand("Filters.AutoNoise", "autoNoise"), LayerCommand("Filters.SaveAction", "saveFilters"),
+            LayerCommand("Filters.Replay", "replayFilters"), LayerCommand("Filters.Batch", "batchFilters"), Line(),
             LayerCommand("Trace.Title", "trace"), LayerCommand("Mask.RemoveBackground", "removeBackground"), Line(),
             LayerCommand("Windows.Relink", "relink"), LayerCommand("Layers.Rasterize", "rasterize"), Line(),
             LayerCommand("Mask.Add", "addMask"), LayerCommand("Mask.Apply", "applyMask"), LayerCommand("Mask.Invert", "invertMask"), LayerCommand("Mask.Delete", "deleteMask"), Line(),
@@ -426,6 +428,9 @@ public sealed partial class MainWindow : Window
             selected.TryGetProperty("missingLink", out var link) && link.ValueKind == System.Text.Json.JsonValueKind.String;
         layerCommands["deleteLayer"].IsEnabled = CanDelete(row);
         layerCommands["trace"].IsEnabled = row is { IsGroup: false, GroupLocked: false, Type: not "adjustment" };
+        layerCommands["autoNoise"].IsEnabled = layerCommands["trace"].IsEnabled;
+        layerCommands["saveFilters"].IsEnabled = layerCommands["batchFilters"].IsEnabled = row?.Filters > 0;
+        layerCommands["replayFilters"].IsEnabled = layerCommands["trace"].IsEnabled && Info is { } filterInfo && filterInfo.GetProperty("hasSavedFilters").GetBoolean();
         layerCommands["removeBackground"].IsEnabled = layerCommands["trace"].IsEnabled && row?.Masked == false;
         layerCommands["rasterize"].IsEnabled = row is { Type: "text" or "vector" or "smart", GroupLocked: false };
         layerCommands["addMask"].IsEnabled = row is { IsGroup: false, GroupLocked: false, Masked: false };

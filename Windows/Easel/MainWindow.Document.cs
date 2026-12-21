@@ -82,6 +82,7 @@ public sealed partial class MainWindow
             case "copy": _ = CopyPicture(cut: false); break;
             case "paste": _ = Paste(); break;
             case "clear": _ = Edit("clear", new JsonObject()); break;
+            case "autoNoise" or "saveFilters" or "replayFilters" or "batchFilters": LayerAction(command); break;
             case "subject": _ = SelectArea(new JsonObject { ["shape"] = "subject", ["mode"] = selectionMode }); break;
             case "removeBackground": LayerAction("removeBackground"); break;
             case "trace": _ = TraceImage(); break;
