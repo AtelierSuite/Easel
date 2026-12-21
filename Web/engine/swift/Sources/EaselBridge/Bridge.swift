@@ -213,7 +213,7 @@ final class Bridge {
                                                              y: size.height / composition.size.height), canvasSize: size)
             let refined = small.refined(along: picture, radius: min(250, max(1, request["radius"] as? Double ?? 4)) * scale,
                                         feather: (request["feather"] as? Double ?? 0) * scale,
-                                        contrast: request["contrast"] as? Double ?? 0, shift: (request["shift"] as? Double ?? 0) * scale)
+                                        contrast: request["contrast"] as? Double ?? 0, shift: (request["shift"] as? Double ?? 0) * scale, brushes: request["brushes"] as? [[[Double]]] ?? [])
             let bytes = refined?.coverage(width: width, height: height) ?? [UInt8](repeating: 0, count: width * height)
             guard let preview = Selection.refinementPreview(picture, coverage: bytes, view: request["view"] as? String ?? "Overlay")
             else { throw Failure(message: "Empty preview") }

@@ -8,6 +8,41 @@ import Testing
 struct SelectionFeatherTests {
     private let canvas = CGSize(width: 40, height: 40)
 
+    @Test func brushedStrandsRecoverPartialCoverageOnlyInMarkedRegion() throws {
+        var bytes = [UInt8](repeating: 255, count: 40 * 40 * 4)
+        for y in 0..<40 {
+            for x in 0..<26 {
+                let color: UInt8 = x < 20 || y == 18 ? 0 : y == 19 ? 128 : 255
+                for c in 0..<3 { bytes[(y * 40 + x) * 4 + c] = color }
+            }
+        }
+        let picture = try #require(PixelBuffer(width: 40, height: 40, bytes: bytes).makeImage())
+        let selection = Selection(shape: .rectangle(CGRect(x: 0, y: 0, width: 20, height: 40)))
+        let base = try #require(selection.refined(along: picture, radius: 2))
+        let marked = try #require(selection.refined(along: picture, radius: 2, brushes: [[[0.5, 0.47, 0.1], [0.66, 0.47, 0.1]]]))
+        let samples = marked.coverage(width: 40, height: 40)
+        #expect(samples[18 * 40 + 24] >= 250)
+        #expect((120...135).contains(samples[19 * 40 + 24]))
+        #expect(samples[20 * 40 + 24] < 5)
+        #expect(samples[0..<400] == base.coverage(width: 40, height: 40)[0..<400])
+    }
+
+    @MainActor
+    @Test func refinementCapturesCanvasInputWithoutReplacingSelection() throws {
+        let state = editor()
+        let original = Selection(shape: .rectangle(CGRect(x: 0, y: 0, width: 20, height: 40)))
+        state.selection = original
+        state.beginSelectionEditDraft(.feather, refining: true)
+        state.toolBegan(at: CGPoint(x: 20, y: 12), pressure: 1)
+        state.toolCancelled()
+        #expect(state.edgeStroke.isEmpty)
+        state.toolBegan(at: CGPoint(x: 20, y: 12), pressure: 1)
+        state.toolEnded(isTap: false, at: CGPoint(x: 20, y: 24))
+        #expect(state.selectionEditDraft?.brushes == [[[0.5, 0.3, 0.05], [0.5, 0.6, 0.05]]])
+        state.closeSelectionEditDraft()
+        #expect(state.selection == original)
+    }
+
     @MainActor
     private func editor() -> EditorState {
         let state = EditorState()

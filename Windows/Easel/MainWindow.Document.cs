@@ -927,7 +927,15 @@ public sealed partial class MainWindow
         var layer = SelectedRow;
         var list = new StackPanel { Spacing = 6, Width = 360 };
         var preview = new Image { Height = 190, Stretch = Stretch.Uniform };
-        list.Children.Add(preview);
+        var surface = new Grid { Height = 190 };
+        surface.Children.Add(preview);
+        var ink = new Canvas { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), ManipulationMode = Microsoft.UI.Xaml.Input.ManipulationModes.None };
+        surface.Children.Add(ink);
+        list.Children.Add(new TextBlock { Text = Loc.T("Refine.Brush") });
+        list.Children.Add(surface);
+        var strokes = new List<List<double[]>>();
+        var back = new Button { Content = Loc.T("Refine.UndoBrush"), IsEnabled = false };
+        list.Children.Add(back);
         var views = new[] { "Overlay", "Matte", "Black", "White" };
         var view = new ComboBox { ItemsSource = views.Select(x => Loc.T("Refine." + x)).ToArray(), SelectedIndex = 0,
             HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -939,6 +947,8 @@ public sealed partial class MainWindow
             list.Children.Add(slider);
             return slider;
         }
+        var brush = Control("Refine.BrushSize", 1, 10);
+        brush.Maximum = 50;
         var size = Control("Select.Radius", 1, radius);
         var feather = Control("Select.Feather", 0, 0);
         var contrast = Control("Adjust.Contrast", 0, 0);
@@ -958,7 +968,7 @@ public sealed partial class MainWindow
             }
         }
         JsonObject Values() => new() { ["radius"] = size.Value, ["feather"] = feather.Value,
-            ["contrast"] = contrast.Value / 100, ["shift"] = shift.Value };
+            ["contrast"] = contrast.Value / 100, ["shift"] = shift.Value, ["brushes"] = JsonSerializer.SerializeToNode(strokes) };
         int generation = 0;
         bool closed = false;
         async Task RefreshPreview()
@@ -983,6 +993,59 @@ public sealed partial class MainWindow
                 if (!closed && ticket == generation) dialog.Title = error.Message;
             }
         }
+        uint? pointer = null;
+        var samples = new List<double[]>();
+        var trail = new Microsoft.UI.Xaml.Shapes.Polyline {
+            Stroke = new SolidColorBrush(Microsoft.UI.Colors.DeepSkyBlue), Opacity = 0.5,
+            StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round
+        };
+        ink.Children.Add(trail);
+        bool Sample(Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+        {
+            if (preview.Source is not BitmapImage bitmap || bitmap.PixelWidth == 0 || bitmap.PixelHeight == 0) return false;
+            var point = e.GetCurrentPoint(ink).Position;
+            double scale = Math.Min(ink.ActualWidth / bitmap.PixelWidth, ink.ActualHeight / bitmap.PixelHeight);
+            double w = bitmap.PixelWidth * scale, h = bitmap.PixelHeight * scale;
+            double x = (point.X - (ink.ActualWidth - w) / 2) / w, y = (point.Y - (ink.ActualHeight - h) / 2) / h;
+            if (w <= 0 || h <= 0 || x < 0 || y < 0 || x > 1 || y > 1) return false;
+            samples.Add(new[] { x, y, brush.Value / 200 });
+            trail.StrokeThickness = Math.Min(w, h) * brush.Value / 100;
+            trail.Points.Add(point);
+            return true;
+        }
+        void ClearTrail()
+        {
+            pointer = null;
+            samples = new();
+            trail.Points.Clear();
+        }
+        ink.PointerPressed += (_, e) =>
+        {
+            if (pointer != null || !Sample(e)) return;
+            if (!ink.CapturePointer(e.Pointer)) { ClearTrail(); return; }
+            pointer = e.Pointer.PointerId;
+            e.Handled = true;
+        };
+        ink.PointerMoved += (_, e) => { if (pointer == e.Pointer.PointerId) Sample(e); };
+        ink.PointerReleased += (_, e) =>
+        {
+            if (pointer != e.Pointer.PointerId) return;
+            Sample(e);
+            strokes.Add(samples);
+            ClearTrail();
+            ink.ReleasePointerCapture(e.Pointer);
+            back.IsEnabled = true;
+            _ = RefreshPreview();
+        };
+        ink.PointerCaptureLost += (_, e) => { if (pointer == e.Pointer.PointerId) ClearTrail(); };
+        ink.PointerCanceled += (_, e) => { if (pointer == e.Pointer.PointerId) ClearTrail(); };
+        back.Click += (_, _) =>
+        {
+            if (strokes.Count == 0) return;
+            strokes.RemoveAt(strokes.Count - 1);
+            back.IsEnabled = strokes.Count > 0;
+            _ = RefreshPreview();
+        };
         foreach (var slider in new[] { size, feather, contrast, shift })
             slider.ValueChanged += (_, _) => { _ = RefreshPreview(); };
         view.SelectionChanged += (_, _) => { _ = RefreshPreview(); };

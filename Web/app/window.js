@@ -1218,7 +1218,15 @@ export class EaselWindow {
       <div class="ds-sheet" role="dialog" aria-labelledby="refine-title">
         <div class="ds-sheet__body app__refine">
           <h2 class="ds-sheet__title" id="refine-title">${escapeHTML(t("Select.RefineEdge"))}</h2>
-          <img alt="${escapeHTML(t("Select.RefineEdge"))}">
+          <span>${escapeHTML(t("Refine.Brush"))}</span>
+          <div class="app__edgeSurface">
+            <img alt="${escapeHTML(t("Select.RefineEdge"))}">
+            <canvas aria-label="${escapeHTML(t("Refine.Brush"))}"></canvas>
+          </div>
+          <button class="ds-button" data-unbrush disabled>${escapeHTML(t("Refine.UndoBrush"))}</button>
+          <label>${escapeHTML(t("Refine.BrushSize"))}
+            <span class="ds-slider"><input type="range" name="brushSize" min="1" max="50" value="10"><output class="ds-numeric">10</output></span>
+          </label>
           <select class="ds-text-input" aria-label="${escapeHTML(t("Refine.View"))}">
             ${["Overlay", "Matte", "Black", "White"].map(view => `<option value="${view}">${escapeHTML(t("Refine." + view))}</option>`).join("")}
           </select>
@@ -1235,7 +1243,11 @@ export class EaselWindow {
         </div>
       </div>`);
     const image = backdrop.querySelector("img");
-    const values = () => Object.fromEntries(controls.map(([key]) => [key, backdrop.querySelector(`[name="${key}"]`).valueAsNumber / (key === "contrast" ? 100 : 1)]));
+    const brushes = [];
+    const surface = backdrop.querySelector("canvas"), undoBrush = backdrop.querySelector("[data-unbrush]");
+    const values = () => ({ brushes, ...Object.fromEntries(controls.map(([key]) => [
+      key, backdrop.querySelector(`[name="${key}"]`).valueAsNumber / (key === "contrast" ? 100 : 1),
+    ])) });
     let timer, generation = 0;
     const preview = () => {
       const ticket = ++generation;
@@ -1255,8 +1267,56 @@ export class EaselWindow {
     };
     backdrop.addEventListener("input", ({ target }) => {
       if (target.type === "range") target.nextElementSibling.value = target.value;
-      preview();
+      if (target.name !== "brushSize") preview();
     });
+    const pen = surface.getContext("2d");
+    let pointer = null, samples = [];
+    const mark = event => {
+      if (!image.naturalWidth) return;
+      const box = surface.getBoundingClientRect();
+      const scale = Math.min(box.width / image.naturalWidth, box.height / image.naturalHeight);
+      const w = image.naturalWidth * scale, h = image.naturalHeight * scale;
+      const left = (box.width - w) / 2, top = (box.height - h) / 2;
+      const x = (event.clientX - box.left - left) / w, y = (event.clientY - box.top - top) / h;
+      if (x < 0 || y < 0 || x > 1 || y > 1) return;
+      const r = backdrop.querySelector("[name=brushSize]").valueAsNumber / 200;
+      samples.push([x, y, r]);
+      pen.clearRect(0, 0, surface.width, surface.height);
+      pen.strokeStyle = "rgba(0, 185, 255, 0.55)";
+      pen.lineJoin = pen.lineCap = "round";
+      pen.lineWidth = Math.min(w, h) * 2 * r;
+      pen.beginPath();
+      pen.moveTo(left + samples[0][0] * w, top + samples[0][1] * h);
+      for (const [u, v] of samples) pen.lineTo(left + u * w, top + v * h);
+      pen.stroke();
+    };
+    surface.onpointerdown = event => {
+      if (pointer !== null || event.button !== 0) return;
+      surface.width = surface.clientWidth;
+      surface.height = surface.clientHeight;
+      mark(event);
+      if (!samples.length) return;
+      pointer = event.pointerId;
+      surface.setPointerCapture(pointer);
+    };
+    surface.onpointermove = event => { if (pointer === event.pointerId) mark(event); };
+    surface.onlostpointercapture = surface.onpointercancel = surface.onpointerup = event => {
+      if (event.pointerId !== pointer) return;
+      pointer = null;
+      if (event.type === "pointerup") {
+        mark(event);
+        brushes.push(samples);
+        undoBrush.disabled = false;
+        preview();
+      }
+      samples = [];
+      pen.clearRect(0, 0, surface.width, surface.height);
+    };
+    undoBrush.onclick = () => {
+      brushes.pop();
+      undoBrush.disabled = !brushes.length;
+      preview();
+    };
     backdrop.querySelector("[data-apply]").onclick = () => {
       dismissSheet(backdrop);
       if (doc === this.doc) this.selectArea({ shape: "refine", ...values() });

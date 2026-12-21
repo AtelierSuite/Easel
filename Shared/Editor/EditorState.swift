@@ -230,6 +230,7 @@ final class EditorState {
     /// resizing its box.
     var selectionWarps = false
     /// A feather, grow or shrink being tried, with a slider for its size.
+    var edgeStroke: [CGPoint] = []
     var selectionEditDraft: SelectionEditDraft?
     /// What the selection edit being tried would make, small.
     var selectionEditPreview: SelectionEditPreview?
@@ -924,6 +925,10 @@ final class EditorState {
         at point: CGPoint, pressure: Double, azimuth: Double? = nil, altitude: Double? = nil, time: TimeInterval? = nil,
         modifiers: EventModifiers = []
     ) {
+        if selectionEditDraft?.refining == true {
+            edgeStroke = composition.canvasRect.contains(point) ? [point] : []
+            return
+        }
         // Touching down ends a hover.
         hoverPoint = nil
         if isPickingNeutral {
@@ -1039,6 +1044,13 @@ final class EditorState {
     }
 
     func toolMoved(to points: [StrokePoint]) {
+        if selectionEditDraft?.refining == true {
+            if !edgeStroke.isEmpty {
+                let rect = composition.canvasRect
+                edgeStroke.append(contentsOf: points.map(\.location).filter { rect.contains($0) })
+            }
+            return
+        }
         guard let last = points.last else { return }
         if isSmudging {
             continueSmudge(to: points.map(\.location))
@@ -1152,6 +1164,11 @@ final class EditorState {
 
     /// The finger lifted. `isTap` when it barely moved.
     func toolEnded(isTap: Bool, at point: CGPoint) {
+        if selectionEditDraft?.refining == true {
+            if !edgeStroke.isEmpty, composition.canvasRect.contains(point) { edgeStroke.append(point) }
+            finishEdgeStroke()
+            return
+        }
         if isSmudging {
             if let blocker = paintingBlocker(), isTap {
                 errorMessage = blocker
@@ -1268,6 +1285,7 @@ final class EditorState {
     /// A second finger came down, or the system took the touch: nothing the
     /// gesture had started is kept.
     func toolCancelled() {
+        edgeStroke = []
         activeStroke = nil
         colorSampler = nil
         dockedEdge = nil

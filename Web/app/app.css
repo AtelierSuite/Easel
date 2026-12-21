@@ -788,9 +788,23 @@ body {
   overflow: auto;
 }
 
+.app__edgeSurface {
+  position: relative;
+  height: min(26dvh, 260px);
+}
+
+.app__edgeSurface canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: crosshair;
+}
+
 .app__refine img {
   width: 100%;
-  height: min(26dvh, 260px);
+  height: 100%;
   object-fit: contain;
 }
 

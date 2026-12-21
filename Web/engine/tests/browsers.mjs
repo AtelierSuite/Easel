@@ -152,6 +152,18 @@ try {
       await page.evaluate(() => easel.refinePanel());
       const preview = page.locator(".app__refine img");
       await page.waitForFunction(() => document.querySelector(".app__refine img")?.naturalWidth === 160);
+      const brush = page.locator(".app__edgeSurface canvas");
+      await brush.scrollIntoViewIfNeeded();
+      const area = await brush.boundingBox();
+      const undoBrush = page.locator(".app__refine [data-unbrush]");
+      assert.ok(await undoBrush.isDisabled());
+      await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(area.x + area.width * 0.6, area.y + area.height / 2, { steps: 4 });
+      await page.mouse.up();
+      assert.ok(await undoBrush.isEnabled());
+      await undoBrush.click();
+      assert.ok(await undoBrush.isDisabled());
       const overlay = await preview.getAttribute("src");
       await page.locator(".app__refine select").selectOption("Matte");
       await page.waitForFunction(src => document.querySelector(".app__refine img").src !== src, overlay);

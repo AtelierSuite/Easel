@@ -225,6 +225,8 @@ struct SelectionEditDraft: Equatable {
     /// The largest size the slider goes to.
     var limit: Double
     var refining = false
+    var brushSize = 10.0
+    var brushes: [[[Double]]] = []
     var view = "Overlay"
     var feather = 0.0
     var contrast = 0.0
@@ -291,7 +293,7 @@ extension EditorState {
             let image = CompositionRenderer.thumbnail(source, maxPixelSize: 1024)
             picture = image
             edited = shrunk.refined(along: image, radius: draft.size * scale, feather: draft.feather * scale,
-                                    contrast: draft.contrast, shift: draft.shift * scale)
+                                    contrast: draft.contrast, shift: draft.shift * scale, brushes: draft.brushes)
         } else {
             edited = draft.size > 0 ? shrunk.modified(draft.modification, radius: draft.size * scale, canvasSize: small) : shrunk
         }
@@ -326,7 +328,7 @@ extension EditorState {
         enqueue({ () -> (Composition, UUID)? in
             let picture = CompositionRenderer.render(snapshot)
             guard let refined = selection.refined(along: picture, radius: draft.size, feather: draft.feather,
-                                                   contrast: draft.contrast, shift: draft.shift) else { return nil }
+                                                   contrast: draft.contrast, shift: draft.shift, brushes: draft.brushes) else { return nil }
             let mask = LayerMask.revealing(refined, of: layer, canvasSize: snapshot.size)
             var edited = snapshot
             guard let id = edited.applyEdgeMask(mask, to: layer.id, cleanColors: cleanColors) else { return nil }
@@ -344,10 +346,22 @@ extension EditorState {
         closeSelectionEditDraft()
         guard draft.size > 0 else { return }
         perform(draft.refining ? .refine : .modify(draft.modification), size: draft.size,
-                feather: draft.feather, contrast: draft.contrast, shift: draft.shift)
+                feather: draft.feather, contrast: draft.contrast, shift: draft.shift, brushes: draft.brushes)
+    }
+
+    func finishEdgeStroke() {
+        defer { edgeStroke = [] }
+        guard !edgeStroke.isEmpty, let draft = selectionEditDraft, draft.refining else { return }
+        let size = composition.size
+        let samples = edgeStroke.map { point in
+            [Double(point.x / size.width), Double(point.y / size.height), draft.brushSize / 200]
+        }
+        selectionEditDraft?.brushes.append(samples)
+        updateSelectionEditPreview()
     }
 
     func closeSelectionEditDraft() {
+        edgeStroke = []
         selectionEditPreviewTask?.cancel()
         selectionEditDraft = nil
         selectionEditPreview = nil

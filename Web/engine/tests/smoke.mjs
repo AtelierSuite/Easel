@@ -795,6 +795,33 @@ await test("16-bit Bayer development keeps source samples through ZIP and reset"
   assert.equal(engine.call({ op: "open", name: "broken.dng" }, data.subarray(0, 550)).response.ok, false);
 });
 
+await test("edge brush recovers hair and partial coverage in both selection and mask output", () => {
+  const samples = Buffer.alloc(40 * 40, 255);
+  for (let y = 0; y < 40; y++) samples.fill(0, y * 40, y * 40 + 20);
+  samples.fill(0, 18 * 40, 18 * 40 + 26);
+  samples.fill(128, 19 * 40 + 20, 19 * 40 + 26);
+  const file = Buffer.concat([Buffer.from("8BPS"), Buffer.from([0, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 40, 0, 0, 0, 40,
+    0, 8, 0, 3]), Buffer.alloc(14), samples, samples, samples]);
+  const settings = { radius: 2, brushes: [[[0.5, 0.47, 0.1], [0.66, 0.47, 0.1]]] };
+  for (const direct of [true, false]) {
+    const { doc, rows } = call({ op: "open", name: "strands.psd" }, file).response;
+    const layer = rows[0].id;
+    call({ op: "select", doc, shape: "rectangle", rect: [0, 0, 20, 40] });
+    const preview = { op: "refinePreview", doc, view: "Matte", radius: 2 };
+    assert.notDeepEqual(call(preview).payload, call({ ...preview, ...settings }).payload);
+    if (direct) call({ op: "layers", doc, layer, action: "refineMask", ...settings });
+    else {
+      call({ op: "select", doc, shape: "refine", ...settings });
+      call({ op: "layers", doc, layer, action: "addMask" });
+    }
+    const { payload } = call({ op: "render", doc });
+    assert.ok(pixel(payload, 40, 24, 18)[3] > 250);
+    assert.ok(Math.abs(pixel(payload, 40, 24, 19)[3] - 127) < 6);
+    assert.ok(pixel(payload, 40, 24, 20)[3] < 5);
+    call({ op: "close", doc });
+  }
+});
+
 await test("flattened files keep named alpha planes distinct from transparency", () => {
   for (const [mode, colors] of [[3, 3], [4, 4], [1, 1]]) {
     for (const depth of [8, 16]) {

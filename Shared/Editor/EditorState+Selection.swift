@@ -67,7 +67,7 @@ extension EditorState {
     }
 
     /// Carries out a selection edit `size` canvas pixels big.
-    func perform(_ edit: SelectionEdit, size: Double, feather: Double = 0, contrast: Double = 0, shift: Double = 0) {
+    func perform(_ edit: SelectionEdit, size: Double, feather: Double = 0, contrast: Double = 0, shift: Double = 0, brushes: [[[Double]]] = []) {
         guard let selection else { return }
         let canvasSize = composition.size
         switch edit {
@@ -75,7 +75,7 @@ extension EditorState {
             replaceSelection { selection.modified(modification, radius: size, canvasSize: canvasSize) }
         case .refine:
             let picture = CompositionRenderer.render(composition)
-            replaceSelection { selection.refined(along: picture, radius: size, feather: feather, contrast: contrast, shift: shift) }
+            replaceSelection { selection.refined(along: picture, radius: size, feather: feather, contrast: contrast, shift: shift, brushes: brushes) }
         case .stroke:
             strokeSelection(width: size)
         }

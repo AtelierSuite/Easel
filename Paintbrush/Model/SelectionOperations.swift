@@ -122,7 +122,8 @@ extension Selection {
     /// The selection's edge pulled in to the picture's own edges, so it
     /// follows hair and fur: each soft edge becomes as selected as the
     /// colours there are like those inside.
-    package func refined(along picture: CGImage, radius: Double, feather: Double = 0, contrast: Double = 0, shift: Double = 0) -> Selection? {
+    package func refined(along picture: CGImage, radius: Double, feather: Double = 0, contrast: Double = 0,
+                         shift: Double = 0, brushes: [[[Double]]] = []) -> Selection? {
         let width = picture.width, height = picture.height
         let input = SelectionImages.image(coverage(width: width, height: height), width: width, height: height)
         // A band either side of the edge is worked out again; the rest
@@ -134,6 +135,11 @@ extension Selection {
         ])
         let edge = min(100, max(-100, shift))
         var adjusted = refined
+        if !brushes.isEmpty {
+            var matte = SelectionImages.bytes(of: refined, width: width, height: height)
+            recoverStrands(in: picture, strokes: brushes, matte: &matte)
+            adjusted = SelectionImages.image(matte, width: width, height: height)
+        }
         if edge < 0 { adjusted = SelectionImages.erode(adjusted, -edge) }
         if edge > 0 { adjusted = SelectionImages.dilate(adjusted, edge) }
         if feather > 0 { adjusted = SelectionImages.blur(adjusted, min(100, feather)) }
@@ -145,6 +151,64 @@ extension Selection {
             }
         }
         return SelectionMask(bytes: bytes, width: width, height: height).map { Selection(shape: .mask($0)) }
+    }
+
+    private func recoverStrands(in picture: CGImage, strokes: [[[Double]]], matte: inout [UInt8]) {
+        let width = picture.width, height = picture.height
+        let shorter = Double(min(width, height))
+        let marks = Bitmap.render(size: CGSize(width: width, height: height)) { context in
+            context.setFillColor(RGBAColor.white.cgColor)
+            context.setStrokeColor(RGBAColor.white.cgColor)
+            context.setLineCap(.round)
+            context.setLineJoin(.round)
+            for stroke in strokes {
+                guard let first = stroke.first, first.count == 3, first[2].isFinite else { continue }
+                let r = max(1, min(0.25, first[2]) * shorter)
+                let points = stroke.compactMap { sample -> CGPoint? in
+                    guard sample.count == 3, (0...1).contains(sample[0]), (0...1).contains(sample[1]) else { return nil }
+                    return CGPoint(x: sample[0] * Double(width), y: sample[1] * Double(height))
+                }
+                guard let start = points.first else { continue }
+                context.fillEllipse(in: CGRect(x: start.x - r, y: start.y - r, width: 2 * r, height: 2 * r))
+                context.setLineWidth(2 * r)
+                context.beginPath()
+                context.addLines(between: points)
+                context.strokePath()
+            }
+        }
+        guard let region = Bitmap.pixels(of: marks), let rgb = Bitmap.pixels(of: picture),
+              region.width == width, region.height == height else { return }
+        let original = coverage(width: width, height: height)
+        let directions = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)]
+        for i in matte.indices {
+            let amount = Int(region.bytes[i * 4 + 3])
+            guard amount > 0 else { continue }
+            let x = i % width, y = i / width
+            var inside = -1, outside = -1, d = 1
+            while d <= max(12, min(512, Int(shorter))) && (inside < 0 || outside < 0) {
+                for (dx, dy) in directions {
+                    let u = x + d * dx, v = y + d * dy
+                    guard u >= 0, v >= 0, u < width, v < height else { continue }
+                    let j = v * width + u
+                    guard region.bytes[j * 4 + 3] == 0 else { continue }
+                    if inside < 0 && original[j] >= 240 { inside = j * 4 }
+                    if outside < 0 && original[j] <= 15 { outside = j * 4 }
+                }
+                d += max(1, d / 3)
+            }
+            guard inside >= 0 && outside >= 0 else { continue }
+            // Estimate coverage by projecting the pixel onto the local background-to-foreground color line.
+            var dot = 0, length = 0
+            for c in 0..<4 {
+                let bg = Int(rgb.bytes[outside + c])
+                let delta = Int(rgb.bytes[inside + c]) - bg
+                dot += (Int(rgb.bytes[i * 4 + c]) - bg) * delta
+                length += delta * delta
+            }
+            guard length > 400 else { continue }
+            let alpha = min(255, max(0, (dot * 255 + length / 2) / length))
+            matte[i] = UInt8((Int(matte[i]) * (255 - amount) + alpha * amount + 127) / 255)
+        }
     }
 
     package static func refinementPreview(_ picture: CGImage, coverage: [UInt8], view: String) -> CGImage? {

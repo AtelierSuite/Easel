@@ -350,6 +350,14 @@ struct ToolOptionsBar: View {
                 )
                 .accessibilityIdentifier("selectionEditSize")
                 if draft.refining {
+                    Label("Refine.Brush", systemImage: "paintbrush").font(.caption)
+                    OptionSlider(value: refineValue(\.brushSize), range: 1...50, label: "Refine.BrushSize",
+                                 valueText: "\(Int(draft.brushSize))%")
+                    GlassIconButton(symbol: "arrow.uturn.backward", label: "Refine.UndoBrush") {
+                        guard state.selectionEditDraft?.brushes.isEmpty == false else { return }
+                        state.selectionEditDraft?.brushes.removeLast()
+                        state.updateSelectionEditPreview()
+                    }.disabled(draft.brushes.isEmpty)
                     GlassMenuButton(symbol: "circle.lefthalf.filled", label: "Refine.View") {
                         Picker("Refine.View", selection: Binding(get: { draft.view }, set: { view in
                             state.selectionEditDraft?.view = view
