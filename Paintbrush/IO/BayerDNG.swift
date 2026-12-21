@@ -43,7 +43,7 @@ package enum BayerDNG {
             case 5, 10: length = 8
             default: throw Failure.unsupported
             }
-            guard n > 0, n <= (key == 324 || key == 325 ? 65536 : 8192) else { throw Failure.unsupported }
+            guard n > 0, n <= (key == 324 || key == 325 || key == 50712 ? 65536 : 8192) else { throw Failure.unsupported }
             let base = n * length > 4 ? integer(at + 8, 4) : at + 8
             guard base <= data.count - length * n else { throw Failure.unsupported }
             return try (0..<n).map { i in
@@ -63,29 +63,39 @@ package enum BayerDNG {
         }
         let version = try values(50706)
         guard version.count == 4, version[0] == 1 else { throw Failure.unsupported }
-        if try number(262) != 32803 || number(254) & 1 != 0 {
+        func rawDirectory() throws -> Bool {
+            try [32803, 34892].contains(number(262)) && number(254) & 1 == 0
+        }
+        if try !rawDirectory() {
             let children = try values(330)
             guard children.count <= 64 else { throw Failure.unsupported }
             for child in children {
                 guard let offset = Int(exactly: child) else { throw Failure.unsupported }
                 tags = try directory(offset)
-                if try number(262) == 32803, try number(254) & 1 == 0 { break }
+                if try rawDirectory() { break }
             }
             for key in [274, 50710, 50721, 50728] where tags[key] == nil { tags[key] = root[key] }
         }
         let width = try number(256), height = try number(257)
-        let depth = try number(258), compression = try number(259, 1), orientation = try number(274, 1)
+        let linear = try number(262) == 34892
+        let planes = linear ? 3 : 1
+        let depths = try values(258)
+        let compression = try number(259, 1), orientation = try number(274, 1)
         let predictor = try number(317, 1)
-        guard tags[50712] == nil, tags[50715] == nil, tags[50716] == nil,
-              (2...Bitmap.maximumDimension).contains(width), (2...Bitmap.maximumDimension).contains(height),
-              (8...16).contains(depth), [1, 7, 8, 32946].contains(compression), try number(262) == 32803,
-              try number(254) & 1 == 0, try number(266, 1) == 1, try number(50711, 1) == 1,
+        guard try rawDirectory(), (2...Bitmap.maximumDimension).contains(width), (2...Bitmap.maximumDimension).contains(height),
+              let first = depths.first, let depth = Int(exactly: first), (8...16).contains(depth),
+              depths.count == planes, depths.allSatisfy({ $0 == first }), [1, 7, 8, 32946].contains(compression),
+              try number(266, 1) == 1, try number(50711, 1) == 1, try number(284, 1) == 1,
               try number(50975, 1) == 1, try values(50974, fallback: [1, 1]) == [1, 1],
               predictor == 1 || (predictor == 2 && compression != 7),
-              (1...8).contains(orientation), try number(277, 1) == 1, try number(339, 1) == 1,
-              try values(33421) == [2, 2], try values(50710, fallback: [0, 1, 2]) == [0, 1, 2] else { throw Failure.unsupported }
+              (1...8).contains(orientation), try number(277, 1) == planes,
+              try values(339, fallback: [1]).allSatisfy({ $0 == 1 }),
+              try values(50710, fallback: [0, 1, 2]) == [0, 1, 2] else { throw Failure.unsupported }
         let pattern = try values(33422)
-        guard [[0.0, 1, 1, 2], [2, 1, 1, 0], [1, 0, 2, 1], [1, 2, 0, 1]].contains(pattern) else { throw Failure.unsupported }
+        if !linear {
+            guard try values(33421) == [2, 2],
+                  [[0.0, 1, 1, 2], [2, 1, 1, 0], [1, 0, 2, 1], [1, 2, 0, 1]].contains(pattern) else { throw Failure.unsupported }
+        }
         let tiled = tags[324] != nil
         let blockWidth = tiled ? try number(322) : width
         let blockHeight = tiled ? try number(323) : min(height, try number(278, height))
@@ -93,11 +103,9 @@ package enum BayerDNG {
         let columns = (width - 1) / blockWidth + 1, rows = (height - 1) / blockHeight + 1
         let offsets = try values(tiled ? 324 : 273), lengths = try values(tiled ? 325 : 279)
         guard offsets.count == columns * rows, offsets.count == lengths.count,
-              Int64(blockWidth * blockHeight) * Int64(offsets.count) <= 96_000_000 else { throw Failure.unsupported }
-        let black = try values(50714, fallback: [0]), white = try number(50717, (1 << depth) - 1)
+              Int64(blockWidth * blockHeight * planes) * Int64(offsets.count) <= 96_000_000 else { throw Failure.unsupported }
         let neutral = try values(50728, fallback: [1, 1, 1])
-        guard [1, 4].contains(black.count), black.allSatisfy({ $0 >= 0 && $0 < Double(white) }),
-              neutral.count == 3, neutral.allSatisfy({ $0 > 0 && $0 < 100 }) else { throw Failure.unsupported }
+        guard neutral.count == 3, neutral.allSatisfy({ $0 > 0 && $0 < 100 }) else { throw Failure.unsupported }
         let matrix = try values(50721)
         guard matrix.count == 9 else { throw Failure.unsupported }
         let a = matrix[0], b = matrix[1], c = matrix[2], d = matrix[3], e = matrix[4], f = matrix[5]
@@ -134,7 +142,31 @@ package enum BayerDNG {
         let crop = try values(50720, fallback: [Double(activeWidth), Double(activeHeight)]).compactMap { Int(exactly: $0.rounded()) }
         guard origin.count == 2, crop.count == 2, (2...activeWidth).contains(crop[0]), (2...activeHeight).contains(crop[1]),
               (0...activeWidth - crop[0]).contains(origin[0]), (0...activeHeight - crop[1]).contains(origin[1]) else { throw Failure.unsupported }
-        var samples = [UInt16](repeating: 0, count: width * height)
+        let black = try values(50714, fallback: Array(repeating: 0, count: planes))
+        let white = try values(50717, fallback: Array(repeating: Double((1 << depth) - 1), count: planes))
+        let repeatSize = try values(50713, fallback: black.count == 4 * planes ? [2, 2] : [1, 1])
+        let horizontal = try values(50715, fallback: Array(repeating: 0, count: activeWidth))
+        let vertical = try values(50716, fallback: Array(repeating: 0, count: activeHeight))
+        let table = try values(50712)
+        guard table.allSatisfy({ UInt16(exactly: $0) != nil }), horizontal.count == activeWidth, vertical.count == activeHeight,
+              repeatSize.count == 2, let n = Int(exactly: repeatSize[0]), let m = Int(exactly: repeatSize[1]),
+              (1...activeHeight).contains(n), (1...activeWidth).contains(m),
+              black.count == n * m * planes, black.allSatisfy({ $0 >= 0 }), white.count == planes,
+              white.allSatisfy({ $0 > 0 && $0 <= 65535 }) else { throw Failure.unsupported }
+        var peakX = Array(repeating: -Double.infinity, count: m)
+        var peakY = Array(repeating: -Double.infinity, count: n)
+        for x in horizontal.indices { peakX[x % m] = max(peakX[x % m], horizontal[x]) }
+        for y in vertical.indices { peakY[y % n] = max(peakY[y % n], vertical[y]) }
+        var scale = [Double]()
+        for plane in 0..<planes {
+            var peak = -Double.infinity
+            for slot in 0..<(n * m) {
+                peak = max(peak, black[slot * planes + plane] + peakX[slot % m] + peakY[slot / m])
+            }
+            guard white[plane] > peak else { throw Failure.unsupported }
+            scale.append(1 / (white[plane] - peak))
+        }
+        var samples = [UInt16](repeating: 0, count: width * height * planes)
         var budget = 256 * 1024 * 1024
         for block in offsets.indices {
             guard let offset = Int(exactly: offsets[block]), let length = Int(exactly: lengths[block]),
@@ -147,20 +179,23 @@ package enum BayerDNG {
             let tile: [UInt16]
             if compression == 7 {
                 var jpeg = DNGLosslessJPEG(bytes)
-                tile = try jpeg.decode(count: blockWidth * storedHeight, depth: depth, legacy: version[1] == 0)
+                tile = try jpeg.decode(count: blockWidth * storedHeight * planes, depth: depth, legacy: version[1] == 0)
             } else {
-                tile = try unpack(bytes, width: blockWidth, height: storedHeight, depth: depth,
+                tile = try unpack(bytes, width: blockWidth * planes, planes: planes, height: storedHeight, depth: depth,
                                   little: little, deflate: compression != 1, horizontal: predictor == 2)
             }
             for row in 0..<h {
-                let to = (y + row) * width + x, from = row * blockWidth
-                samples.replaceSubrange(to..<to + w, with: tile[from..<from + w])
+                let to = ((y + row) * width + x) * planes, from = row * blockWidth * planes
+                samples.replaceSubrange(to..<to + w * planes, with: tile[from..<from + w * planes])
             }
         }
         func parity(_ x: Int, _ y: Int) -> Int { ((y - area[0]) & 1) * 2 + ((x - area[1]) & 1) }
-        func sample(_ x: Int, _ y: Int) -> Double {
-            let base = black[parity(x, y) % black.count]
-            return max(0, Double(samples[y * width + x]) - base) / (Double(white) - base)
+        func sample(_ x: Int, _ y: Int, _ plane: Int = 0) -> Double {
+            let col = x - area[1], row = y - area[0]
+            let base = black[((row % n) * m + col % m) * planes + plane] + horizontal[col] + vertical[row]
+            let code = Int(samples[(y * width + x) * planes + plane])
+            let corrected = table.isEmpty ? Double(code) : table[min(code, table.count - 1)]
+            return min(1, max(0, (corrected - base) * scale[plane]))
         }
         let outWidth = orientation >= 5 ? crop[1] : crop[0], outHeight = orientation >= 5 ? crop[0] : crop[1]
         var pixels = PixelBuffer(width: outWidth, height: outHeight, bytes: [UInt8](repeating: 255, count: outWidth * outHeight * 4))
@@ -171,18 +206,22 @@ package enum BayerDNG {
             let up = y == area[0] ? y + 1 : y - 1, down = y == area[2] - 1 ? y - 1 : y + 1
             for u in 0..<crop[0] {
                 let x = area[1] + origin[0] + u
-                let left = x == area[1] ? x + 1 : x - 1, right = x == area[3] - 1 ? x - 1 : x + 1
-                let parity = parity(x, y)
-                let color = colors[parity]
-                channels[color] = sample(x, y)
-                let horizontal = sample(left, y) + sample(right, y)
-                let vertical = sample(x, up) + sample(x, down)
-                if color == 1 {
-                    channels[colors[parity ^ 1]] = horizontal / 2
-                    channels[colors[parity ^ 2]] = vertical / 2
+                if linear {
+                    for plane in 0..<3 { channels[plane] = sample(x, y, plane) }
                 } else {
-                    channels[1] = (horizontal + vertical) / 4
-                    channels[2 - color] = (sample(left, up) + sample(right, up) + sample(left, down) + sample(right, down)) / 4
+                    let left = x == area[1] ? x + 1 : x - 1, right = x == area[3] - 1 ? x - 1 : x + 1
+                    let parity = parity(x, y)
+                    let color = colors[parity]
+                    channels[color] = sample(x, y)
+                    let horizontal = sample(left, y) + sample(right, y)
+                    let vertical = sample(x, up) + sample(x, down)
+                    if color == 1 {
+                        channels[colors[parity ^ 1]] = horizontal / 2
+                        channels[colors[parity ^ 2]] = vertical / 2
+                    } else {
+                        channels[1] = (horizontal + vertical) / 4
+                        channels[2 - color] = (sample(left, up) + sample(right, up) + sample(left, down) + sample(right, down)) / 4
+                    }
                 }
                 let col = orientation >= 5 ? v : u, row = orientation >= 5 ? u : v
                 let px = orientation == 2 || orientation == 3 || orientation == 6 || orientation == 7 ? outWidth - 1 - col : col
@@ -199,7 +238,7 @@ package enum BayerDNG {
         return LayerImage(image, rawSource: settings)
     }
 
-    private static func unpack(_ input: [UInt8], width: Int, height: Int, depth: Int, little: Bool,
+    private static func unpack(_ input: [UInt8], width: Int, planes: Int, height: Int, depth: Int, little: Bool,
                                deflate: Bool, horizontal: Bool) throws -> [UInt16] {
         let rowBytes = (width * depth + 7) / 8
         let size = rowBytes * height
@@ -218,7 +257,7 @@ package enum BayerDNG {
         let mask = (1 << depth) - 1
         var result = [UInt16](repeating: 0, count: width * height)
         for y in 0..<height {
-            var p = y * rowBytes, bits = 0, remaining = 0, previous = 0
+            var p = y * rowBytes, bits = 0, remaining = 0
             for x in 0..<width {
                 let value: Int
                 if depth == 16 {
@@ -233,8 +272,9 @@ package enum BayerDNG {
                     remaining -= depth
                     value = (bits >> remaining) & mask
                 }
-                previous = horizontal ? (previous + value) & mask : value
-                result[y * width + x] = UInt16(previous)
+                let index = y * width + x
+                let previous = horizontal && x >= planes ? Int(result[index - planes]) : 0
+                result[index] = UInt16((previous + value) & mask)
             }
         }
         return result

@@ -981,6 +981,55 @@ await test("DNG tiles, packed rows, compression and orientation match reference 
   }
 });
 
+await test("linear DNG samples and calibrated sensor levels survive RAW development", () => {
+  const open = data => call({ op: "open", name: "linear.dng" }, data).response;
+  const pixels = doc => Buffer.from(call({ op: "render", doc }).payload);
+  const options = { linear: true, width: 4, height: 4, white: 1023 };
+  const samples = Array.from({ length: 48 }, (_, i) => 32 + 14 * i);
+  const reference = open(sensor({ ...options, samples }));
+  assert.equal(reference.rows[0].raw, true);
+  const expected = pixels(reference.doc);
+  assert.notDeepEqual(expected.subarray(0, 4), expected.subarray(4, 8));
+  const black = [40, 60, 80];
+  const dx = [-2, 0, 2, 4], dy = [1, 3, 5, -1];
+  const calibrated = samples.map((value, i) => value + black[i % 3] + dx[Math.floor(i / 3) % 4] + dy[Math.floor(i / 12)]);
+  const calibration = [[50714, 3, black], [50715, 10, dx.map(v => v * 100)], [50716, 10, dy.map(v => v * 100)]];
+  for (const extra of [{ depth: 12, compression: 8, tiled: true, preview: true, predictor: 2 }, { big: true }]) {
+    const photo = open(sensor({ ...options, ...extra, samples: calibrated, calibration, white: black.map(v => v + 9 + 1023) }));
+    assert.deepEqual(pixels(photo.doc), expected);
+    const edit = (image, action) => call({ op: "layers", doc: image.doc, layer: image.rows[0].id, action });
+    edit(photo, "rawDarker");
+    const dark = pixels(photo.doc);
+    assert.notDeepEqual(dark, expected);
+    const saved = call({ op: "export", doc: photo.doc, format: "easel" }).payload;
+    const reopened = call({ op: "open", name: "linear.easel" }, saved).response;
+    assert.deepEqual(pixels(reopened.doc), dark);
+    edit(reopened, "rawReset");
+    assert.deepEqual(pixels(reopened.doc), expected);
+    for (const doc of [photo.doc, reopened.doc]) call({ op: "close", doc });
+  }
+  call({ op: "close", doc: reference.doc });
+  const codes = Array.from({ length: 16 }, (_, i) => i);
+  const lut = [0, 40, 100, 200, 400, 700];
+  const raw = { width: 4, height: 4, white: 1023 };
+  const mapped = open(sensor({ ...raw, samples: codes, calibration: [[50712, 3, lut]] }));
+  const direct = open(sensor({ ...raw, samples: codes.map(code => lut[Math.min(code, 5)]) }));
+  assert.deepEqual(pixels(mapped.doc), pixels(direct.doc));
+  const mosaic = [6, 12, 4, 8];
+  const levels = Array.from({ length: 36 }, (_, i) => {
+    const x = i % 6 - 1, y = Math.floor(i / 6) - 1;
+    const code = (x + y * 4) & 15;
+    return lut[Math.min(code, 5)] + mosaic[(y & 1) * 2 + (x & 1)] + (x & 1) * 3;
+  });
+  const repeated = open(sensor({ width: 6, height: 6, samples: levels, active: [1, 1, 5, 5], white: 1038,
+    calibration: [[50713, 3, [2, 2]], [50714, 3, mosaic], [50715, 10, [0, 300, 0, 300]]] }));
+  assert.deepEqual(pixels(repeated.doc), pixels(direct.doc));
+  for (const doc of [mapped.doc, direct.doc, repeated.doc]) call({ op: "close", doc });
+  for (const invalid of [{ white: [10] }, { calibration: [[50715, 10, [1]]] }, { calibration: [[50714, 3, [0, 1023, 0]]] }]) {
+    assert.equal(engine.call({ op: "open", name: "bad.dng" }, sensor({ ...options, ...invalid })).response.ok, false);
+  }
+});
+
 await test("adding a DNG to an existing document retains the sensor after saving and undo", () => {
   const { doc, rows } = call({ op: "new", width: 12, height: 9 }).response;
   const image = sensor({ compression: 8, tiled: true, preview: true });

@@ -1,7 +1,7 @@
 import { deflateSync } from "node:zlib";
 
 export function sensor({ width = 19, height = 17, depth = 16, tiled = false, compression = 1, predictor = 1,
-  orientation = 1, preview = false, crop, active, samples, jpeg, big = false, white } = {}) {
+  orientation = 1, preview = false, crop, active, samples, jpeg, big = false, white, linear = false, calibration = [] } = {}) {
   const header = Buffer.alloc(4096);
   const put = (b, i, n, v) => big ? b.writeUIntBE(v, i, n) : b.writeUIntLE(v, i, n);
   header.write(big ? "MM" : "II");
@@ -30,21 +30,22 @@ export function sensor({ width = 19, height = 17, depth = 16, tiled = false, com
       });
     });
   };
+  const planes = linear ? 3 : 1;
   const blocks = [], offsets = [], lengths = [];
   const w = tiled ? 16 : width, h = tiled ? 16 : jpeg ? height : 5;
   let start = header.length;
   for (let y = 0; y < height; y += h) {
     for (let x = 0; x < width; x += w) {
       const rows = tiled ? h : Math.min(h, height - y);
-      const rowBytes = Math.ceil(w * depth / 8);
+      const rowBytes = Math.ceil(w * planes * depth / 8);
       const bytes = Buffer.alloc(rows * rowBytes);
       for (let j = 0; j < rows; j++) {
-        let previous = 0;
-        for (let i = 0; i < w; i++) {
-          const k = (y + j) * width + x + i;
+        const previous = [0, 0, 0];
+        for (let i = 0; i < w * planes; i++) {
+          const k = ((y + j) * width + x) * planes + i;
           const sample = samples?.[k] ?? (k * 31 + 149) % 1024;
-          const value = (sample - (predictor === 2 ? previous : 0)) & ((1 << depth) - 1);
-          previous = sample;
+          const value = (sample - (predictor === 2 ? previous[i % planes] : 0)) & ((1 << depth) - 1);
+          previous[i % planes] = sample;
           if (depth === 16) put(bytes, j * rowBytes + i * 2, 2, value);
           else for (let bit = 0; bit < depth; bit++) {
             const p = i * depth + bit;
@@ -60,9 +61,10 @@ export function sensor({ width = 19, height = 17, depth = 16, tiled = false, com
     }
   }
   const global = [[50706, 1, [1, 4, 0, 0]], [50721, 10, [324, -154, -50, -97, 188, 4, 6, -20, 106]], [274, 3, [orientation]]];
-  const tags = [[256, 4, [width]], [257, 4, [height]], [258, 3, [depth]], [259, 3, [compression]],
-    [262, 3, [32803]], [33421, 3, [2, 2]], [33422, 1, [0, 1, 1, 2]], [317, 3, [predictor]],
-    [50717, 4, [white ?? (1 << depth) - 1]], [tiled ? 324 : 273, 4, offsets], [tiled ? 325 : 279, 4, lengths]];
+  const tags = [[256, 4, [width]], [257, 4, [height]], [258, 3, Array(planes).fill(depth)], [259, 3, [compression]],
+    [262, 3, [linear ? 34892 : 32803]], [277, 3, [planes]], ...calibration, [317, 3, [predictor]],
+    [50717, 4, Array.isArray(white) ? white : Array(planes).fill(white ?? (1 << depth) - 1)], [tiled ? 324 : 273, 4, offsets], [tiled ? 325 : 279, 4, lengths]];
+  if (!linear) tags.push([33421, 3, [2, 2]], [33422, 1, [0, 1, 1, 2]]);
   if (tiled) tags.push([322, 4, [w]], [323, 4, [h]]);
   else tags.push([278, 4, [h]]);
   if (active) tags.push([50829, 4, active]);

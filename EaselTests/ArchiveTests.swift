@@ -55,6 +55,35 @@ struct ArchiveTests {
         #expect(copy[locked.id]?.opacity == 1)
     }
 
+    @Test func linearDNGKeepsCalibrationThroughArchiveAndReset() throws {
+        let data = try #require(Data(base64Encoded: """
+            SUkqAAgAAAARAAABBAABAAAABAAAAAEBBAABAAAABAAAAAIBAwADAAAAAAEAAAMBAwABAAAACAAAAAYBAwABAAAATIgA
+            ABEBBAABAAAAAAIAABIBAwABAAAAAQAAABUBAwABAAAAAwAAABYBBAABAAAABQAAABcBBAABAAAAJwAAAD0BAwABAAAA
+            AgAAABLGAQAEAAAAAQQAABrGAwADAAAABgEAABvGCgAEAAAADAEAABzGCgAEAAAALAEAAB3GBAADAAAATAEAACHGCgAJ
+            AAAAWAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwADAAMACgAPABQADj///9kAAAA
+            AAAAAGQAAADIAAAAZAAAAJABAABkAAAAZAAAAGQAAAAsAQAAZAAAAPQBAABkAAAAnP///2QAAAAwBAAARAQAAFgEAABE
+            AQAAZAAAAGb///9kAAAAzv///2QAAACf////ZAAAALwAAABkAAAABAAAAGQAAAAGAAAAZAAAAOz///9kAAAAagAAAGQA
+            AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+            AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB4nGMpyOTYoMN0AIH4BYWFA1BEJDfulf2AIqJ8KV5DAEUEAAeFFdw=
+            """, options: .ignoreUnknownCharacters))
+        let picture = try BayerDNG.develop(.init(data: data))
+        let original = try #require(Bitmap.pixels(of: picture.cgImage)).bytes
+        #expect(original.count == 64)
+        #expect(original[0] < original[1] && original[1] < original[2])
+        #expect(original[0] < original[60])
+        let layer = Layer(name: "Linear", image: picture, canvasSize: picture.size)
+        let archive = try CompositionArchive.zipped(Composition(size: picture.size, layers: [layer]))
+        let copy = try CompositionArchive.composition(fromZip: archive)
+        var settings = try #require(copy.layers.first?.image.rawSource)
+        #expect(settings.data == data)
+        settings.exposure = -1
+        let dark = try #require(ImageImport.develop(settings))
+        #expect(Bitmap.pixels(of: dark.cgImage)?.bytes != original)
+        settings.exposure = 0
+        let reset = try #require(ImageImport.develop(settings))
+        #expect(Bitmap.pixels(of: reset.cgImage)?.bytes == original)
+    }
+
     @Test func losslessSensorDataSurvivesArchiveAndRedevelopment() async throws {
         let data = try #require(Data(base64Encoded: """
             SUkqAAgAAAARAAABBAABAAAABAAAAAEBBAABAAAABAAAAAIBAwABAAAADAAAAAMBAwABAAAABwAAAAYBAwABAAAAI4AA
