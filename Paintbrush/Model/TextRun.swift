@@ -5,6 +5,7 @@ import Foundation
 package struct TextRun: Codable, Hashable, Sendable {
     package struct Style: Codable, Hashable, Sendable {
         package var color: RGBAColor?
+        package var fontName: String?
         /// The run's size as a multiple of the layer's.
         package var sizeScale: Double?
         package var isBold: Bool?
@@ -16,6 +17,15 @@ package struct TextRun: Codable, Hashable, Sendable {
         /// How far the characters sit above the line, as a fraction of the
         /// font size; negative below it.
         package var baselineShift: Double?
+
+        package mutating func setScript(_ position: String) {
+            switch position {
+            case "super": sizeScale = 0.65; baselineShift = 0.36
+            case "sub": sizeScale = 0.65; baselineShift = -0.2
+            case "normal": sizeScale = nil; baselineShift = nil
+            default: break
+            }
+        }
 
         package var isPlain: Bool { self == Style() }
     }
@@ -67,6 +77,7 @@ extension TextContent {
             if picked.contains(where: { $0[keyPath: keyPath] != shared[keyPath: keyPath] }) { shared[keyPath: keyPath] = nil }
         }
         keep(\.color)
+        keep(\.fontName)
         keep(\.sizeScale)
         keep(\.isBold)
         keep(\.isItalic)

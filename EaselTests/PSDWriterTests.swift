@@ -36,6 +36,8 @@ struct PSDWriterTests {
             $0.isBold = true
             $0.isUnderlined = true
             $0.sizeScale = 1.5
+            $0.fontName = "Georgia"
+            $0.baselineShift = 0.125
             $0.color = .white
         }
         var layer = Layer(name: "Type", image: LayerImage(TextRenderer.render(text)), canvasSize: canvas)

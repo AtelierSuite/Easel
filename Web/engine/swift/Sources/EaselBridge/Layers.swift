@@ -86,10 +86,17 @@ enum LayerActions {
             var layer = try unlocked(id, in: composition)
             guard var text = layer.text, let start = request["start"] as? Int, let count = request["length"] as? Int,
                   start >= 0, count > 0, start <= text.string.utf16.count - count else { return nil }
-            let range = NSRange(location: start, length: count)
+            let range = (text.string as NSString).rangeOfComposedCharacterSequences(for: NSRange(location: start, length: count))
             if request["clear"] as? Bool == true { text.clearStyle(range) }
             else {
                 text.restyle(range) { style in
+                    if let script = request["script"] as? String { style.setScript(script) }
+                    if let font = request["fontName"] as? String {
+                        let family = font.trimmingCharacters(in: .whitespacesAndNewlines)
+                        style.fontName = family.isEmpty ? nil : String(family.prefix(256))
+                    }
+                    if let shift = request["baseline"] as? Double { style.baselineShift = shift == 0 ? nil : max(-1, min(1, shift)) }
+                    if let spacing = request["kerning"] as? Double { style.kerning = spacing == 0 ? nil : max(-0.3, min(1, spacing)) }
                     if let bold = request["bold"] as? Bool { style.isBold = bold }
                     if let italic = request["italic"] as? Bool { style.isItalic = italic }
                     if let underline = request["underline"] as? Bool { style.isUnderlined = underline }

@@ -698,6 +698,29 @@ await test("filter masks stay separate and previews leave no edits", () => {
   call({ op: "close", doc });
 }
 
+await test("mixed family, spacing and scripts survive archive and Photoshop exchange", () => {
+  const { doc, rows } = call({ op: "new", width: 300, height: 120 }).response;
+  const type = call({ op: "text", doc, layer: rows[0].id, x: 150, y: 60, string: "H2O🎨", color: [1, 0, 0, 1] }).response;
+  const layer = type.rows.find(row => row.text).id;
+  const edit = { op: "layers", doc, layer, action: "textRun", start: 1, length: 1, fontName: "Georgia", script: "sub", kerning: 0.035 };
+  call(edit);
+  const styled = call({ ...edit, start: 4, script: "super" }).response.rows.find(row => row.text).text;
+  assert.equal(styled.runs[1].start, 3);
+  assert.equal(styled.runs[1].length, 2);
+  for (const format of ["psd", "psb", "easel"]) {
+    const bytes = call({ op: "export", doc, format }).payload;
+    const copy = call({ op: "open", name: "Styled." + format }, bytes).response;
+    const text = copy.rows.find(row => row.text).text;
+    assert.equal(text.runs[0].fontName, "Georgia");
+    assert.equal(text.runs[0].size, 0.65);
+    assert.equal(text.runs[0].kerning, 0.035);
+    assert.ok(Math.abs(text.runs[0].baseline + 0.2) < 0.00001);
+    assert.ok(Math.abs(text.runs[1].baseline - 0.36) < 0.00001);
+    call({ op: "close", doc: copy.doc });
+  }
+  call({ op: "close", doc });
+});
+
 await test("Photoshop type layers stay editable across PSD and PSB saves", () => {
   const { doc, rows } = call({ op: "new", width: 300, height: 120 }).response;
   const string = "Easel (絵)\\🎨";

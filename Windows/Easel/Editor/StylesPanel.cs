@@ -163,7 +163,7 @@ public sealed class StylesPanel : Grid
             box.TextChanged += (_, _) => save.IsEnabled = box.Text != initial && (!multiline || box.Text.Length > 0);
             save.Click += (_, _) => Set(key, box.Text);
             items.Children.Add(box);
-            if (multiline) owner.RunControls(items, box);
+            if (multiline) owner.RunControls(items, box, text);
             items.Children.Add(save);
         }
         void Choice(string key, string label, string[] ids, string[] names)

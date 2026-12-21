@@ -188,8 +188,8 @@ public static unsafe partial class TextHost
             if (token.Space && line.Pieces.Count == 0 && lines.Count > 0 && width != null) continue;
             line.Pieces.Add(new Piece { Fragment = token.Fragment, Start = token.Start, Length = token.Length, X = line.Width, Width = m.Width, Space = token.Space });
             line.Width += m.Width;
-            line.Ascent = Math.Max(line.Ascent, m.Ascent);
-            line.Descent = Math.Max(line.Descent, m.Descent);
+            line.Ascent = Math.Max(line.Ascent, m.Ascent + Math.Max(0, fragments[token.Fragment].Baseline));
+            line.Descent = Math.Max(line.Descent, m.Descent - Math.Min(0, fragments[token.Fragment].Baseline));
             line.LastFragment = token.Fragment;
         }
         Finish();

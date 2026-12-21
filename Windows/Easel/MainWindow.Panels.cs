@@ -130,20 +130,107 @@ public sealed partial class MainWindow
         items.Children.Add(ActionButton(Loc.T("FilterMask.Delete"), () => Mask("deleteMask")));
     }
 
-    internal void RunControls(StackPanel items, TextBox box)
+    internal void RunControls(StackPanel items, TextBox box, JsonObject text)
     {
         var initial = box.Text;
-        void Apply(string key, JsonNode? value)
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(box, "CharacterSource");
+        var layer = Selected;
+        var changes = new JsonObject();
+        var loading = false;
+        int start = 0, length = 0;
+        void Apply(bool clear)
         {
-            if (box.SelectionLength == 0 || box.Text != initial) return;
-            LayerAction("textRun", new JsonObject { ["start"] = box.SelectionStart, ["length"] = box.SelectionLength, [key] = value });
+            if (length == 0 || box.Text != initial || layer != Selected || (!clear && changes.Count == 0)) return;
+            var args = clear ? new JsonObject { ["clear"] = true } : (JsonObject)changes.DeepClone();
+            args["start"] = start;
+            args["length"] = length;
+            LayerAction("textRun", args);
         }
         var controls = new StackPanel { Spacing = 6, Visibility = Visibility.Collapsed };
-        box.SelectionChanged += (_, _) => controls.Visibility = box.SelectionLength > 0 && box.Text == initial ? Visibility.Visible : Visibility.Collapsed;
-        controls.Children.Add(LineOf(ActionButton("B", () => Apply("bold", true)), ActionButton("I", () => Apply("italic", true)),
-            ActionButton("U", () => Apply("underline", true)), ActionButton(Loc.T("Options.Color"), () => Apply("color", ColorArray(color)))));
-        var size = new NumberBox { Minimum = 10, Maximum = 800, Width = 100, Value = 100 };
-        controls.Children.Add(LineOf(size, ActionButton("%", () => Apply("size", size.Value / 100)), ActionButton(Loc.T("Transform.Reset"), () => Apply("clear", true))));
+        var selection = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 18 };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(selection, "CharacterSelection");
+        controls.Children.Add(selection);
+        var font = new TextBox { Header = Loc.T("Text.Font"), PlaceholderText = text["fontName"]?.ToString() ?? Loc.T("Text.Font.System") };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(font, "CharacterFont");
+        font.TextChanged += (_, _) => { if (!loading) changes["fontName"] = font.Text; };
+        controls.Children.Add(font);
+        CheckBox Toggle(string key, string label)
+        {
+            var check = new CheckBox { Content = Loc.T(label) };
+            check.Click += (_, _) => changes[key] = check.IsChecked == true;
+            controls.Children.Add(check);
+            return check;
+        }
+        var bold = Toggle("bold", "Text.Bold");
+        var italic = Toggle("italic", "Text.Italic");
+        var underline = Toggle("underline", "Text.Underline");
+        var useColor = new CheckBox { Content = Loc.T("Options.Color") };
+        useColor.Click += (_, _) =>
+        {
+            if (useColor.IsChecked == true) changes["color"] = ColorArray(color);
+            else changes.Remove("color");
+        };
+        controls.Children.Add(useColor);
+        NumberBox Number(string key, string label, double min, double max, double scale, string unit)
+        {
+            var number = new NumberBox { Header = Loc.T(label) + " (" + unit + ")", Minimum = min, Maximum = max,
+                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(number, "Character-" + key);
+            number.ValueChanged += (_, e) =>
+            {
+                if (loading) return;
+                if (double.IsFinite(e.NewValue)) changes[key] = e.NewValue / scale;
+                else changes.Remove(key);
+            };
+            controls.Children.Add(number);
+            return number;
+        }
+        var size = Number("size", "Text.Size", 10, 800, 100, "%");
+        var spacing = Number("kerning", "Text.Selection.Kerning", -300, 1000, 1000, "‰");
+        var baseline = Number("baseline", "Text.Selection.Baseline", -100, 100, 100, "%");
+        Button Script(string label, string key, string script)
+        {
+            var button = ActionButton(label, () =>
+            {
+                loading = true;
+                changes["script"] = script;
+                changes.Remove("baseline");
+                changes.Remove("size");
+                size.Value = script == "normal" ? 100 : 65;
+                baseline.Value = script == "super" ? 36 : script == "sub" ? -20 : 0;
+                loading = false;
+            });
+            ToolTipService.SetToolTip(button, Loc.T(key));
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(button, "Character-" + script);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, Loc.T(key));
+            return button;
+        }
+        controls.Children.Add(LineOf(Script("x²", "Text.Super", "super"), Script("x₂", "Text.Sub", "sub"), Script("x", "Text.NormalPosition", "normal")));
+        var apply = ActionButton(Loc.T("Select.Apply"), () => Apply(false));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(apply, "CharacterApply");
+        controls.Children.Add(apply);
+        controls.Children.Add(ActionButton(Loc.T("Text.Selection.Clear"), () => Apply(true)));
+        box.SelectionChanged += (_, _) =>
+        {
+            controls.Visibility = box.SelectionLength > 0 && box.Text == initial ? Visibility.Visible : Visibility.Collapsed;
+            if (controls.Visibility == Visibility.Collapsed) return;
+            selection.Text = box.SelectedText;
+            start = box.SelectionStart;
+            length = box.SelectionLength;
+            var run = text["runs"]?.AsArray().FirstOrDefault(r => r is not null && r["start"]!.GetValue<int>() <= start &&
+                r["start"]!.GetValue<int>() + r["length"]!.GetValue<int>() > start);
+            loading = true;
+            changes.Clear();
+            font.Text = run?["fontName"]?.ToString() ?? "";
+            bold.IsChecked = run?["bold"]?.GetValue<bool>() ?? text["bold"]?.GetValue<bool>() ?? false;
+            italic.IsChecked = run?["italic"]?.GetValue<bool>() ?? text["italic"]?.GetValue<bool>() ?? false;
+            underline.IsChecked = run?["underline"]?.GetValue<bool>() ?? false;
+            useColor.IsChecked = false;
+            size.Value = (run?["size"]?.GetValue<double>() ?? 1) * 100;
+            spacing.Value = (run?["kerning"]?.GetValue<double>() ?? 0) * 1000;
+            baseline.Value = (run?["baseline"]?.GetValue<double>() ?? 0) * 100;
+            loading = false;
+        };
         items.Children.Add(controls);
     }
 

@@ -133,7 +133,21 @@ enum TextSettings {
             "outline": text.outline.map { ["color": components($0.color), "width": $0.width] } ?? NSNull(),
             "background": text.background.map { ["color": components($0.color), "padding": $0.padding, "cornerRadius": $0.cornerRadius] } ?? NSNull(),
             "styled": !(text.runs?.isEmpty ?? true),
+            "runs": (text.runs ?? []).map(describeRun),
         ]
+    }
+
+    private static func describeRun(_ run: TextRun) -> [String: Any] {
+        var info: [String: Any] = ["start": run.location, "length": run.length]
+        info["fontName"] = run.style.fontName
+        info["bold"] = run.style.isBold
+        info["italic"] = run.style.isItalic
+        info["underline"] = run.style.isUnderlined
+        info["size"] = run.style.sizeScale
+        info["kerning"] = run.style.kerning
+        info["baseline"] = run.style.baselineShift
+        if let color = run.style.color { info["color"] = [color.red, color.green, color.blue, color.alpha] }
+        return info
     }
 
     static func apply(_ changes: [String: Any], to text: inout TextContent) {

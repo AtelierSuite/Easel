@@ -334,10 +334,42 @@ private struct CharacterStyleSection: View {
     let range: NSRange
     let state: EditorState
     let done: () -> Void
+    @State private var choosingFamily = false
 
     var body: some View {
         let style = text.style(in: range)
         Section {
+            Button {
+                choosingFamily = true
+            } label: {
+                LabeledContent("Text.Font") {
+                    Text(verbatim: style.fontName ?? text.fontName ?? String(localized: "Text.Font.System"))
+                        .lineLimit(1)
+                }
+            }
+            .sheet(isPresented: $choosingFamily) {
+                NavigationStack {
+                    FontPicker { family in
+                        restyle { $0.fontName = family }
+                        choosingFamily = false
+                    }
+                    .navigationTitle("Text.Font")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Common.Cancel") { choosingFamily = false }
+                        }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Adjust.Reset") {
+                                restyle { $0.fontName = nil }
+                                choosingFamily = false
+                            }
+                        }
+                    }
+                }
+                #if os(macOS)
+                .frame(width: 360, height: 440)
+                #endif
+            }
             ColorPicker("Text.Color", selection: Binding(
                 get: { (style.color ?? text.color).color },
                 set: { value in restyle { $0.color = RGBAColor(value) } }
@@ -355,6 +387,13 @@ private struct CharacterStyleSection: View {
             }
             .toggleStyle(.button)
             .labelStyle(.iconOnly)
+            HStack {
+                Button("Text.Super", systemImage: "textformat.superscript") { restyle { $0.setScript("super") } }
+                Button("Text.Sub", systemImage: "textformat.subscript") { restyle { $0.setScript("sub") } }
+                Button("Text.NormalPosition", systemImage: "textformat") { restyle { $0.setScript("normal") } }
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.bordered)
             LabeledSlider(
                 label: "Text.Size",
                 value: Binding(

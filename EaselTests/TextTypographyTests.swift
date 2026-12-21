@@ -11,6 +11,28 @@ struct TextTypographyTests {
         TextContent(string: string, fontSize: size, color: .black)
     }
 
+    @Test func mixedFontsAndScriptsKeepIndependentAttributes() throws {
+        var content = text("H2O")
+        let range = NSRange(location: 1, length: 1)
+        content.restyle(range) {
+            $0.fontName = "Georgia"
+            $0.isUnderlined = true
+            $0.setScript("sub")
+        }
+        let result = TextRenderer.attributedString(for: content)
+        let font = try #require(result.attribute(.font, at: 1, effectiveRange: nil) as? UIFont)
+        #expect(font.familyName == "Georgia")
+        #expect(font.pointSize == 26)
+        #expect(result.attribute(.baselineOffset, at: 1, effectiveRange: nil) as? Double == -8)
+        #expect(content.style(in: NSRange(location: 0, length: 3)).fontName == nil)
+        content.restyle(range) { $0.setScript("super") }
+        #expect((content.style(in: range).baselineShift ?? 0) > 0)
+        content.restyle(range) { $0.setScript("normal") }
+        let style = content.style(in: range)
+        #expect(style.baselineShift == nil && style.sizeScale == nil)
+        #expect(style.fontName == "Georgia" && style.isUnderlined == true)
+    }
+
     @Test func aPickedFamilySetsTheFont() {
         var content = text()
         content.fontName = "Courier New"

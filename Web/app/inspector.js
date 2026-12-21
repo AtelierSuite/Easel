@@ -2,6 +2,7 @@
 // picked layer's or group's settings, its mask, and the buttons that add,
 // copy, combine and delete layers, as the Apple apps' Layers panel has them.
 
+import { dismissSheet } from "../design/sheets.js";
 import { openMenu } from "../design/menus.js";
 import { t } from "./i18n.js";
 import { chooseFile, decodePicture } from "./files.js";
@@ -346,6 +347,7 @@ export class LayersInspector {
     const width = this.window.info.width;
     let html = heading(t("Panel.Text.Title"))
       + button("editText", t("Options.EditText"), { disabled: locked })
+      + button("textRun", t("Text.Selection"), { disabled: locked })
       + `<label class="ds-form__label" for="inspector-text-fontName">${escapeHTML(t("Text.Font"))}</label><input class="ds-text-input ds-text-input--xs" id="inspector-text-fontName" data-setting="text-fontName" placeholder="${escapeHTML(t("Text.Font.System"))}" value="${escapeHTML(text.fontName ?? "")}">`
       + popup("text-design", t("Text.Design"), designs, text.design)
       + toggle("text-bold", t("Text.Bold"), text.bold) + toggle("text-italic", t("Text.Italic"), text.italic)
@@ -412,6 +414,104 @@ export class LayersInspector {
       + button("ungroup", t("Groups.Ungroup"))
       + button("mergeGroup", t("Groups.Merge"))
       + button("deleteGroup", t("Groups.Delete"), { disabled: this.layerCount() <= this.layersIn(row.id).length, destructive: true });
+  }
+
+  characterPanel() {
+    const row = this.row(), doc = this.window.doc;
+    if (!row?.text || row.locked || row.groupLocked) return;
+    const text = row.text;
+    const fields = [["size", "Text.Size", 10, 800, 100, "%"], ["kerning", "Text.Selection.Kerning", -300, 1000, 1000, "‰"],
+      ["baseline", "Text.Selection.Baseline", -100, 100, 100, "%"]];
+    const backdrop = this.window.sheet(`
+      <form class="ds-sheet" role="dialog" aria-labelledby="character-title">
+        <div class="ds-sheet__body app__characters">
+          <h2 class="ds-sheet__title" id="character-title">${escapeHTML(t("Text.Selection"))}</h2>
+          <label>${escapeHTML(t("Text.SelectCharacters"))}
+            <textarea class="ds-text-input app__text-input" rows="3" readonly></textarea>
+          </label>
+          <fieldset>
+            <div class="app__character-preview" aria-live="polite"><span></span><mark></mark><span></span></div>
+            <input name="fontName" class="ds-text-input" aria-label="${escapeHTML(t("Text.Font"))}" placeholder="${escapeHTML(text.fontName || t("Text.Font.System"))}">
+            <div>
+              ${["bold", "italic", "underline"].map((key, i) => `<label><input name="${key}" type="checkbox">${escapeHTML(t(["Text.Bold", "Text.Italic", "Text.Underline"][i]))}</label>`).join("")}
+              <input name="color" type="color" class="ds-color-well" aria-label="${escapeHTML(t("Text.Color"))}">
+            </div>
+            <div>
+              ${["super", "sub", "normal"].map((key, i) => `<button type="button" class="ds-button ds-button--bordered" data-script="${key}" title="${escapeHTML(t(["Text.Super", "Text.Sub", "Text.NormalPosition"][i]))}">${["x²", "x₂", "x"][i]}</button>`).join("")}
+            </div>
+            ${fields.map(([key, label, min, max, , unit]) => `<label>${escapeHTML(t(label))} (${unit})
+              <input class="ds-text-input ds-numeric" name="${key}" type="number" min="${min}" max="${max}" step="any">
+            </label>`).join("")}
+            <button type="button" class="ds-button" data-clear>${escapeHTML(t("Text.Selection.Clear"))}</button>
+          </fieldset>
+        </div>
+        <div class="ds-sheet__buttons">
+          <button type="button" class="ds-button" data-cancel>${escapeHTML(t("Common.Cancel"))}</button>
+          <button class="ds-button ds-button--primary" type="submit">${escapeHTML(t("Select.Apply"))}</button>
+        </div>
+      </form>`);
+    const form = backdrop.querySelector("form"), box = form.querySelector("textarea");
+    const control = name => form.elements.namedItem(name);
+    box.value = text.string;
+    const [before, picked, after] = form.querySelector(".app__character-preview").children;
+    const preview = () => {
+      picked.style.fontFamily = control("fontName").value.replace(/[^\p{L}\p{N} ._-]/gu, "") || "inherit";
+      picked.style.fontWeight = control("bold").checked ? "bold" : "normal";
+      picked.style.fontStyle = control("italic").checked ? "italic" : "normal";
+      picked.style.textDecoration = control("underline").checked ? "underline" : "none";
+      picked.style.letterSpacing = Math.max(-300, Math.min(1000, Number(control("kerning").value))) / 1000 + "em";
+      picked.style.fontSize = Math.max(10, Math.min(800, Number(control("size").value))) + "%";
+      picked.style.verticalAlign = Math.max(-100, Math.min(100, Number(control("baseline").value))) * 0.2 + "px";
+    };
+    let changes, start, length;
+    const load = () => {
+      const next = box.selectionStart, count = box.selectionEnd - next;
+      if (next === start && count === length) return;
+      start = next;
+      length = count;
+      changes = {};
+      before.textContent = Array.from(box.value.slice(0, start)).slice(-6).join("");
+      picked.textContent = Array.from(box.value.slice(start, start + length)).slice(0, 64).join("");
+      after.textContent = Array.from(box.value.slice(start + length)).slice(0, 6).join("");
+      form.querySelector("fieldset").disabled = !length;
+      form.querySelector("[type=submit]").disabled = !length;
+      const run = text.runs.find(r => start >= r.start && start < r.start + r.length) ?? {};
+      control("fontName").value = run.fontName ?? "";
+      for (const key of ["bold", "italic", "underline"]) control(key).checked = run[key] ?? text[key] ?? false;
+      control("color").value = "#" + (run.color ?? text.color).slice(0, 3).map(v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, "0")).join("");
+      for (const [key, , , , scale] of fields) control(key).value = Math.round((run[key] ?? (key === "size" ? 1 : 0)) * scale);
+      preview();
+    };
+    box.addEventListener("select", load);
+    box.addEventListener("keyup", load);
+    box.addEventListener("pointerup", load);
+    form.addEventListener("input", ({ target }) => {
+      const key = target.name;
+      const field = fields.find(([k]) => k === key);
+      if (field) {
+        if (Number.isFinite(target.valueAsNumber)) changes[key] = target.valueAsNumber / field[4];
+        else delete changes[key];
+      } else if (key === "color") changes.color = hexToColor(target.value);
+      else if (key) changes[key] = target.type === "checkbox" ? target.checked : target.value;
+      preview();
+    });
+    for (const button of form.querySelectorAll("[data-script]")) button.onclick = () => {
+      changes.script = button.dataset.script;
+      delete changes.size;
+      delete changes.baseline;
+      control("size").value = changes.script === "normal" ? 100 : 65;
+      control("baseline").value = changes.script === "super" ? 36 : changes.script === "sub" ? -20 : 0;
+      preview();
+    };
+    const apply = values => {
+      if (!length || this.window.doc !== doc || this.row()?.id !== row.id) return;
+      dismissSheet(backdrop);
+      if (Object.keys(values).length) this.layers({ action: "textRun", start, length, ...values });
+    };
+    form.querySelector("[data-clear]").onclick = () => apply({ clear: true });
+    form.onsubmit = event => { event.preventDefault(); apply(changes); };
+    box.select();
+    load();
   }
 
   async editText() {
@@ -489,6 +589,7 @@ export class LayersInspector {
         this.window.editingMask = true;
         return this.layers({ action: "addMask" });
       case "maskActions": return openMenu(this.maskItems(), target);
+      case "textRun": return this.characterPanel();
       case "editText": return this.editText();
       case "ungroup":
       case "mergeGroup":

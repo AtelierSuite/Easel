@@ -136,8 +136,8 @@ export class TextHost {
       if (token.space && !line.pieces.length && lines.length && width) continue;
       line.pieces.push({ fragment: token.fragment, start: token.start, length: token.length, x: line.width, width: m.width, space: token.space });
       line.width += m.width;
-      line.ascent = Math.max(line.ascent, m.ascent);
-      line.descent = Math.max(line.descent, m.descent);
+      line.ascent = Math.max(line.ascent, m.ascent + Math.max(0, fragment.baseline || 0));
+      line.descent = Math.max(line.descent, m.descent - Math.min(0, fragment.baseline || 0));
       line.lastFragment = token.fragment;
     }
     finish();

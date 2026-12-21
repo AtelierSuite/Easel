@@ -185,6 +185,22 @@ try {
         gesture("gestureend", 2);
         if (easel.zoom <= zoom) throw Error("Pinch");
       });
+      await page.evaluate(() => easel.panel.characterPanel());
+      const characters = page.locator(".app__characters");
+      await characters.locator("textarea").evaluate(box => {
+        box.setSelectionRange(1, 3);
+        box.dispatchEvent(new Event("select"));
+      });
+      await characters.locator('[name="fontName"]').fill("Georgia");
+      await characters.locator('[data-script="super"]').click();
+      await characters.locator('[name="kerning"]').fill("42");
+      assert.equal(await characters.locator("mark").textContent(), "as");
+      await page.locator(".ds-sheet [type=submit]").click();
+      await page.waitForFunction(() => easel.selectedRow()?.text?.runs?.length === 1);
+      assert.deepEqual(await page.evaluate(() => easel.selectedRow().text.runs[0]),
+        { start: 1, length: 2, fontName: "Georgia", size: 0.65, baseline: 0.36, kerning: 0.042 });
+      await page.evaluate(() => easel.perform("undo"));
+      await page.waitForFunction(() => !easel.selectedRow().text.styled);
       await page.evaluate(async () => {
         const id = easel.selected;
         await easel.update({ name: "Ink", locked: true });

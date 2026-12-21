@@ -59,13 +59,22 @@ enum PSDText {
         func decimal(_ value: Double) -> String {
             String((value * 100000).rounded() / 100000)
         }
+        let baseFont = text.fontName ?? (text.design == .serif ? "TimesNewRomanPSMT" : text.design == .monospaced ? "CourierNewPSMT" : "ArialMT")
+        var fonts = [baseFont]
+        var indices = [baseFont: 0]
+        for run in text.runs ?? [] {
+            if let name = run.style.fontName, indices[name] == nil {
+                indices[name] = fonts.count
+                fonts.append(name)
+            }
+        }
         func style(_ run: TextRun.Style) {
             let color = run.color ?? text.color
             let points = text.fontSize * (run.sizeScale ?? 1)
             let channels = [color.alpha, color.red, color.green, color.blue].map(decimal).joined(separator: " ")
-            write("<< /Font 0 /FontSize \(decimal(points)) /FauxBold \(run.isBold ?? text.isBold) /FauxItalic \(run.isItalic ?? text.isItalic) ")
+            write("<< /Font \(indices[run.fontName ?? baseFont] ?? 0) /FontSize \(decimal(points)) /FauxBold \(run.isBold ?? text.isBold) /FauxItalic \(run.isItalic ?? text.isItalic) ")
             write("/Underline \(run.isUnderlined ?? false) /AutoKerning \(text.usesKerning ?? true) /Tracking \(decimal((text.tracking ?? 0) * 1000)) ")
-            write("/Kerning \(decimal((run.kerning ?? 0) * 1000)) /BaselineShift \(decimal((run.baselineShift ?? 0) * points)) ")
+            write("/Kerning \(decimal((run.kerning ?? 0) * 1000)) /BaselineShift \(decimal((run.baselineShift ?? 0) * text.fontSize)) ")
             if let spacing = text.lineSpacing { write("/AutoLeading false /Leading \(decimal(spacing * points)) ") }
             write("/FillColor << /Type 1 /Values [ \(channels) ] >> /FillFlag true /StrokeFlag false >>")
         }
@@ -105,11 +114,14 @@ enum PSDText {
             write("/ShapeType 0 /PointBase [ 0.0 0.0 ] ")
         }
         write(">> >> >> ] >> >> >> ")
-        let font = text.fontName ?? (text.design == .serif ? "TimesNewRomanPSMT" : text.design == .monospaced ? "CourierNewPSMT" : "ArialMT")
         for key in ["ResourceDict", "DocumentResources"] {
-            write("/\(key) << /FontSet [ << /Name ")
-            literal(font)
-            write(" /Script 0 /FontType 0 /Synthetic 0 >> ] /TheNormalStyleSheet 0 /StyleSheetSet [ << /StyleSheetData ")
+            write("/\(key) << /FontSet [ ")
+            for font in fonts {
+                write("<< /Name ")
+                literal(font)
+                write(" /Script 0 /FontType 0 /Synthetic 0 >> ")
+            }
+            write("] /TheNormalStyleSheet 0 /StyleSheetSet [ << /StyleSheetData ")
             style(.init())
             write(" >> ] /TheNormalParagraphSheet 0 /ParagraphSheetSet [ << /Properties << /Justification \(alignment) >> >> ] >> ")
         }
@@ -171,6 +183,8 @@ extension PSDText {
             guard end > offset else { continue }
             let data = item["StyleSheet"]["StyleSheetData"]
             var style = TextRun.Style()
+            if let index = data["Font"].number, index >= 0, index < Double(fonts.count), index.rounded() == index,
+               let family = fonts[Int(index)]["Name"].string, !family.isEmpty, family != name { style.fontName = family }
             if let color = data.color, color != text.color { style.color = color }
             let size = data["FontSize"].number ?? points
             if size != points, (0.01...100).contains(size / points), size * scale <= 8192 { style.sizeScale = size / points }
@@ -178,7 +192,7 @@ extension PSDText {
             if let italic = data["FauxItalic"].flag, italic != text.isItalic { style.isItalic = italic }
             if data["Underline"].flag == true { style.isUnderlined = true }
             if let kern = data["Kerning"].bounded(-1000...10000), kern != 0 { style.kerning = kern / 1000 }
-            if let shift = data["BaselineShift"].number, shift != 0, size > 0, abs(shift / size) <= 10 { style.baselineShift = shift / size }
+            if let shift = data["BaselineShift"].number, shift != 0, abs(shift / points) <= 10 { style.baselineShift = shift / points }
             if !style.isPlain { overrides.append(TextRun(location: offset, length: end - offset, style: style)) }
             offset = end
         }

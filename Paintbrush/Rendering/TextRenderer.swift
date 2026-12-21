@@ -60,8 +60,9 @@ package enum TextRenderer {
     /// What a run's style changes from the layer's own.
     private static func attributes(of style: TextRun.Style, over text: TextContent) -> [NSAttributedString.Key: Any] {
         var attributes: [NSAttributedString.Key: Any] = [:]
-        if style.sizeScale != nil || style.isBold != nil || style.isItalic != nil {
+        if style.fontName != nil || style.sizeScale != nil || style.isBold != nil || style.isItalic != nil {
             var face = text
+            face.fontName = style.fontName ?? text.fontName
             face.fontSize = text.fontSize * (style.sizeScale ?? 1)
             face.isBold = style.isBold ?? text.isBold
             face.isItalic = style.isItalic ?? text.isItalic
