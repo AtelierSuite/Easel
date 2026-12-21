@@ -19,6 +19,14 @@ Check the destination before generating. Easel sends the prompt, mask and a flat
 
 The result appears on a separate layer with an editable mask. The longest generated edge is at most 1024 pixels before scaling back to the document. Undo removes the result and restores the previous canvas size.
 
+## Editable PDF text
+
+PDF and PDF-compatible Illustrator copies can open with editable text layers. The reader supports simple fonts and horizontal Identity-H composite fonts with embedded Unicode mappings. For files without a Unicode mapping, it can read the Adobe Japan1, Korea1, CNS1 and GB1 collections. Font substitution can change letter widths. Vertical text, custom composite encodings and non-PDF Illustrator artwork are still unsupported.
+
+The portable PDF writer keeps supported single-line Western text editable. Save an Easel copy to retain other scripts, custom fonts and complex styling.
+
+The collection tables come from [Adobe’s PDF mapping resources](https://github.com/adobe-type-tools/mapping-resources-pdf). Run `python3 Scripts/pdf-collections.py` from the project root to regenerate them and the [distribution notice](Paintbrush/Adobe-PDF-Notice.txt) from the pinned revision.
+
 ## Photoshop color and precision
 
 Easel keeps the source planes of supported 16-bit and 32-bit RGB and grayscale layers, 8-bit grayscale layers, and 8-bit and 16-bit CMYK layers. The editor shows an 8-bit RGB preview. On a supported pixel layer, open the color mode and bit depth menu in the layer controls to adjust exposure or an individual channel. In CMYK, a positive channel adjustment adds ink.

@@ -1,4 +1,4 @@
-import { pdfObjects, typePDF } from "./pdf.mjs";
+import { mappedPDF, pdfObjects, typePDF } from "./pdf.mjs";
 // Smoke tests for the engine, in Node: makes, renders, saves and reopens
 // documents. Pass paths to .psd, .pxd, .png or .jpg files to open them too.
 //
@@ -488,6 +488,42 @@ await test("a native-size region has the same pixels as the export", () => {
   const { payload } = call({ op: "region", doc: pictureDoc, x: 3, y: 13, width: 5, height: 6 });
   const whole = call({ op: "render", doc: pictureDoc }).payload;
   for (let y = 0; y < 6; y++) near(pixel(payload, 5, 1, y), pixel(whole, 40, 4, y + 13), 0);
+});
+
+await test("PDF font maps decode ligatures, supplementary characters, arrays and East Asian collections", () => {
+  const cmap = "2 beginbfchar <0001> <D83CDF38> <0002> <00660069> endbfchar " +
+    "2 beginbfrange <0003> <0005> <0041> <0006> <0007> [<6771> <4EAC>] endbfrange";
+  const input = mappedPDF("[<0001> 50 <000200030004000500060007>] TJ", cmap);
+  const { doc, rows } = call({ op: "open", name: "glyphs.ai" }, input).response;
+  assert.equal(rows[0].text.string, "🌸fiABC東京");
+  assert.equal(rows[0].text.runs[0].length, 2);
+  assert.equal(rows[0].text.runs[0].kerning, -0.05);
+  call({ op: "update", doc, id: rows[0].id, text: { string: "大阪🌸" } });
+  const archive = call({ op: "export", doc, format: "easel" }).payload;
+  const copy = call({ op: "open", name: "edited.easel.zip" }, archive).response;
+  assert.equal(copy.rows[0].text.string, "大阪🌸");
+  call({ op: "close", doc: copy.doc });
+  call({ op: "close", doc });
+  for (const [collection, codes] of [["Japan1", "0C660BA4"], ["CNS1", "06070295"], ["GB1", "1ECC11CF"], ["Korea1", "10F11B0A"]]) {
+    const file = mappedPDF("<" + codes + "> Tj", "", collection);
+    const opened = call({ op: "open", name: "cid.pdf" }, file).response;
+    assert.equal(opened.rows[0].text.string, "東中");
+    call({ op: "close", doc: opened.doc });
+  }
+  const across = mappedPDF("<55E655E7> Tj", "1 beginbfrange <55E6> <55E7> <73FF> endbfrange");
+  const range = call({ op: "open", name: "carry.pdf" }, across).response;
+  assert.equal(range.rows[0].text.string, "\u73ff\u7400");
+  call({ op: "close", doc: range.doc });
+  const simple = mappedPDF("(A) Tj", "1 beginbfchar <41> <03A9> endbfchar", "Identity", true);
+  const result = call({ op: "open", name: "custom.pdf" }, simple).response;
+  assert.equal(result.rows[0].text.string, "Ω");
+  call({ op: "close", doc: result.doc });
+  for (const bad of [
+    mappedPDF("<00> Tj", cmap), mappedPDF("<FF00> Tj", cmap), mappedPDF("<0001> Tj", "", "Unknown"),
+    mappedPDF("<0001> Tj", "1 beginbfchar <0001> <D800> endbfchar"),
+    mappedPDF("<0001> Tj", "1 beginbfrange <0001> <0002> [<0041>] endbfrange"),
+    mappedPDF("<0001> Tj", "1 beginbfrange <0001> <FFFF> <0041> endbfrange"),
+  ]) assert.equal(engine.call({ op: "open", name: "bad.pdf" }, bad).response.ok, false);
 });
 
 await test("PDF and AI type stays editable with escaped strings, kerning and baseline placement", () => {

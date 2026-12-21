@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreText
 import Foundation
 import Testing
 import UniformTypeIdentifiers
@@ -8,6 +9,23 @@ import UniformTypeIdentifiers
 @Suite("SVG and PDF export")
 struct VectorExportTests {
     private let size = CGSize(width: 200, height: 100)
+
+    @Test func japaneseCoreTextPDFOpensAsEditableWords() throws {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 360, height: 120)
+        let consumer = try #require(CGDataConsumer(data: data))
+        let context = try #require(CGContext(consumer: consumer, mediaBox: &box, nil))
+        context.beginPDFPage(nil)
+        context.textPosition = CGPoint(x: 20, y: 50)
+        let font = CTFontCreateWithName("HiraginoSans-W3" as CFString, 24, nil)
+        let line = NSAttributedString(string: "東京と大阪", attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font])
+        CTLineDraw(CTLineCreateWithAttributedString(line), context)
+        context.endPDFPage()
+        context.closePDF()
+        let picture = try PDFImport.composition(from: data as Data)
+        #expect(picture.layers.compactMap { $0.text?.string }.joined() == "東京と大阪")
+        #expect(picture.layers.first?.text?.fontSize == 24)
+    }
 
     @Test func editablePDFTypeKeepsBaselinesAndKerning() throws {
         let commands = #"BT /T 18 Tf 24 TL 20 110 Td (Caf\351 \(A\) \200) Tj T* [(A) 80 <56>] TJ 0 1 -1 0 80 20 Tm (Up) Tj ET"#

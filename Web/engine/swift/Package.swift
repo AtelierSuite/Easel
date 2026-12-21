@@ -70,6 +70,7 @@ let package = Package(
                 "AppKit", "CoreText", "CoreVideo", "Vision", "SwiftUI", "simd", "zlib", "SQLite3",
             ],
             path: "Sources/Paintbrush",
+            exclude: ["Adobe-PDF-Notice.txt"],
             swiftSettings: [.swiftLanguageMode(paintbrushLanguageMode)]
         ),
         .target(

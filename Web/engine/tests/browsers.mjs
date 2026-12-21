@@ -1,4 +1,4 @@
-import { typePDF } from "./pdf.mjs";
+import { mappedPDF, typePDF } from "./pdf.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
@@ -69,6 +69,17 @@ try {
       }, [...typePDF("1 0 0 rg BT /T 18 Tf 20 110 Td (Easel) Tj ET")]);
       const [left, top, right, bottom] = textBounds;
       assert.ok(left >= 17 && left <= 26 && top >= 29 && top <= 42 && right >= 48 && bottom >= 46 && bottom <= 55, textBounds.join(","));
+      const japanese = await page.evaluate(async bytes => {
+        const { response: { doc, rows } } = await easel.engine.call("open", { name: "japanese.pdf" }, Uint8Array.from(bytes));
+        const before = await easel.engine.call("render", { doc });
+        await easel.engine.call("update", { doc, id: rows[0].id, text: { string: "東京" } });
+        const after = await easel.engine.call("render", { doc });
+        await easel.engine.call("close", { doc });
+        const ink = pixels => pixels.reduce((total, value, i) => total + (i % 4 === 3 ? value : 0), 0);
+        return [rows[0].text.string, ink(before.payload), ink(after.payload)];
+      }, [...mappedPDF("<0c66069803710b470855> Tj", "", "Japan1")]);
+      assert.equal(japanese[0], "東京と大阪");
+      assert.ok(japanese[1] > japanese[2] && japanese[2] > 0);
       await page.evaluate(async () => {
         const bytes = new Uint8Array(52);
         bytes.set([56, 66, 80, 83, 0, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0, 2, 0, 16, 0, 3]);

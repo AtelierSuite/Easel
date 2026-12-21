@@ -227,9 +227,83 @@ package enum PDFImport {
             return result
         }
 
+        mutating func hex() throws -> [UInt8] {
+            space()
+            guard index < bytes.count, bytes[index] == 60 else { throw invalid }
+            return try string()
+        }
+
+        mutating func code(width: Int) throws -> Int {
+            let bytes = try hex()
+            guard bytes.count == width else { throw unsupported }
+            return bytes.reduce(0) { $0 * 256 + Int($1) }
+        }
+
+        mutating func mapping(width: Int, remaining: inout Int) throws -> [Int: String] {
+            var entries: [Int: String] = [:]
+            var count: Int?
+            while index < bytes.count {
+                space()
+                guard index < bytes.count else { break }
+                let op = try token()
+                if op == "usecmap" { throw unsupported }
+                if op == "endcmap" { break }
+                guard op == "beginbfchar" || op == "beginbfrange" else {
+                    count = Int(op)
+                    continue
+                }
+                guard let n = count, (0...65536).contains(n) else { throw invalid }
+                let range = op == "beginbfrange"
+                for _ in 0..<n {
+                    let first = try code(width: width)
+                    let last = range ? try code(width: width) : first
+                    guard last >= first, last - first < remaining else { throw unsupported }
+                    remaining -= last - first + 1
+                    space()
+                    let array = range && index < bytes.count && bytes[index] == 91
+                    if array { index += 1 }
+                    var destination = try hex()
+                    guard !destination.isEmpty, destination.count <= 64, destination.count.isMultiple(of: 2) else { throw invalid }
+                    for key in first...last {
+                        if key != first {
+                            if array { destination = try hex() }
+                            else {
+                                var i = destination.count - 1
+                                while destination[i] == 255 {
+                                    guard i > 0 else { throw invalid }
+                                    destination[i] = 0
+                                    i -= 1
+                                }
+                                destination[i] += 1
+                            }
+                        }
+                        guard entries[key] == nil, !destination.isEmpty, destination.count <= 64,
+                              destination.count.isMultiple(of: 2) else { throw invalid }
+                        let units = stride(from: 0, to: destination.count, by: 2).map {
+                            UInt16(destination[$0]) << 8 | UInt16(destination[$0 + 1])
+                        }
+                        let value = String(decoding: units, as: UTF16.self)
+                        guard value.utf16.elementsEqual(units) else { throw invalid }
+                        entries[key] = value
+                    }
+                    if array, try token() != "]" { throw invalid }
+                }
+                guard try token() == (range ? "endbfrange" : "endbfchar") else { throw invalid }
+                count = nil
+            }
+            guard !entries.isEmpty else { throw invalid }
+            return entries
+        }
+
         mutating func value(depth: Int = 0) throws -> Object {
             guard depth < 24 else { throw unsupported }
+            space()
+            let start = index
             let key = try token()
+            if key == "string", index - start <= 256, bytes[start] == 40 || bytes[start] == 60 {
+                index = start
+                return .bytes(try string())
+            }
             if key == "<<" {
                 var fields: [String: Object] = [:]
                 while true {
@@ -265,6 +339,34 @@ package enum PDFImport {
         let bytes: [UInt8]
         let offsets: [Int: Int]
         var remaining = 256 * 1024 * 1024
+        var maps: [Int: (width: Int, entries: [Int: String])] = [:]
+        var mappingBudget = 131072
+
+        mutating func unicode(_ ref: Object, width: Int) throws -> [Int: String] {
+            guard case .reference(let id) = ref else { throw invalid }
+            if let saved = maps[id] {
+                guard saved.width == width else { throw invalid }
+                return saved.entries
+            }
+            guard maps.count < 128 else { throw unsupported }
+            let (header, data) = try stream(ref, limit: 4 * 1024 * 1024)
+            guard header["/UseCMap"] == nil else { throw unsupported }
+            var scanner = Scanner(bytes: data)
+            let entries = try scanner.mapping(width: width, remaining: &mappingBudget)
+            maps[id] = (width, entries)
+            return entries
+        }
+
+        func collection(_ font: Object) throws -> [Int: String] {
+            let descendants = try resolve(font["/DescendantFonts"]).items
+            guard descendants.count == 1 else { throw invalid }
+            let face = try resolve(descendants[0])
+            let info = try resolve(face["/CIDSystemInfo"])
+            guard case .bytes(let registry) = try resolve(info["/Registry"]), registry == Array("Adobe".utf8),
+                  case .bytes(let name) = try resolve(info["/Ordering"]),
+                  let map = PDFCollections.mapping(String(decoding: name, as: UTF8.self)) else { throw unsupported }
+            return map
+        }
 
         func object(_ id: Int) throws -> (Object, Scanner) {
             guard let index = offsets[id] else { throw invalid }
@@ -329,6 +431,8 @@ extension PDFImport {
         var bold = false
         var italic = false
         var winAnsi = false
+        var width = 1
+        var mapping: [Int: String]?
         var size = 0.0
         var leading = 0.0
         var scale = 1.0
@@ -336,14 +440,24 @@ extension PDFImport {
         var spacing = 0.0
         var wordSpacing = 0.0
 
-        mutating func select(_ font: Object, size: Double, file: File) throws {
-            guard let subtype = font["/Subtype"]?.name, ["/Type1", "/TrueType"].contains(subtype),
+        mutating func select(_ ref: Object?, size: Double, file: inout File) throws {
+            let font = try file.resolve(ref)
+            guard let subtype = font["/Subtype"]?.name, ["/Type1", "/TrueType", "/Type0"].contains(subtype),
                   let base = font["/BaseFont"]?.name, size > 0 else { throw unsupported }
             let encoding = try file.resolve(font["/Encoding"] ?? .name("/StandardEncoding"))
-            guard encoding.name == "/WinAnsiEncoding" || encoding.name == "/StandardEncoding" else { throw unsupported }
+            width = subtype == "/Type0" ? 2 : 1
+            if width == 2, encoding.name != "/Identity-H" { throw unsupported }
+            if let ref = font["/ToUnicode"] {
+                mapping = try file.unicode(ref, width: width)
+            } else if width == 2 {
+                mapping = try file.collection(font)
+            } else {
+                mapping = nil
+                guard encoding.name == "/WinAnsiEncoding" || encoding.name == "/StandardEncoding" else { throw unsupported }
+            }
             winAnsi = encoding.name == "/WinAnsiEncoding"
             let name = String(base.dropFirst().split(separator: "+").last ?? "")
-            guard !name.isEmpty, name != "Symbol", name != "ZapfDingbats" else { throw unsupported }
+            guard !name.isEmpty, mapping != nil || (name != "Symbol" && name != "ZapfDingbats") else { throw unsupported }
             bold = name.lowercased().contains("bold")
             italic = name.lowercased().contains("italic") || name.lowercased().contains("oblique")
             family = name.hasPrefix("Times-") ? "Times New Roman" : name.components(separatedBy: "-").first
@@ -352,6 +466,15 @@ extension PDFImport {
 
         func decode(_ bytes: [UInt8]) throws -> String {
             var result = ""
+            if let mapping {
+                guard bytes.count.isMultiple(of: width) else { throw invalid }
+                for i in stride(from: 0, to: bytes.count, by: width) {
+                    let code = width == 1 ? Int(bytes[i]) : Int(bytes[i]) * 256 + Int(bytes[i + 1])
+                    guard let value = mapping[code], !value.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 65533 }) else { throw unsupported }
+                    result += value
+                }
+                return result
+            }
             for byte in bytes {
                 guard byte >= 32, byte != 127, winAnsi || byte < 127 else { throw unsupported }
                 if (128..<160).contains(byte) {
@@ -408,15 +531,18 @@ extension PDFImport {
                     if string.isEmpty { offset -= shift / 1000 }
                     else { shifts[string.utf16.count - 1, default: 0] -= shift / 1000 }
                 } else if case .bytes(let bytes) = part {
-                    guard bytes.count <= operations, string.utf16.count + bytes.count <= 4096 else { throw unsupported }
-                    operations -= bytes.count
-                    string += try style.decode(bytes)
+                    guard bytes.count <= operations, bytes.count <= 4096 * style.width else { throw unsupported }
+                    let decoded = try style.decode(bytes)
+                    let cost = max(bytes.count, decoded.utf16.count)
+                    guard cost <= operations, string.utf16.count + decoded.utf16.count <= 4096 else { throw unsupported }
+                    operations -= cost
+                    string += decoded
                 } else { throw invalid }
             }
             cursor = cursor.translatedBy(x: offset * style.size * style.scale, y: 0)
             textMatrix = cursor
             guard !string.isEmpty else { return }
-            if style.wordSpacing != 0 {
+            if style.width == 1, style.wordSpacing != 0 {
                 for (i, code) in string.utf16.enumerated() where code == 32 {
                     shifts[i, default: 0] += style.wordSpacing / style.size
                 }
@@ -427,7 +553,15 @@ extension PDFImport {
             guard (1...2048).contains(size), (0.001...1000).contains(stretch), abs(m.tx) < 1000000, abs(m.ty) < 1000000,
                   m.a * m.d < m.b * m.c, abs(m.a * m.c + m.b * m.d) < sx * sy * 0.00001,
                   abs(style.spacing / style.size) <= 10, shifts.count <= 512, shifts.values.allSatisfy({ abs($0) <= 10 }) else { throw unsupported }
-            let runs = shifts.keys.sorted().map { TextRun(location: $0, length: 1, style: .init(kerning: shifts[$0])) }
+            var runs: [TextRun] = []
+            var location = 0
+            for character in string {
+                let length = character.utf16.count
+                if let shift = shifts[location + length - 1] {
+                    runs.append(TextRun(location: location, length: length, style: .init(kerning: shift)))
+                }
+                location += length
+            }
             let text = TextContent(string: string, fontName: style.family, isBold: style.bold, isItalic: style.italic,
                                    fontSize: size, color: state.fill, alignment: .leading,
                                    tracking: style.spacing == 0 ? nil : style.spacing / style.size,
@@ -592,7 +726,7 @@ extension PDFImport {
                     textMatrix = nil
                 case ("Tf", 1):
                     guard let resource else { throw invalid }
-                    try state.type.select(file.resolve(fonts[resource]), size: args[0], file: file)
+                    try state.type.select(fonts[resource], size: args[0], file: &file)
                 case ("Tm", 6):
                     guard textMatrix != nil else { throw invalid }
                     line = CGAffineTransform(a: args[0], b: args[1], c: args[2], d: args[3], tx: args[4], ty: args[5])
