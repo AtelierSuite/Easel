@@ -104,8 +104,24 @@ struct PrecisionStack {
     let entries: [UUID: Entry]
     let groupMasks: [UUID: [UInt8]]
 
+    private static func outputFormat(_ layers: [Layer]) -> PrecisionRaster? {
+        let sources = layers.compactMap { $0.image.precision }
+        guard let deepest = sources.max(by: { $0.depth < $1.depth }) else { return nil }
+        guard deepest.mode == 1, deepest.depth > 8, deepest.profile == nil else { return deepest }
+        let rgb = PrecisionRaster(mode: 3, depth: deepest.depth, planes: [], profile: nil)
+        if sources.contains(where: { $0.mode == 3 }) { return rgb }
+        for layer in layers where layer.image.precision == nil {
+            guard let pixels = Bitmap.pixels(of: layer.image.cgImage) else { return nil }
+            let bytes = pixels.bytes
+            for i in stride(from: 0, to: bytes.count, by: 4) where bytes[i + 3] > 0 {
+                if bytes[i] != bytes[i + 1] || bytes[i] != bytes[i + 2] { return rgb }
+            }
+        }
+        return deepest
+    }
+
     init?(_ composition: Composition) {
-        guard let first = composition.layers.compactMap({ $0.image.precision }).max(by: { $0.depth < $1.depth }),
+        guard let first = Self.outputFormat(composition.layers),
               composition.groups.allSatisfy({ Self.supports($0.blendMode ?? .normal) }),
               composition.channels.count + first.mode + 1 <= 56 else { return nil }
         var layers: [UUID: Entry] = [:]
@@ -163,11 +179,14 @@ struct PrecisionStack {
 
     private static func planes(_ image: LayerImage, format: PrecisionRaster) -> [[UInt8]]? {
         if let source = image.precision {
-            guard source.mode == format.mode, source.profile == format.profile,
+            let expandGray = source.mode == 1 && format.mode == 3 && format.profile == nil
+            guard source.mode == format.mode || expandGray, source.profile == format.profile,
                   source.matches(width: image.width, height: image.height) else { return nil }
-            let planes = source.developed()
-            guard source.depth != format.depth else { return planes }
-            return planes.enumerated().map { promote($1, from: source, to: format, color: $0 < format.mode) }
+            var planes = source.developed()
+            if source.depth != format.depth {
+                planes = planes.enumerated().map { promote($1, from: source, to: format, color: $0 < source.mode) }
+            }
+            return expandGray ? [planes[0], planes[0], planes[0], planes[1]] : planes
         }
         var space = Bitmap.colorSpace
         if let profile = format.profile {
@@ -196,7 +215,12 @@ struct PrecisionStack {
         return planes
     }
 
-    func expanded(_ bytes: [UInt8]) -> [UInt8] { Self.expanded(bytes, format: format) }
+    func samples(for channel: SavedChannel) -> [UInt8] {
+        if let source = channel.sampleFormat {
+            return Self.promote(Array(source.planes[0]), from: source, to: format, color: false)
+        }
+        return Self.expanded(channel.isSpot ? channel.samples.map { 255 - $0 } : Array(channel.samples), format: format)
+    }
 
     private static func expanded(_ bytes: [UInt8], format: PrecisionRaster) -> [UInt8] {
         if format.depth == 8 { return bytes }

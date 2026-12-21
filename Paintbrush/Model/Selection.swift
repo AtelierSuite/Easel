@@ -300,7 +300,7 @@ package struct SavedChannel: Codable, Equatable, Identifiable, Sendable {
     var photoshopSamples: Data?
     package var isSpot: Bool { displayInfo?.last == 2 }
 
-    private var sampleFormat: PrecisionRaster? {
+    var sampleFormat: PrecisionRaster? {
         guard let raw = photoshopSamples, !samples.isEmpty,
               raw.count == 2 * samples.count || raw.count == 4 * samples.count else { return nil }
         return PrecisionRaster(mode: 1, depth: raw.count / samples.count * 8, planes: [raw], profile: nil)

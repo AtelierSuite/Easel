@@ -302,6 +302,37 @@ struct PSDWriterTests {
         }
     }
 
+    @Test(arguments: [16, 32], [false, true])
+    func grayToRGBPreservesNativeSamples(depth: Int, large: Bool) throws {
+        let size = CGSize(width: 1, height: 1)
+        let bytes = Data(depth == 16 ? [64, 3] : [63, 192, 0, 1])
+        let raster = PrecisionRaster(mode: 1, depth: depth, planes: [bytes], profile: nil)
+        let gray = Layer(name: "Gray", image: LayerImage(Bitmap.solid(size: size, color: .white), precision: raster), canvasSize: size)
+        let pixel = try #require(PixelBuffer(width: 1, height: 1, bytes: [255, 0, 0, 255]).makeImage())
+        var red = Layer(name: "Red", image: LayerImage(pixel), canvasSize: size)
+        red.isVisible = false
+        var doc = Composition(size: size, layers: [gray, red])
+        let coverage = Data([64, 3])
+        doc.channels = [
+            SavedChannel(name: "Alpha", samples: Data([64]), photoshopSamples: coverage),
+            SavedChannel(name: "Plate", samples: Data([191]), displayInfo: SavedChannel.display(.white, spot: true), photoshopSamples: coverage)
+        ]
+        let file = try PSDWriter.data(for: doc, large: large)
+        let reopened = try PSDReader.composition(from: file)
+        let source = try #require(reopened.layers.first?.image.precision)
+        #expect(source.mode == 3)
+        #expect(source.depth == depth)
+        #expect(Array(source.planes.prefix(3)) == [bytes, bytes, bytes])
+        let added = try #require(reopened.layers.last?.image.precision)
+        #expect(added.sample(Array(added.planes[0]), 0) == 1)
+        #expect(added.sample(Array(added.planes[1]), 0) == 0)
+        #expect(reopened.channels.count == 2)
+        for channel in reopened.channels {
+            let raw = try #require(channel.photoshopSamples)
+            #expect(abs(source.sample(Array(raw), 0) - 16387.0 / 65535) < 0.0000001)
+        }
+    }
+
     @Test func promoteColorAndAlphaSeparately() throws {
         let size = CGSize(width: 1, height: 1)
         func layer(_ depth: Int, _ value: Data) -> Layer {
