@@ -233,7 +233,7 @@ package enum PSDWriter {
                 blocks += kept(group.photoshop?.blocks.filter { !PhotoshopExtras.contentKeys.contains($0.key) } ?? [], besides: blocks)
                 records.append(folderRecord(name: group.name, opacity: group.opacity, isVisible: group.isVisible,
                                             type: group.isExpanded ? 1 : 2, blendKey: group.blendMode.map(blendKey) ?? "pass",
-                                            blocks: blocks, mask: group.mask.flatMap { groupMask($0, canvasSize: composition.size, large: large) },
+                                            blocks: blocks, components: native?.format.mode ?? 3, mask: group.mask.flatMap { groupMask($0, canvasSize: composition.size, large: large) },
                                             maskParameters: group.photoshop?.maskParameters.map { [UInt8]($0) } ?? [], large: large))
             }
         }
@@ -261,7 +261,7 @@ package enum PSDWriter {
                     blocks.append(("shmd", block))
                 }
                 records.append(folderRecord(name: "</Layer group>", opacity: 1, isVisible: true, type: 3, blendKey: "norm",
-                                            blocks: blocks, large: large))
+                                            blocks: blocks, components: native?.format.mode ?? 3, large: large))
                 open.append(id)
             }
             // Each layer says how each comp shows it, by its id.
@@ -499,12 +499,12 @@ package enum PSDWriter {
     /// one by one.
     private static func folderRecord(
         name: String, opacity: Double, isVisible: Bool, type: Int, blendKey: String, blocks: [(key: String, data: [UInt8])] = [],
-        mask: WrittenMask? = nil, maskParameters: [UInt8] = [], large: Bool
+        components: Int, mask: WrittenMask? = nil, maskParameters: [UInt8] = [], large: Bool
     ) -> Record {
         var header = PSDBinaryWriter(isLarge: large)
         header.zeros(16)
-        header.uint16(mask == nil ? 4 : 5)
-        for id in [-1, 0, 1, 2] {
+        header.uint16(components + (mask == nil ? 1 : 2))
+        for id in -1..<components {
             header.int16(id)
             header.length(2)
         }
@@ -540,8 +540,7 @@ package enum PSDWriter {
         for block in blocks { extra.taggedBlock(block.key, block.data) }
         header.uint32(extra.data.count)
         header.bytes(extra.data)
-        // Four empty raw channels, then the mask.
-        return Record(header: header.data, channels: [UInt8](repeating: 0, count: 8) + (mask?.data ?? []))
+        return Record(header: header.data, channels: [UInt8](repeating: 0, count: 2 * (components + 1)) + (mask?.data ?? []))
     }
 
     /// Blocks kept from the file the layer came from, but not those of a

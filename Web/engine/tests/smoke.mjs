@@ -1004,6 +1004,32 @@ await test("round brushes blend into native planes and preserve untouched pixels
   }
 });
 
+await test("pass-through groups retain native blend results and respect folder visibility", () => {
+  const input = Buffer.alloc(42);
+  input.write("8BPS");
+  for (const [offset, value] of [[4, 1], [12, 1], [16, 1], [20, 1], [22, 16], [24, 1], [40, 16385]]) input.writeUInt16BE(value, offset);
+  const { doc, rows } = call({ op: "open", name: "blend.psd" }, input).response;
+  const layer = call({ op: "layers", action: "duplicate", doc, layer: rows[0].id }).response.added;
+  call({ op: "layers", doc, action: "precisionAdjust", layer, channel: 0, delta: 1 });
+  const group = call({ op: "layers", action: "group", doc, layer }).response.added;
+  const read = () => {
+    const file = Buffer.from(call({ op: "export", doc, format: "psb", snapshot: true }).payload);
+    assert.equal(file[23], 16);
+    return file.readUInt16BE(file.length - 4);
+  };
+  const a = 16385 / 65535, b = 2 * a;
+  for (const [blendMode, result] of Object.entries({
+    multiply: a * b, screen: a + b - a * b, darken: a, lighten: b, difference: b - a,
+    exclusion: a + b - 2 * a * b, overlay: 2 * a * b, hardLight: 1 - 2 * (1 - a) * (1 - b),
+  })) {
+    call({ op: "update", doc, id: layer, blendMode });
+    assert.equal(read(), Math.round(result * 65535), blendMode);
+  }
+  call({ op: "update", doc, id: group, visible: false });
+  assert.equal(read(), 16385);
+  call({ op: "close", doc });
+});
+
 await test("quarter turns preserve native samples in PSB layers and merged pixels", () => {
   for (const depth of [16, 32]) {
     const stride = depth / 8;

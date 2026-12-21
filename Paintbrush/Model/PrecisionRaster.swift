@@ -104,7 +104,8 @@ struct PrecisionStack {
     let entries: [UUID: Entry]
 
     init?(_ composition: Composition) {
-        guard let first = composition.layers.first?.image.precision, composition.groups.isEmpty,
+        guard let first = composition.layers.first?.image.precision,
+              composition.groups.allSatisfy({ $0.mask == nil && $0.opacity == 1 && $0.blendMode == nil }),
               composition.channels.count + first.mode + 1 <= 56 else { return nil }
         var layers: [UUID: Entry] = [:]
         for layer in composition.layers {
@@ -113,7 +114,7 @@ struct PrecisionStack {
                   source.profile == first.profile, source.matches(width: image.width, height: image.height),
                   layer.vector == nil, layer.text == nil, layer.adjustment == nil, layer.smartObject == nil,
                   layer.missingLink == nil, layer.filters.isEmpty, layer.effects.isEmpty,
-                  !layer.isClipped, layer.blendMode == .normal, let placement = PrecisionPlacement(layer) else { return nil }
+                  !layer.isClipped, Self.supports(layer.blendMode), let placement = PrecisionPlacement(layer) else { return nil }
             var mask: [UInt8]?
             if let value = layer.mask {
                 guard value.image.size == image.size, let pixels = Bitmap.pixels(of: value.image.cgImage) else { return nil }
@@ -141,8 +142,32 @@ struct PrecisionStack {
         return result
     }
 
+    private static func supports(_ mode: LayerBlendMode) -> Bool {
+        switch mode {
+        case .normal, .multiply, .screen, .darken, .lighten, .difference, .exclusion, .overlay, .hardLight: return true
+        default: return false
+        }
+    }
+
+    private static func blend(_ mode: LayerBlendMode, _ base: Double, _ source: Double) -> Double {
+        switch mode {
+        case .multiply: return base * source
+        case .screen: return base + source - base * source
+        case .darken: return min(base, source)
+        case .lighten: return max(base, source)
+        case .difference: return abs(base - source)
+        case .exclusion: return base + source - 2 * base * source
+        case .overlay: return base <= 0.5 ? 2 * base * source : 1 - 2 * (1 - base) * (1 - source)
+        case .hardLight: return blend(.overlay, source, base)
+        default: return source
+        }
+    }
+
     func merged(_ composition: Composition, width: Int, height: Int) -> [[UInt8]] {
-        let layers = composition.layers.compactMap { $0.isVisible ? entries[$0.id] : nil }
+        let layers = composition.layers.compactMap { layer -> Entry? in
+            guard layer.isVisible, composition.ancestors(of: layer.groupID).allSatisfy(\.isVisible) else { return nil }
+            return entries[layer.id]
+        }
         if layers.count == 1, let item = layers.first, item.x == 0, item.y == 0,
            item.rect.size == composition.size, item.mask == nil,
            item.layer.opacity == 1, item.layer.fillOpacity == 1 { return item.planes }
@@ -162,7 +187,14 @@ struct PrecisionStack {
                     if let mask = entry.mask, layer.mask?.isEnabled == true { a *= format.sample(mask, i) }
                     a = min(1, max(0, a))
                     for c in 0..<count {
-                        color[c] = format.sample(entry.planes[c], i) * a + color[c] * (1 - a)
+                        let source = format.sample(entry.planes[c], i)
+                        var sample = source
+                        if layer.blendMode != .normal, alpha > 0 {
+                            let backdrop = color[c] / alpha
+                            let blended = Self.blend(layer.blendMode, backdrop, source)
+                            sample += alpha * (blended - source)
+                        }
+                        color[c] = sample * a + color[c] * (1 - a)
                     }
                     alpha = a + alpha * (1 - a)
                 }

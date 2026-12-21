@@ -105,6 +105,31 @@ struct PSDWriterTests {
         #expect(edited.suffix(bytes.count).prefix(depth / 8) == Data(count: depth / 8))
     }
 
+    @Test(arguments: [1, 3, 4], [false, true])
+    func nativeBlendInNestedFolders(mode: Int, large: Bool) throws {
+        let size = CGSize(width: 1, height: 1)
+        func layer(_ name: String, _ bytes: [UInt8]) -> Layer {
+            let raster = PrecisionRaster(mode: mode, depth: 16, planes: Array(repeating: Data(bytes), count: mode), profile: nil)
+            return Layer(name: name, image: LayerImage(Bitmap.solid(size: size, color: .white), precision: raster), canvasSize: size)
+        }
+        let root = LayerGroup(name: "Outer")
+        let nested = LayerGroup(name: "Inner", parentID: root.id)
+        let bottom = layer("Base", [128, 0])
+        var top = layer("Tint", [64, 2])
+        top.groupID = nested.id
+        top.blendMode = .multiply
+        var document = Composition(size: size, layers: [bottom, top], groups: [root, nested])
+        let file = try PSDWriter.data(for: document, large: large)
+        #expect(file.suffix(4) == Data([32, 1, 255, 255]))
+        let copy = try PSDReader.composition(from: file)
+        #expect(copy.groups.count == 2)
+        #expect(copy.layers.last?.blendMode == .multiply)
+        #expect(copy.layers.last?.image.precision?.planes.first == Data([64, 2]))
+        document.groups[0].isVisible = false
+        let hidden = try PSDWriter.data(for: document, large: large)
+        #expect(hidden.suffix(4) == Data([128, 0, 255, 255]))
+    }
+
     @Test func brushCompositesNativeValuesAndErasesOnlyAlpha() throws {
         let plane = Data(Array(repeating: [UInt8(0x40), 1], count: 400).flatMap { $0 })
         let source = PrecisionRaster(mode: 3, depth: 16, planes: [plane, plane, plane], profile: nil)
