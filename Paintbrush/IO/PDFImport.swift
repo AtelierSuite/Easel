@@ -13,22 +13,9 @@ package enum PDFImport {
         var scanner = Scanner(bytes: bytes, index: data.distance(from: data.startIndex, to: marker.upperBound))
         guard let start = Int(try scanner.token()), bytes.indices.contains(start) else { throw invalid }
         scanner.index = start
-        guard try scanner.token() == "xref" else { throw unsupported }
-        var offsets: [Int: Int] = [:]
-        while true {
-            let token = try scanner.token()
-            if token == "trailer" { break }
-            guard let first = Int(token), (0...1000000).contains(first),
-                  let count = Int(try scanner.token()), (0...50000).contains(count), offsets.count + count <= 50000 else { throw invalid }
-            for id in first..<(first + count) {
-                guard let offset = Int(try scanner.token()) else { throw invalid }
-                let generation = try scanner.token()
-                if try scanner.token() == "n", Int(generation) == 0, bytes.indices.contains(offset) { offsets[id] = offset }
-            }
-        }
-        let trailer = try scanner.value()
-        guard trailer["/Encrypt"] == nil, trailer["/Prev"] == nil else { throw unsupported }
-        var file = File(bytes: bytes, offsets: offsets)
+        var file = File(bytes: bytes, offsets: [:])
+        let trailer = try file.directory(start, scanner: &scanner)
+        guard trailer["/Encrypt"] == nil, trailer["/Prev"] == nil, trailer["/XRefStm"] == nil else { throw unsupported }
         let catalog = try file.resolve(trailer["/Root"])
         let tree = try file.resolve(catalog["/Pages"])
         guard let count = tree["/Count"]?.number, (1...64).contains(count) else { throw unsupported }
@@ -124,6 +111,7 @@ package enum PDFImport {
         case bytes([UInt8]), name(String), number(Double), array([Object]), dictionary([String: Object]), reference(Int)
         var name: String? { if case .name(let s) = self { s } else { nil } }
         var number: Double? { if case .number(let n) = self { n } else { nil } }
+        var integer: Int? { number.flatMap { Int(exactly: $0) } }
         var items: [Object] { if case .array(let a) = self { a } else { [] } }
         subscript(key: String) -> Object? {
             if case .dictionary(let fields) = self { return fields[key] }
@@ -337,7 +325,130 @@ package enum PDFImport {
 
     private struct File {
         let bytes: [UInt8]
-        let offsets: [Int: Int]
+        var offsets: [Int: Int]
+        var packed: [Int: [UInt8]] = [:]
+
+        mutating func directory(_ start: Int, scanner: inout Scanner) throws -> Object {
+            let firstToken = try scanner.token()
+            if firstToken != "xref" {
+                guard let id = Int(firstToken), (1...1000000).contains(id) else { throw invalid }
+                offsets[id] = start
+                return try compressedDirectory(id)
+            }
+            while true {
+                let token = try scanner.token()
+                if token == "trailer" { break }
+                guard let first = Int(token), (0...1000000).contains(first),
+                      let count = Int(try scanner.token()), (0...50000).contains(count), offsets.count + count <= 50000 else { throw invalid }
+                for id in first..<(first + count) {
+                    guard let offset = Int(try scanner.token()) else { throw invalid }
+                    let generation = try scanner.token()
+                    if try scanner.token() == "n", Int(generation) == 0, bytes.indices.contains(offset) { offsets[id] = offset }
+                }
+            }
+            return try scanner.value()
+        }
+
+        mutating func compressedDirectory(_ id: Int) throws -> Object {
+            let (info, data) = try stream(.reference(id), limit: 1_250_000)
+            guard info["/Type"]?.name == "/XRef", info["/Encrypt"] == nil, info["/Prev"] == nil,
+                  let size = info["/Size"]?.integer, (1...1000001).contains(size), id < size,
+                  let w = info["/W"]?.items, w.count == 3 else { throw unsupported }
+            let widths = w.compactMap(\.integer)
+            guard widths.count == 3, widths.allSatisfy({ (0...8).contains($0) }), widths[1] > 0 else { throw invalid }
+            let columns = widths.reduce(0, +)
+            var rows = data
+            if let params = info["/DecodeParms"] {
+                let options = params.items.first ?? params
+                guard case .dictionary = options else { throw unsupported }
+                if options["/Predictor"]?.integer != 1 {
+                    guard let p = options["/Predictor"]?.integer, (10...15).contains(p),
+                          (options["/Columns"]?.integer ?? 1) == columns,
+                          (options["/Colors"]?.integer ?? 1) == 1,
+                          (options["/BitsPerComponent"]?.integer ?? 8) == 8,
+                          data.count.isMultiple(of: columns + 1) else { throw unsupported }
+                    rows = []
+                    for start in stride(from: 0, to: data.count, by: columns + 1) {
+                        for j in 0..<columns {
+                            let left = j == 0 ? UInt8(0) : rows[rows.count - 1]
+                            let up = start == 0 ? UInt8(0) : rows[rows.count - columns]
+                            let delta: UInt8
+                            switch data[start] {
+                            case 0: delta = 0
+                            case 1: delta = left
+                            case 2: delta = up
+                            case 3: delta = UInt8((Int(left) + Int(up)) / 2)
+                            case 4:
+                                let corner = start == 0 || j == 0 ? UInt8(0) : rows[rows.count - columns - 1]
+                                let estimate = Int(left) + Int(up) - Int(corner)
+                                let a = abs(estimate - Int(left)), b = abs(estimate - Int(up)), c = abs(estimate - Int(corner))
+                                delta = a <= b && a <= c ? left : b <= c ? up : corner
+                            default: throw invalid
+                            }
+                            rows.append(data[start + 1 + j] &+ delta)
+                        }
+                    }
+                }
+            }
+            var cursor = 0
+            func field(_ width: Int) throws -> Int {
+                guard width <= rows.count - cursor else { throw invalid }
+                var n = UInt64(0)
+                for _ in 0..<width { n = n << 8 | UInt64(rows[cursor]); cursor += 1 }
+                guard let result = Int(exactly: n) else { throw invalid }
+                return result
+            }
+            let sections = info["/Index"]?.items ?? [.number(0), .number(Double(size))]
+            guard !sections.isEmpty, sections.count.isMultiple(of: 2) else { throw invalid }
+            var groups: [Int: [Int: Int]] = [:]
+            let start = offsets[id]
+            offsets.removeAll()
+            var end = 0
+            for i in stride(from: 0, to: sections.count, by: 2) {
+                guard let first = sections[i].integer, let count = sections[i + 1].integer,
+                      first >= end, first <= size, count >= 0, count <= size - first,
+                      cursor / columns + count <= 50000 else { throw invalid }
+                end = first + count
+                for key in first..<end {
+                    let kind = widths[0] == 0 ? 1 : try field(widths[0])
+                    let location = try field(widths[1]), index = try field(widths[2])
+                    switch kind {
+                    case 0: break
+                    case 1:
+                        guard index == 0, bytes.indices.contains(location) else { throw unsupported }
+                        offsets[key] = location
+                    case 2:
+                        guard location > 0, location < size, index < 50000,
+                              groups[location]?[index] == nil else { throw invalid }
+                        groups[location, default: [:]][index] = key
+                    default: throw unsupported
+                    }
+                }
+            }
+            guard cursor == rows.count, offsets[id] == start, groups.count <= 1024 else { throw invalid }
+            var budget = 32 * 1024 * 1024
+            for (container, expected) in groups {
+                let (header, body) = try stream(.reference(container), limit: min(4 * 1024 * 1024, budget))
+                budget -= body.count
+                guard header["/Type"]?.name == "/ObjStm", let n = header["/N"]?.integer,
+                      (1...50000).contains(n), let first = header["/First"]?.integer,
+                      first > 0, first < body.count, expected.keys.allSatisfy({ $0 < n }) else { throw invalid }
+                var scanner = Scanner(bytes: Array(body.prefix(first)))
+                var positions: [Int] = []
+                for i in 0..<n {
+                    guard let key = Int(try scanner.token()), let offset = Int(try scanner.token()),
+                          offset > (positions.last ?? -1), offset < body.count - first,
+                          expected[i] == nil || expected[i] == key else { throw invalid }
+                    positions.append(offset)
+                }
+                positions.append(body.count - first)
+                for (i, key) in expected {
+                    packed[key] = Array(body[(first + positions[i])..<(first + positions[i + 1])])
+                }
+            }
+            return info
+        }
+
         var remaining = 256 * 1024 * 1024
         var maps: [Int: (width: Int, entries: [Int: String])] = [:]
         var mappingBudget = 131072
@@ -378,7 +489,16 @@ package enum PDFImport {
 
         func resolve(_ value: Object?) throws -> Object {
             guard let value else { throw invalid }
-            if case .reference(let id) = value { return try object(id).0 }
+            if case .reference(let id) = value {
+                if let body = packed[id] {
+                    var scanner = Scanner(bytes: body)
+                    let result = try scanner.value()
+                    scanner.space()
+                    guard scanner.index == body.count else { throw invalid }
+                    return result
+                }
+                return try object(id).0
+            }
             return value
         }
 
@@ -392,7 +512,7 @@ package enum PDFImport {
             guard count <= bytes.count - scanner.index else { throw invalid }
             let data = bytes[scanner.index..<(scanner.index + count)]
             let capacity = min(limit, remaining)
-            guard info["/DecodeParms"] == nil else { throw unsupported }
+            guard info["/DecodeParms"] == nil || info["/Type"]?.name == "/XRef" else { throw unsupported }
             if let filter = info["/Filter"] {
                 guard filter.name == "/FlateDecode" || (filter.items.count == 1 && filter.items[0].name == "/FlateDecode") else { throw unsupported }
                 var buffer = [UInt8](repeating: 0, count: capacity)

@@ -1,5 +1,5 @@
 import { sensor } from "./dng.mjs";
-import { mappedPDF, pdfObjects, typePDF } from "./pdf.mjs";
+import { compressedPDF, mappedPDF, pdfObjects, typePDF } from "./pdf.mjs";
 // Smoke tests for the engine, in Node: makes, renders, saves and reopens
 // documents. Pass paths to .psd, .pxd, .png or .jpg files to open them too.
 //
@@ -489,6 +489,18 @@ await test("a native-size region has the same pixels as the export", () => {
   const { payload } = call({ op: "region", doc: pictureDoc, x: 3, y: 13, width: 5, height: 6 });
   const whole = call({ op: "render", doc: pictureDoc }).payload;
   for (let y = 0; y < 6; y++) near(pixel(payload, 5, 1, y), pixel(whole, 40, 4, y + 13), 0);
+});
+
+await test("Compressed PDF and Illustrator objects retain editable type and reject bad indexes", () => {
+  for (const predictor of [true, false]) {
+    const name = predictor ? "drawing.ai" : "drawing.pdf";
+    const opened = call({ op: "open", name }, compressedPDF({ predictor })).response;
+    assert.equal(opened.rows.find(row => row.text).text.string, "Compressed");
+    call({ op: "close", doc: opened.doc });
+  }
+  for (const options of [{ slot: 1 }, { slot: 4 }, { width: 9 }, { first: 65535 }]) {
+    assert.equal(engine.call({ op: "open", name: "bad.pdf" }, compressedPDF(options)).response.ok, false);
+  }
 });
 
 await test("PDF font maps decode ligatures, supplementary characters, arrays and East Asian collections", () => {
