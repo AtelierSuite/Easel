@@ -1310,6 +1310,7 @@ struct SelectionMenu: View {
 
     var body: some View {
         GlassMenuButton(symbol: "ellipsis", label: "Options.SelectionActions") {
+            SelectionMenuItems(showsChannels: $showsChannels, state: state)
         }
         .accessibilityIdentifier("selectionMenu")
         .sheet(isPresented: $showsChannels) { ChannelPanel(state: state) }
@@ -1321,59 +1322,78 @@ private struct ChannelPanel: View {
     @Environment(\.dismiss) private var dismiss
     @State private var previews: [String: CGImage] = [:]
     @State private var name = ""
-    @State private var editing: SavedChannel?
+    @State private var renaming: SavedChannel?
+    @State private var renameText = ""
     @State private var spot = false
 
     var body: some View {
-        VStack(spacing: 12) {
-            HStack {
-                Text("Channels.Title").font(.headline)
-                Spacer()
-                Button("Common.Done") { dismiss() }
-            }
-            ScrollView {
-                VStack(spacing: 8) {
+        NavigationStack {
+            List {
+                Section {
                     ForEach(["red", "green", "blue", "alpha"], id: \.self) { key in
                         row(key, Text(LocalizedStringKey(key == "alpha" ? "Channels.Alpha" : "Color." + key.capitalized)))
                     }
-                    ForEach(state.composition.channels) { channel in
-                        HStack {
-                            row(channel.id.uuidString, Text(verbatim: (channel.isSpot ? "◉ " : "") + channel.name))
-                            Button("Layers.Rename.Confirm", systemImage: "pencil") {
-                                editing = channel
-                                name = channel.name
-                            }
-                            Button("Channels.Delete", systemImage: "trash", role: .destructive) {
-                                state.update { $0.channels.removeAll { $0.id == channel.id } }
-                                if editing?.id == channel.id { editing = nil; name = "" }
-                            }
-                        }.labelStyle(.iconOnly)
+                }
+                if !state.composition.channels.isEmpty {
+                    Section {
+                        ForEach(state.composition.channels) { channel in
+                            row(channel.id.uuidString, Text(verbatim: channel.name), isSpot: channel.isSpot)
+                                .contextMenu {
+                                    Button("Layers.Rename", systemImage: "pencil") {
+                                        renameText = channel.name
+                                        renaming = channel
+                                    }
+                                    Button("Channels.Delete", systemImage: "trash", role: .destructive) {
+                                        state.update { $0.channels.removeAll { $0.id == channel.id } }
+                                    }
+                                }
+                                .swipeActions {
+                                    Button("Channels.Delete", systemImage: "trash", role: .destructive) {
+                                        state.update { $0.channels.removeAll { $0.id == channel.id } }
+                                    }
+                                    Button("Layers.Rename", systemImage: "pencil") {
+                                        renameText = channel.name
+                                        renaming = channel
+                                    }
+                                    .tint(.indigo)
+                                }
+                        }
+                    }
+                }
+                if let selection = state.selection {
+                    Section {
+                        TextField("Channels.Name", text: $name)
+                        Toggle("Channels.Spot", isOn: $spot)
+                        Button("Channels.Save", systemImage: "plus") {
+                            state.update { $0.saveChannel(selection, name: name, spot: spot ? state.color : nil) }
+                            name = ""
+                        }
                     }
                 }
             }
-            if editing == nil, state.selection != nil {
-                Toggle("Channels.Spot", isOn: $spot)
+            .panelListStyle()
+            .navigationTitle("Channels.Title")
+            .inlineNavigationTitle()
+            .navigationBarBackButtonHidden()
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(role: .confirm) { dismiss() }
+                }
             }
-            HStack {
-                TextField("α", text: $name).textFieldStyle(.roundedBorder)
-                if let editing {
-                    Button("Common.Cancel") { self.editing = nil; name = "" }
-                    Button("Layers.Rename.Confirm") {
-                        state.update { $0.renameChannel(editing.id.uuidString, to: name) }
-                        self.editing = nil
-                        name = ""
-                    }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                } else {
-                    Button("Channels.Save") {
-                        if let selection = state.selection { state.update { $0.saveChannel(selection, name: name, spot: spot ? state.color : nil) } }
-                        name = ""
-                    }.disabled(state.selection == nil)
+            .alert("Layers.Rename.Title", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+                TextField("Channels.Name", text: $renameText)
+                Button("Common.Cancel", role: .cancel) { renaming = nil }
+                Button("Layers.Rename.Confirm") {
+                    if let renaming {
+                        let trimmed = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty { state.update { $0.renameChannel(renaming.id.uuidString, to: trimmed) } }
+                    }
+                    renaming = nil
                 }
             }
         }
-        .padding()
         #if os(macOS)
-        .frame(width: 410, height: 490)
+        .frame(minWidth: 360, idealWidth: 400, minHeight: 420, idealHeight: 480)
         #endif
         .task(id: state.composition.channels.map(\.id)) {
             let snapshot = state.composition
@@ -1382,20 +1402,32 @@ private struct ChannelPanel: View {
         }
     }
 
-    private func row(_ id: String, _ title: Text) -> some View {
+    private func row(_ id: String, _ title: Text, isSpot: Bool = false) -> some View {
         Button {
             if let selection = state.composition.channelSelection(id) { state.select(selection) }
             else if state.selectionMode == .replace { state.deselect() }
             dismiss()
         } label: {
-            HStack {
+            HStack(spacing: 12) {
                 if let image = previews[id] {
-                    Image(decorative: image, scale: 1).resizable().scaledToFit().frame(width: 64, height: 48)
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 48, height: 36)
+                        .clipShape(.rect(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.secondary.opacity(0.3)))
                 }
                 title
+                if isSpot {
+                    Image(systemName: "circle.inset.filled")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
-            }.contentShape(Rectangle())
-        }.buttonStyle(.plain)
+            }
+            .contentShape(Rectangle())
+        }
+        .tint(.primary)
     }
 }
 

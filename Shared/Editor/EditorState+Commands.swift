@@ -118,11 +118,33 @@ extension EditorState {
         })
     }
 
+    func setSamples(_ layer: Layer, exposure: Double? = nil, channel: Int? = nil, value: Double? = nil) {
+        guard let source = layer.image.precision else { return }
+        if let exposure {
+            adjustSamples(layer, delta: exposure - source.exposure)
+        } else if let channel, let value, source.gains.indices.contains(channel) {
+            adjustSamples(layer, delta: value - source.gains[channel], channel: channel)
+        }
+    }
+
     func developRaw(_ layer: Layer, exposure: Float = 0, temperature: Float = 0, reset: Bool = false) {
         guard let source = layer.image.rawSource, !composition.isLocked(layer) else { return }
         var next = source
         next.exposure = reset ? 0 : min(5, max(-5, source.exposure + exposure))
         next.temperature = reset ? nil : (source.temperature ?? 5500) + temperature
+        enqueue({ [next] in ImageImport.develop(next) }, apply: { [weak self] result in
+            self?.update { composition in
+                guard let current = composition[layer.id], current.image === layer.image, !composition.isLocked(current) else { return }
+                composition[layer.id]?.image = result
+            }
+        })
+    }
+
+    func setRaw(_ layer: Layer, exposure: Float? = nil, temperature: Float? = nil) {
+        guard let source = layer.image.rawSource, !composition.isLocked(layer) else { return }
+        var next = source
+        if let exposure { next.exposure = min(5, max(-5, exposure)) }
+        if let temperature { next.temperature = min(10000, max(2000, temperature)) }
         enqueue({ [next] in ImageImport.develop(next) }, apply: { [weak self] result in
             self?.update { composition in
                 guard let current = composition[layer.id], current.image === layer.image, !composition.isLocked(current) else { return }

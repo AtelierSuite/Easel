@@ -353,16 +353,19 @@ private struct CharacterStyleSection: View {
                         restyle { $0.fontName = family }
                         choosingFamily = false
                     }
+                    .ignoresSafeArea(edges: .bottom)
                     .navigationTitle("Text.Font")
+                    .inlineNavigationTitle()
+                    .navigationBarBackButtonHidden()
                     .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Common.Cancel") { choosingFamily = false }
-                        }
-                        ToolbarItem(placement: .confirmationAction) {
+                        ToolbarItem(placement: .barLeading) {
                             Button("Adjust.Reset") {
                                 restyle { $0.fontName = nil }
                                 choosingFamily = false
                             }
+                        }
+                        ToolbarItem(placement: .barTrailing) {
+                            Button("Common.Cancel", role: .cancel) { choosingFamily = false }
                         }
                     }
                 }

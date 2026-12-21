@@ -69,6 +69,12 @@ struct LayerFiltersPanel: View {
 
     private func filterList(_ layer: Layer) -> some View {
         PanelList {
+            if let source = layer.image.precision {
+                PrecisionSourceSection(layer: layer, source: source, state: state)
+            }
+            if let raw = layer.image.rawSource {
+                RawSourceSection(layer: layer, raw: raw, state: state)
+            }
             Section {
                 ForEach(Array(layer.filters.enumerated()), id: \.element.id) { index, filter in
                     FilterRow(
@@ -94,7 +100,7 @@ struct LayerFiltersPanel: View {
         // Under the same bar as when there are filters: a menu to add one
         // placed in the empty view itself would not open.
         .overlay {
-            if layer.filters.isEmpty {
+            if layer.filters.isEmpty && layer.image.precision == nil && layer.image.rawSource == nil {
                 ContentUnavailableView {
                     Label("LayerFilters.Empty", systemImage: "camera.filters")
                 } description: {
@@ -157,75 +163,149 @@ struct LayerFiltersPanel: View {
 
     @ViewBuilder
     private func filterActions(_ layer: Layer) -> some View {
-        if let source = layer.image.precision {
-            Menu {
-                Section("Adjust.Exposure") {
-                    Text(verbatim: String(format: "%+.1f EV", source.exposure))
-                    Button("−0.5 EV") { state.adjustSamples(layer, delta: -0.5) }
-                    Button("+0.5 EV") { state.adjustSamples(layer, delta: 0.5) }
-                }
-                ForEach(source.components.indices, id: \.self) { index in
-                    Menu {
-                        Button("−0.5") { state.adjustSamples(layer, delta: -0.5, channel: index) }
-                        Button("+0.5") { state.adjustSamples(layer, delta: 0.5, channel: index) }
-                    } label: {
-                        Text(verbatim: source.components[index] + String(format: " %+.1f", source.gains[index]))
+        Menu("Action.Title", systemImage: "record.circle") {
+            if state.recordingLayer != nil {
+                Button(action: { state.finishAction(save: true) }) {
+                    Label {
+                        HStack { Text("Action.Stop"); Text(verbatim: "(\(state.actionDraft.count))") }
+                    } icon: {
+                        Image(systemName: "stop.circle")
                     }
                 }
-                Button("Adjust.Reset") { state.adjustSamples(layer, reset: true) }
-            } label: {
-                Text(verbatim: source.label)
-            }.disabled(state.composition.isLocked(layer) || state.isBusy)
-        }
-        if let raw = layer.image.rawSource {
-            Menu("RAW") {
-                Section("Adjust.Exposure") {
-                    Text(verbatim: String(format: "%+.1f EV", raw.exposure))
-                    Button("−0.5 EV") { state.developRaw(layer, exposure: -0.5) }
-                    Button("+0.5 EV") { state.developRaw(layer, exposure: 0.5) }
-                }
-                Section("Adjust.Temperature") {
-                    Text(verbatim: String(format: "%.0f K", raw.temperature ?? 5500))
-                    Button("−500 K") { state.developRaw(layer, temperature: -500) }
-                    Button("+500 K") { state.developRaw(layer, temperature: 500) }
-                }
-                Button("Adjust.Reset") { state.developRaw(layer, reset: true) }
-            }.disabled(state.composition.isLocked(layer))
-        }
-        if state.recordingLayer != nil {
-            Button { state.finishAction(save: true) } label: {
-                HStack { Text("Action.Stop"); Text(verbatim: "(\(state.actionDraft.count))") }
+                Button("Action.Cancel", systemImage: "xmark.circle") { state.finishAction(save: false) }
+            } else {
+                Button("Action.Record", systemImage: "record.circle") { state.recordingLayer = layer.id }
+                    .disabled(state.composition.isLocked(layer) || layer.isAdjustment)
+                Button("Action.Play", systemImage: "play") { state.playAction(on: layer.id, batch: false) }
+                    .disabled(state.composition.recordedAction == nil || state.composition.isLocked(layer) || layer.isAdjustment)
+                Button("Action.Batch", systemImage: "square.stack") { state.playAction(on: layer.id, batch: true) }
+                    .disabled(state.composition.recordedAction == nil || state.composition.layers.count < 2)
+                Button("Action.Files", systemImage: "folder") { choosingFiles = true }
+                    .disabled(processing || state.composition.recordedAction?.acceptsFlatImages != true)
             }
-            Button("Action.Cancel") { state.finishAction(save: false) }
-        } else {
-            Button("Action.Record") { state.recordingLayer = layer.id }
-                .disabled(state.composition.isLocked(layer) || layer.isAdjustment)
-            Button("Action.Play") { state.playAction(on: layer.id, batch: false) }
-                .disabled(state.composition.recordedAction == nil || state.composition.isLocked(layer) || layer.isAdjustment)
-            Button("Action.Files") { choosingFiles = true }
-                .disabled(processing || state.composition.recordedAction?.acceptsFlatImages != true)
-            Button("Action.Batch") { state.playAction(on: layer.id, batch: true) }
-                .disabled(state.composition.recordedAction == nil || state.composition.layers.count < 2)
         }
-        Button("Filters.AutoNoise") { state.update { $0.runFilters("autoNoise", on: layer.id) } }
-            .disabled(state.composition.isLocked(layer))
-        Button("Filters.SaveAction") { state.update { $0.runFilters("saveFilters", on: layer.id) } }
-            .disabled(layer.filters.isEmpty)
-        Button("Filters.Replay") { state.update { $0.runFilters("replayFilters", on: layer.id) } }
-            .disabled(state.composition.savedFilters.isEmpty || state.composition.isLocked(layer))
-        Button("Filters.Batch") { state.update { $0.runFilters("batchFilters", on: layer.id) } }
-            .disabled(layer.filters.isEmpty || state.composition.layers.count < 2)
-        Button("LayerFilters.ApplyAll", systemImage: "square.and.arrow.down.on.square") {
-            state.applyFilters(of: layer.id)
+        Section {
+            Button("Filters.AutoNoise", systemImage: "wand.and.stars") { state.update { $0.runFilters("autoNoise", on: layer.id) } }
+                .disabled(state.composition.isLocked(layer))
+            Button("Filters.SaveAction", systemImage: "tray.and.arrow.down") { state.update { $0.runFilters("saveFilters", on: layer.id) } }
+                .disabled(layer.filters.isEmpty)
+            Button("Filters.Replay", systemImage: "arrow.counterclockwise") { state.update { $0.runFilters("replayFilters", on: layer.id) } }
+                .disabled(state.composition.savedFilters.isEmpty || state.composition.isLocked(layer))
+            Button("Filters.Batch", systemImage: "square.stack.3d.up") { state.update { $0.runFilters("batchFilters", on: layer.id) } }
+                .disabled(layer.filters.isEmpty || state.composition.layers.count < 2)
         }
-        .disabled(!layer.hasActiveFilters || layer.isLocked)
-        Button("LayerFilters.RemoveAll", systemImage: "trash", role: .destructive) {
-            state.updateActiveLayer { layer in
-                layer.filters = []
-                layer.filterMask = nil
+        Section {
+            Button("LayerFilters.ApplyAll", systemImage: "square.and.arrow.down.on.square") {
+                state.applyFilters(of: layer.id)
             }
-            state.isEditingFilterMask = false
+            .disabled(!layer.hasActiveFilters || layer.isLocked)
+            Button("LayerFilters.RemoveAll", systemImage: "trash", role: .destructive) {
+                state.updateActiveLayer { layer in
+                    layer.filters = []
+                    layer.filterMask = nil
+                }
+                state.isEditingFilterMask = false
+            }
         }
+    }
+}
+
+private struct PrecisionSourceSection: View {
+    let layer: Layer
+    let source: PrecisionRaster
+    @Bindable var state: EditorState
+    @State private var exposure = 0.0
+    @State private var gains: [Double] = [0, 0, 0, 0]
+
+    var body: some View {
+        let locked = state.composition.isLocked(layer) || state.isBusy
+        Section {
+            LabeledSlider(
+                label: "Adjust.Exposure",
+                value: $exposure,
+                range: -8...8,
+                valueText: String(format: "%+.1f EV", exposure)
+            )
+            .onEditingChanged { editing in
+                if !editing { state.setSamples(layer, exposure: (exposure * 10).rounded() / 10) }
+            }
+            .disabled(locked)
+            ForEach(source.components.indices, id: \.self) { index in
+                LabeledSlider(
+                    title: Text(verbatim: source.components[index]),
+                    value: Binding(
+                        get: { gains.indices.contains(index) ? gains[index] : 0 },
+                        set: { if gains.indices.contains(index) { gains[index] = $0 } }
+                    ),
+                    range: -8...8,
+                    valueText: String(format: "%+.1f", gains.indices.contains(index) ? gains[index] : 0)
+                )
+                .onEditingChanged { editing in
+                    if !editing, gains.indices.contains(index) {
+                        state.setSamples(layer, channel: index, value: (gains[index] * 10).rounded() / 10)
+                    }
+                }
+                .disabled(locked)
+            }
+            Button("Adjust.Reset", systemImage: "arrow.counterclockwise") {
+                state.adjustSamples(layer, reset: true)
+            }
+            .disabled(locked || (source.exposure == 0 && source.gains.allSatisfy { $0 == 0 }))
+        } header: {
+            Text(verbatim: source.label)
+        }
+        .onAppear { sync() }
+        .onChange(of: layer.image.id) { _, _ in sync() }
+    }
+
+    private func sync() {
+        exposure = source.exposure
+        gains = source.gains
+    }
+}
+
+private struct RawSourceSection: View {
+    let layer: Layer
+    let raw: LayerImage.RawSource
+    @Bindable var state: EditorState
+    @State private var exposure = 0.0
+    @State private var temperature = 5500.0
+
+    var body: some View {
+        let locked = state.composition.isLocked(layer) || state.isBusy
+        Section("Filters.RAW") {
+            LabeledSlider(
+                label: "Adjust.Exposure",
+                value: $exposure,
+                range: -5...5,
+                valueText: String(format: "%+.1f EV", exposure)
+            )
+            .onEditingChanged { editing in
+                if !editing { state.setRaw(layer, exposure: Float((exposure * 10).rounded() / 10)) }
+            }
+            .disabled(locked)
+            LabeledSlider(
+                label: "Adjust.Temperature",
+                value: $temperature,
+                range: 2000...10000,
+                valueText: String(format: "%.0f K", temperature)
+            )
+            .onEditingChanged { editing in
+                if !editing { state.setRaw(layer, temperature: Float((temperature / 50).rounded() * 50)) }
+            }
+            .disabled(locked)
+            Button("Adjust.Reset", systemImage: "arrow.counterclockwise") {
+                state.developRaw(layer, reset: true)
+            }
+            .disabled(locked || (raw.exposure == 0 && raw.temperature == nil))
+        }
+        .onAppear { sync() }
+        .onChange(of: raw) { _, _ in sync() }
+    }
+
+    private func sync() {
+        exposure = Double(raw.exposure)
+        temperature = Double(raw.temperature ?? 5500)
     }
 }
 
