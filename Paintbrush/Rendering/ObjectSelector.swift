@@ -35,7 +35,7 @@ package enum ObjectSelector {
         do {
             try handler.perform([request])
         } catch {
-            throw Failure.unavailable
+            return try foreground(in: composition, at: point)
         }
         guard let observation = request.results?.first, !observation.allInstances.isEmpty else {
             throw Failure.nothingFound
@@ -58,6 +58,59 @@ package enum ObjectSelector {
               )
         else { throw Failure.nothingFound }
         return mask
+    }
+
+    private static func foreground(in composition: Composition, at point: CGPoint?) throws -> SelectionMask {
+        let image = CompositionRenderer.thumbnail(composition, maxPixelSize: 1024)
+        guard let pixels = Bitmap.pixels(of: image) else { throw Failure.unavailable }
+        let w = pixels.width, h = pixels.height
+        let border = Array(0..<w) + Array((w * (h - 1))..<(w * h))
+            + (0..<h).flatMap { [$0 * w, $0 * w + w - 1] }
+        var counts = [Int: Int]()
+        var sample = 0, highest = 0
+        for i in border {
+            let bin = (0..<4).reduce(0) { $0 * 8 + Int(pixels.bytes[i * 4 + $1] >> 5) }
+            counts[bin, default: 0] += 1
+            if counts[bin]! > highest { highest = counts[bin]!; sample = i }
+        }
+        var mask = [UInt8](repeating: 255, count: w * h)
+        var queue = [Int]()
+        func flood(_ seeds: [Int], value: UInt8) {
+            queue.removeAll(keepingCapacity: true)
+            func visit(_ index: Int) {
+                guard mask[index] != value else { return }
+                if value == 0 {
+                    for c in 0..<4 where abs(Int(pixels.bytes[4 * index + c]) - Int(pixels.bytes[4 * sample + c])) > 38 { return }
+                }
+                mask[index] = value
+                queue.append(index)
+            }
+            for seed in seeds { visit(seed) }
+            var cursor = 0
+            while cursor < queue.count {
+                let i = queue[cursor]
+                cursor += 1
+                if i % w > 0 { visit(i - 1) }
+                if i % w < w - 1 { visit(i + 1) }
+                if i >= w { visit(i - w) }
+                if i + w < w * h { visit(i + w) }
+            }
+        }
+        flood(border, value: 0)
+        if let point {
+            guard composition.canvasRect.contains(point) else { throw Failure.notHere }
+            let x = min(w - 1, Int(point.x * Double(w) / composition.size.width))
+            let y = min(h - 1, Int(point.y * Double(h) / composition.size.height))
+            guard mask[y * w + x] != 0 else { throw Failure.notHere }
+            mask = mask.map { $0 == 0 ? 128 : 0 }
+            flood([y * w + x], value: 128)
+            mask = [UInt8](repeating: 0, count: w * h)
+            for index in queue { mask[index] = 255 }
+        }
+        guard let bytes = scale(mask, width: w, height: h, to: composition.size),
+              let result = SelectionMask(bytes: bytes, width: Int(composition.size.width), height: Int(composition.size.height))
+        else { throw Failure.nothingFound }
+        return result
     }
 
     /// Every object in one layer, seen on its own: fully opaque, unmasked

@@ -244,7 +244,7 @@ public sealed partial class MainWindow
                 var box = Box(start, end);
                 _ = SelectArea(new JsonObject
                 {
-                    ["shape"] = moved || selectionKind is "magic" or "colorRange" ? selectionKind : "none",
+                    ["shape"] = moved || selectionKind is "magic" or "object" or "colorRange" ? selectionKind : "none",
                     ["rect"] = new JsonArray(box.X, box.Y, box.Width, box.Height), ["mode"] = selectionMode,
                     ["x"] = end.X, ["y"] = end.Y, ["contiguous"] = contiguous, ["tolerance"] = tolerance,
                     ["color"] = ColorArray(color), ["radius"] = radius,

@@ -516,7 +516,7 @@ class SelectTool {
   }
 
   options() {
-    return choice("kind", "Tool.Select", [["rectangle", "Select.Rectangle"], ["ellipse", "Select.Ellipse"], ["lasso", "Select.Lasso"], ["magnetic", "Select.Magnetic"], ["magic", "Select.Magic"]], this.kind)
+    return choice("kind", "Tool.Select", [["rectangle", "Select.Rectangle"], ["ellipse", "Select.Ellipse"], ["lasso", "Select.Lasso"], ["magnetic", "Select.Magnetic"], ["magic", "Select.Magic"], ["object", "Select.Object"]], this.kind)
       + choice("mode", "Select.Mode", [["replace", "Select.Mode.Replace"], ["add", "Select.Mode.Add"], ["subtract", "Select.Mode.Subtract"], ["intersect", "Select.Mode.Intersect"]], this.mode)
       + (this.kind === "magic"
         ? slider("tolerance", "Options.Tolerance", 0, 100, Math.round(this.tolerance * 100), "%") + toggle("contiguous", "Select.Contiguous", this.contiguous)
@@ -546,6 +546,7 @@ class SelectTool {
     const modifications = [["feather", "Select.Feather"], ["expand", "Select.Expand"], ["contract", "Select.Contract"], ["smooth", "Select.Smooth"], ["border", "Select.Border"]];
     return [
       { label: t("Select.All"), action: () => window.selectArea({ shape: "all" }) },
+      { label: t("Select.Subject"), action: () => window.selectArea({ shape: "subject", mode: this.mode }) },
       { label: t("Channels.Save"), disabled: !has, action: async () => {
         const name = await window.ask({ title: t("Channels.Save"), placeholder: "α" });
         if (name != null) await window.edit("layers", { action: "saveChannel", name });
@@ -610,8 +611,8 @@ class SelectTool {
     const window = this.tools.window;
     window.draft();
     const a = points[0], b = points.at(-1), lasso = this.kind === "lasso" || this.kind === "magnetic";
-    if (this.kind === "magic") {
-      window.selectArea({ shape: "magic", x: a.x, y: a.y, tolerance: this.tolerance, contiguous: this.contiguous, mode: this.drawMode });
+    if (this.kind === "magic" || this.kind === "object") {
+      window.selectArea({ shape: this.kind, x: a.x, y: a.y, tolerance: this.tolerance, contiguous: this.contiguous, mode: this.drawMode });
     } else if (isTap(window, a, b) && !lasso || points.length < 3 && lasso) {
       if (this.drawMode === "replace") window.selectArea({ shape: "none" });
     } else if (lasso) {

@@ -330,7 +330,16 @@ final class Bridge {
         case "select":
             let documentID = try id(request)
             let composition = try document(request)
-            selections[documentID] = Arranging.select(request, in: composition, current: selections[documentID])
+            if let shape = request["shape"] as? String, shape == "object" || shape == "subject" {
+                let point = shape == "object" ? CGPoint(x: request["x"] as? Double ?? 0, y: request["y"] as? Double ?? 0) : nil
+                let made = Selection(shape: .mask(try ObjectSelector.select(in: composition, at: point)))
+                let mode = SelectionMode(rawValue: request["mode"] as? String ?? "") ?? .replace
+                if let current = selections[documentID] {
+                    selections[documentID] = current.combined(with: made, mode: mode, canvasSize: composition.size)
+                } else { selections[documentID] = made }
+            } else {
+                selections[documentID] = Arranging.select(request, in: composition, current: selections[documentID])
+            }
             return describe(documentID)
 
         #if os(Windows)

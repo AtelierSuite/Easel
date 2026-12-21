@@ -61,7 +61,7 @@ public sealed partial class MainWindow
         Add(new TextBlock { Text = Loc.T(ToolLabel(tool)), FontSize = 18 });
         if (tool == "select")
         {
-            Choice("Tool.Select", "Select", "rectangle ellipse lasso magnetic magic colorRange", selectionKind, x => selectionKind = x);
+            Choice("Tool.Select", "Select", "rectangle ellipse lasso magnetic magic object colorRange", selectionKind, x => selectionKind = x);
             Choice("Select.Mode", "Select.Mode", "replace add subtract intersect", selectionMode, x => selectionMode = x);
             Add(new TextBlock { Text = Loc.T("Channels.Title") });
             foreach (var id in new[] { "red", "green", "blue", "alpha" })

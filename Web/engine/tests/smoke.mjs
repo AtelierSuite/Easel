@@ -683,6 +683,18 @@ await test("saved channels survive archive, resize, delete and undo", () => {
   for (const id of [doc, copy.doc]) call({ op: "close", doc: id });
 });
 
+await test("foreground selection, layer mask and editable image trace", () => {
+  const { doc, rows } = call({ op: "new", width: 64, height: 64 }).response;
+  const layer = rows[0].id;
+  call({ op: "stroke", doc, layer, kind: "paint", color: [0, 0, 0, 1], points: [24, 32, 1, 40, 32, 1], size: 22 });
+  assert.ok(call({ op: "select", doc, shape: "subject" }).response.selection);
+  assert.ok(call({ op: "select", doc, shape: "object", x: 32, y: 32 }).response.selection);
+  assert.equal(call({ op: "layers", doc, layer, action: "removeBackground" }).response.rows[0].masked, true);
+  const result = call({ op: "layers", doc, layer, action: "trace", colors: 2 }).response;
+  assert.ok(call({ op: "paths", doc, layer: result.added }).response.paths.length);
+  call({ op: "close", doc });
+});
+
 for (const path of process.argv.slice(2)) {
   await test(`opens ${basename(path)}`, async () => {
     const bytes = new Uint8Array(await readFile(path));

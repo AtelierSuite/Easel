@@ -82,6 +82,9 @@ public sealed partial class MainWindow
             case "copy": _ = CopyPicture(cut: false); break;
             case "paste": _ = Paste(); break;
             case "clear": _ = Edit("clear", new JsonObject()); break;
+            case "subject": _ = SelectArea(new JsonObject { ["shape"] = "subject", ["mode"] = selectionMode }); break;
+            case "removeBackground": LayerAction("removeBackground"); break;
+            case "trace": _ = TraceImage(); break;
             case "selectAll": _ = SelectArea(new JsonObject { ["shape"] = "all" }); break;
             case "deselect": _ = SelectArea(new JsonObject { ["shape"] = "none" }); break;
             case "invertSelection": _ = SelectArea(new JsonObject { ["shape"] = "invert" }); break;
@@ -264,6 +267,13 @@ public sealed partial class MainWindow
         if (await dialog.ShowAsync() != ContentDialogResult.Primary || !double.IsFinite(width.Value) || !double.IsFinite(height.Value)) return;
         var fill = transparent.IsChecked == true ? new JsonArray(0, 0, 0, 0) : new JsonArray(1, 1, 1, 1);
         await ConfirmDiscard(() => Load(() => engine.Call("new", new JsonObject { ["width"] = width.Value, ["height"] = height.Value, ["fill"] = fill }), Loc.T("Export.DefaultName"), null));
+    }
+
+    async Task TraceImage()
+    {
+        var colors = new NumberBox { Header = Loc.T("Trace.Colors %lld", "1–32"), Minimum = 1, Maximum = 32, Value = 8 };
+        if (await Confirm(Loc.T("Trace.Title"), colors, Loc.T("Common.OK")) && double.IsFinite(colors.Value))
+            LayerAction("trace", new JsonObject { ["colors"] = (int)colors.Value });
     }
 
     async Task ImageSize(bool resizeCanvas = false)

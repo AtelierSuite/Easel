@@ -581,6 +581,13 @@ export class LayersInspector {
         ? { label: t("Layers.ReleaseClipping"), action: () => this.layers({ ...at, action: "clip", clipped: false }, { select: false }) }
         : { label: t("Layers.ClipToBelow"), disabled: !row.canClip, action: () => this.layers({ ...at, action: "clip", clipped: true }, { select: false }) },
     ];
+    if (row.type !== "adjustment" && !row.locked) {
+      items.push({ label: t("Trace.Title"), action: async () => {
+        const value = await this.window.ask({ title: t("Trace.Title"), type: "number", value: "8", placeholder: "1–32" });
+        if (value && Number.isInteger(+value) && +value >= 1 && +value <= 32) this.layers({ ...at, action: "trace", colors: +value });
+      } });
+      if (!row.masked) items.push({ label: t("Mask.RemoveBackground"), action: () => this.layers({ ...at, action: "removeBackground" }) });
+    }
     if (["text", "vector", "smart"].includes(row.type)) items.push({ label: t("Layers.Rasterize"), action: () => this.layers({ ...at, action: "rasterize" }, { select: false }) });
     items.push({ separator: true }, { label: t("Groups.Group"), action: () => this.layers({ ...at, action: "group" }) });
     if (this.info.groups.length) {

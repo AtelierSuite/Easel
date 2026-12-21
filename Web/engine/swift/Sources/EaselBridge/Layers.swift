@@ -11,6 +11,22 @@ enum LayerActions {
         let id = (request["layer"] as? String).flatMap(UUID.init(uuidString:))
         let group = (request["group"] as? String).flatMap(UUID.init(uuidString:))
         switch request["action"] as? String {
+        case "removeBackground":
+            let layer = try unlocked(id, in: composition)
+            guard !layer.isAdjustment, layer.mask == nil else { throw ObjectSelector.Failure.notHere }
+            let mask = try ObjectSelector.subjects(of: layer, in: composition)
+            let size = composition.size
+            composition[layer.id]?.mask = LayerMask.revealing(Selection(shape: .mask(mask)), of: layer, canvasSize: size)
+        case "trace":
+            let layer = try unlocked(id, in: composition)
+            guard !layer.isAdjustment else { return nil }
+            let image = layer.rasterized(in: composition.size).image.cgImage
+            let paths = ImageTracer.trace(image, colors: min(32, max(1, request["colors"] as? Int ?? 8)))
+            guard !paths.isEmpty else { throw ObjectSelector.Failure.nothingFound }
+            let traced = Layer.vector(paths, name: String(localized: "Trace.LayerName \(layer.name)"))
+            composition.insert(traced, above: layer.id)
+            composition[layer.id]?.isVisible = false
+            return traced.id
         case "saveChannel":
             if let selection { composition.saveChannel(selection, name: request["name"] as? String ?? "") }
         case "deleteChannel":
