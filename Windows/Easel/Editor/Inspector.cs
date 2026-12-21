@@ -80,6 +80,7 @@ public sealed class Inspector : Grid
             } : null;
             if (icon == null) item.Text = Loc.T(key);
             else item.Icon = new FontIcon { Glyph = icon, FontSize = 16 };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(item, "Panel-" + id);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, Loc.T(key));
             ToolTipService.SetToolTip(item, Loc.T(key));
             tabs.Items.Add(item);
@@ -97,11 +98,7 @@ public sealed class Inspector : Grid
             "adjustments" => adjustments,
             "filters" or "effects" => styles,
             "text" => text,
-            _ => new TextBlock
-            {
-                Text = Loc.T("Windows.Inspector.NotYet"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(16),
-                Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
-            },
+            _ => null,
         };
         Refresh();
     }
@@ -109,6 +106,7 @@ public sealed class Inspector : Grid
     /// Shows the document as the engine last described it.
     public void Refresh()
     {
+        if (Current == Page.Document) { content.Child = owner.DocumentPanel(shown[Current]); return; }
         var wantsText = owner.SelectedRow?.Type == "text";
         var hasText = tabs.Items.Any(i => (string)i.Tag == "text");
         if (Current == Page.Format && wantsText != hasText)

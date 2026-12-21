@@ -55,6 +55,7 @@ public sealed class StylesPanel : Grid
                     Change(new JsonObject { ["kind"] = (string)choice.Tag, ["effect"] = showEffects });
             };
             items.Children.Add(add);
+            if (!effects) owner.FilterControls(items, data);
             int index = 0;
             foreach (var item in data[effects ? "effects" : "filters"]!.AsArray().OfType<JsonObject>())
             {
@@ -162,6 +163,7 @@ public sealed class StylesPanel : Grid
             box.TextChanged += (_, _) => save.IsEnabled = box.Text != initial && (!multiline || box.Text.Length > 0);
             save.Click += (_, _) => Set(key, box.Text);
             items.Children.Add(box);
+            if (multiline) owner.RunControls(items, box);
             items.Children.Add(save);
         }
         void Choice(string key, string label, string[] ids, string[] names)

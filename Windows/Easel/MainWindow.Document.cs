@@ -44,7 +44,7 @@ public sealed partial class MainWindow
     public string? Selected { get; private set; }
     public LayerRow? SelectedRow => Rows.FirstOrDefault(r => r.Id == Selected);
     string? maskTarget;
-    public bool EditingMask => SelectedRow is { Masked: true } row && (row.Type == "adjustment" || row.Id == maskTarget);
+    public bool EditingMask => EditingFilters || SelectedRow is { Masked: true } row && (row.Type == "adjustment" || row.Id == maskTarget);
     public int LayerCount => Info?.GetProperty("layerCount").GetInt32() ?? 0;
     public bool CanDelete(LayerRow? row) => row != null && (row.IsGroup
         ? Info!.Value.GetProperty("groups").EnumerateArray().Any(g => g.GetProperty("id").GetString() == row.Id && g.GetProperty("layerCount").GetInt32() < LayerCount)
@@ -52,6 +52,7 @@ public sealed partial class MainWindow
 
     public void TargetMask(string id, bool mask)
     {
+        filterTarget = null;
         maskTarget = mask ? id : null;
         if (Selected != id) Select(id, mask);
         else inspector.Refresh();
@@ -73,6 +74,7 @@ public sealed partial class MainWindow
             case "save": _ = Save(); break;
             case "saveAs": _ = SaveParentAs(); break;
             case "revert": if (documentPath != null) _ = Revert(documentPath); break;
+            case "relink": _ = Relink(); break;
             case "import": _ = ImportImage(); break;
             case "exit": Close(); break;
             case "undo": case "redo": _ = Edit(command, new JsonObject(), all: true); break;
@@ -573,6 +575,7 @@ public sealed partial class MainWindow
         {
             var rows = Rows;
             if (!rows.Any(r => r.Id == Selected)) Selected = (rows.LastOrDefault(r => !r.IsGroup) ?? rows.FirstOrDefault())?.Id;
+            if (filterTarget != Selected || CurrentLayer is not { ValueKind: JsonValueKind.Object } target || !target.TryGetProperty("filterMask", out var hasFilter) || !hasFilter.GetBoolean()) filterTarget = null;
             if (maskTarget != Selected || SelectedRow?.Masked != true) maskTarget = null;
             canvas.SetSelection(info.TryGetProperty("selection", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() : null);
         }
@@ -587,6 +590,7 @@ public sealed partial class MainWindow
     {
         if (Selected == id) return;
         Selected = id;
+        filterTarget = null;
         maskTarget = mask ? id : null;
         ShowUndo();
         RefreshHandles();
@@ -611,9 +615,18 @@ public sealed partial class MainWindow
         parameters["doc"] = id;
         if (EditingMask)
         {
-            if (op is "stroke" or "fill" or "gradient") parameters["mask"] = true;
+            if (op == "withSelection" && parameters["action"]?.ToString() is "cut" or "fill" or "surroundings")
+            {
+                await Alert(Loc.T("Error.MaskTool"));
+                return false;
+            }
+            if (op is "stroke" or "fill" or "gradient")
+            {
+                parameters["mask"] = true;
+                parameters["filterMask"] = EditingFilters;
+            }
             if (op == "clear" && HasSelection)
-                return await Edit("layers", new JsonObject { ["action"] = "maskSelection", ["reveal"] = false }, all: true);
+                return await Edit("layers", new JsonObject { ["action"] = "maskSelection", ["filterMask"] = EditingFilters, ["reveal"] = false }, all: true);
         }
         if (!parameters.ContainsKey("layer") && Selected != null) parameters["layer"] = Selected;
         try

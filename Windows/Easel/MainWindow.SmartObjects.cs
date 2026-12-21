@@ -73,7 +73,8 @@ public sealed partial class MainWindow
         documentName = name;
         documentPath = path;
         dirty = edited;
-        maskTarget = null;
+        filterTarget = maskTarget = null;
+        cloneSource = null;
         thumbnailCache.Clear();
         Info = info;
         Selected = selected ?? Rows.LastOrDefault(r => !r.IsGroup)?.Id;

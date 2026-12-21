@@ -165,7 +165,7 @@ public sealed partial class MainWindow : Window
             Command("Layers.NewLayer", "newLayer", "Ctrl+Shift+N", Ctrl | Shift, VirtualKey.N), adjustment,
             Command("Layers.Duplicate", "duplicate", "Ctrl+J", Ctrl, VirtualKey.J), LayerCommand("Layers.Delete", "deleteLayer"), Line(),
             Command("Layers.MergeDown", "mergeDown", "Ctrl+E", Ctrl, VirtualKey.E), Command("Groups.Group", "group", "Ctrl+G", Ctrl, VirtualKey.G),
-            LayerCommand("Layers.Rasterize", "rasterize"), Line(),
+            LayerCommand("Windows.Relink", "relink"), LayerCommand("Layers.Rasterize", "rasterize"), Line(),
             LayerCommand("Mask.Add", "addMask"), LayerCommand("Mask.Apply", "applyMask"), LayerCommand("Mask.Invert", "invertMask"), LayerCommand("Mask.Delete", "deleteMask"), Line(),
             Command("Layers.MoveUp", "moveUp", "Ctrl+]"), Command("Layers.MoveDown", "moveDown", "Ctrl+["),
             Command("Layers.SelectAbove", "selectAbove", "Alt+]"), Command("Layers.SelectBelow", "selectBelow", "Alt+["), Line(),
@@ -397,6 +397,8 @@ public sealed partial class MainWindow : Window
         UndoButton.IsEnabled = undoItem.IsEnabled = canUndo;
         RedoButton.IsEnabled = redoItem.IsEnabled = canRedo;
         var row = SelectedRow;
+        layerCommands["relink"].IsEnabled = CurrentLayer is { ValueKind: System.Text.Json.JsonValueKind.Object } selected &&
+            selected.TryGetProperty("missingLink", out var link) && link.ValueKind == System.Text.Json.JsonValueKind.String;
         layerCommands["deleteLayer"].IsEnabled = CanDelete(row);
         layerCommands["rasterize"].IsEnabled = row is { Type: "text" or "vector" or "smart", GroupLocked: false };
         layerCommands["addMask"].IsEnabled = row is { IsGroup: false, GroupLocked: false, Masked: false };
