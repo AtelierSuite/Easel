@@ -14,6 +14,7 @@ package final class LayerImage: Sendable {
         package var data: Data
         package var exposure: Float
         package var temperature: Float?
+        package var usesBayerDNG: Bool?
 
         package init(data: Data, exposure: Float = 0, temperature: Float? = nil) {
             self.data = data

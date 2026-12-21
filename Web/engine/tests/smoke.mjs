@@ -1,3 +1,4 @@
+import { sensor } from "./dng.mjs";
 import { mappedPDF, pdfObjects, typePDF } from "./pdf.mjs";
 // Smoke tests for the engine, in Node: makes, renders, saves and reopens
 // documents. Pass paths to .psd, .pxd, .png or .jpg files to open them too.
@@ -872,6 +873,48 @@ await test("refinement previews preserve selection and produce an undoable layer
   assert.equal(call({ op: "undo", doc }).response.layerCount, 1);
   assert.ok(call({ op: "layers", action: "refineMask", doc, layer, radius: 2 }).response.rows[0].masked);
   assert.ok(!call({ op: "undo", doc }).response.rows[0].masked);
+});
+
+await test("DNG tiles, packed rows, compression and orientation match reference pixels", () => {
+  function develop(data) {
+    const { doc, rows, width, height } = call({ op: "open", name: "photo.dng" }, data).response;
+    assert.ok(rows[0].raw);
+    const render = () => Buffer.from(call({ op: "render", doc }).payload);
+    const original = render();
+    for (const action of ["rawBrighter", "rawReset"]) call({ op: "layers", doc, layer: rows[0].id, action });
+    assert.deepEqual(render(), original);
+    call({ op: "close", doc });
+    return { original, width, height };
+  }
+  const reference = develop(sensor({ white: 1023 }));
+  for (const options of [
+    { depth: 10 }, { depth: 12, preview: true, tiled: true }, { depth: 14, big: true },
+    { big: true, tiled: true, compression: 8, predictor: 2 }, { compression: 32946, predictor: 2 },
+    { compression: 8, preview: true, tiled: true, depth: 12 },
+  ]) assert.deepEqual(develop(sensor({ ...options, white: 1023 })), reference);
+  for (let orientation = 1; orientation <= 8; orientation++) {
+    const result = develop(sensor({ white: 1023, orientation, crop: [2, 3, 13, 8], preview: true }));
+    assert.deepEqual([result.width, result.height], orientation >= 5 ? [8, 13] : [13, 8]);
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 13; x++) {
+      const [u, v] = [[x,y],[12-x,y],[12-x,7-y],[x,7-y],[y,x],[7-y,x],[7-y,12-x],[y,12-x]][orientation-1];
+      assert.deepEqual(pixel(result.original, result.width, u, v), pixel(reference.original, 19, x + 2, y + 3));
+    }
+  }
+  const samples = [0, 1, 2, 3, 4095, 4094, 3000, 127, 511, 255, 88, 16, 1000, 2120, 333, 1500];
+  for (const [depth, hex] of [
+    [12, "ffd8ffc4001800010003010000000000000000000000000a0b0c0109ffc3000b0c0004000401001100ffda0008010000060000afff00bbb7ff00e7fe77115051ff0080000fca83de99954a84aa40ffd9"],
+    [16, "ffd8ffc4001900010100030100000000000000000000000b010a0c0910ffc3000b100004000401001100ffda0008010000060000f5b77ffdff00b3b82a0d1ff000c07d507bd2cab8a82a90ffd9"],
+  ]) {
+    const settings = { width: 4, height: 4, depth, white: 4095 };
+    const compressed = sensor({ ...settings, compression: 7, jpeg: Buffer.from(hex, "hex") });
+    assert.deepEqual(develop(compressed), develop(sensor({ ...settings, samples })));
+    compressed[compressed.length - 1] = 0;
+    assert.equal(engine.call({ op: "open", name: "broken.dng" }, compressed).response.ok, false);
+  }
+  for (const data of [sensor({ crop: [3, 4, 19, 17] }), sensor({ active: [1, 0, 100, 18] }),
+    sensor({ compression: 8, tiled: true }).subarray(0, -1), sensor({ compression: 7, jpeg: Buffer.from("ffd8ffc30000", "hex") })]) {
+    assert.equal(engine.call({ op: "open", name: "broken.dng" }, data).response.ok, false);
+  }
 });
 
 await test("16-bit Bayer development keeps source samples through ZIP and reset", () => {
