@@ -11,6 +11,14 @@ enum LayerActions {
         let id = (request["layer"] as? String).flatMap(UUID.init(uuidString:))
         let group = (request["group"] as? String).flatMap(UUID.init(uuidString:))
         switch request["action"] as? String {
+        case "precisionAdjust", "precisionReset":
+            let layer = try unlocked(id, in: composition)
+            guard let source = layer.image.precision,
+                  let image = source.adjusting(width: layer.image.width, height: layer.image.height,
+                                               delta: request["delta"] as? Double ?? 0, channel: request["channel"] as? Int,
+                                               reset: request["action"] as? String == "precisionReset")
+            else { throw PSDReader.Failure.unsupported }
+            composition[layer.id]?.image = image
         case "rawDarker", "rawBrighter", "rawCooler", "rawWarmer", "rawReset":
             let layer = try unlocked(id, in: composition)
             guard var settings = layer.image.rawSource else { throw BayerDNG.Failure.unsupported }

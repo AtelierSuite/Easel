@@ -84,6 +84,6 @@ extension Composition {
 
 private extension Layer {
     var canResample: Bool {
-        text == nil && vector == nil && adjustment == nil && smartObject == nil && missingLink == nil && image.rawSource == nil
+        text == nil && vector == nil && adjustment == nil && smartObject == nil && missingLink == nil && image.rawSource == nil && image.precision == nil
     }
 }

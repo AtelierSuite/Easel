@@ -9,6 +9,45 @@ import Testing
 struct PSDWriterTests {
     private let size = CGSize(width: 20, height: 10)
 
+    @Test(arguments: [16, 32], [false, true])
+    func sourcePrecisionSurvivesExposureArchiveAndLayeredExport(depth: Int, large: Bool) throws {
+        var file = PSDBinaryWriter(isLarge: large)
+        file.ascii("8BPS")
+        file.uint16(large ? 2 : 1)
+        file.zeros(6)
+        file.uint16(4)
+        file.uint32(1)
+        file.uint32(2)
+        file.uint16(depth)
+        file.uint16(3)
+        file.zeros(8)
+        file.length(0)
+        file.uint16(0)
+        for _ in 0..<3 {
+            if depth == 16 { file.bytes([0x41, 1, 0x41, 2]) }
+            else { file.bytes([0x40, 0x40, 0, 0, 0xbe, 0x80, 0, 0]) }
+        }
+        if depth == 16 { file.bytes([255, 255, 128, 1]) }
+        else { file.bytes([0x3f, 128, 0, 0, 0x3f, 0, 0, 0]) }
+        var document = try PSDReader.composition(from: Data(file.data))
+        let source = try #require(document.layers[0].image.precision)
+        let adjusted = try #require(source.adjusting(width: 2, height: 1, delta: 1, channel: 0))
+        document.layers[0].image = adjusted
+        let copy = try CompositionArchive.composition(fromZip: CompositionArchive.zipped(document))
+        #expect(copy.layers[0].image.precision?.gains.first == 1)
+        let exported = try PSDWriter.data(for: copy, large: large)
+        #expect(exported[23] == UInt8(depth))
+        #expect(exported[25] == 3)
+        let reopened = try PSDReader.composition(from: exported)
+        let after = try #require(reopened.layers[0].image.precision)
+        #expect(after.planes[1] == source.planes[1])
+        #expect(after.planes[3] == source.planes[3])
+        if depth == 16 { #expect(after.planes[0] == Data([0x82, 2, 0x82, 4])) }
+        else { #expect(after.planes[0] == Data([0x40, 0xc0, 0, 0, 0xbf, 0, 0, 0])) }
+        let reset = try #require(adjusted.precision?.adjusting(width: 2, height: 1, delta: 0, reset: true))
+        #expect(reset.precision?.planes == source.planes)
+    }
+
     @Test(arguments: [false, true], [false, true])
     func flattenedSpotDoesNotReplaceTransparency(large: Bool, hasAlpha: Bool) throws {
         var file = PSDBinaryWriter(isLarge: large)

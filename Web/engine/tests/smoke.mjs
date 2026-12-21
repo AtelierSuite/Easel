@@ -898,6 +898,73 @@ await test("foreground selection, layer mask and editable image trace", () => {
   call({ op: "close", doc });
 });
 
+await test("exposure and per-channel edits retain native depth, grayscale and CMYK in merged and layer data", () => {
+  for (const [mode, depth] of [[1, 16], [1, 32], [3, 16], [3, 32], [4, 8], [4, 16]]) {
+    const stride = depth / 8;
+    const input = Buffer.alloc(40 + 2 * mode * stride);
+    input.write("8BPS");
+    input.writeUInt16BE(1, 4);
+    input.writeUInt16BE(mode, 12);
+    input.writeUInt32BE(1, 14);
+    input.writeUInt32BE(2, 18);
+    input.writeUInt16BE(depth, 22);
+    input.writeUInt16BE(mode, 24);
+    for (let i = 0; i < mode * 2; i++) {
+      if (depth === 32) input.writeFloatBE(i % 2 ? -0.25 : 3.125, 40 + i * 4);
+      else if (depth === 16) input.writeUInt16BE((mode === 4 ? 0xe123 : 0x4123) + i, 40 + i * 2);
+      else input[40 + i] = 220 + i;
+    }
+    const { doc, rows } = call({ op: "open", name: "samples.psd" }, input).response;
+    const layer = rows[0].id;
+    assert.equal(rows[0].components.length, mode);
+    const change = { op: "layers", doc, action: "precisionAdjust", layer };
+    assert.equal(call({ ...change, delta: -1 }).response.rows[0].exposure, -1);
+    assert.equal(call({ op: "undo", doc }).response.rows[0].exposure, 0);
+    call({ ...change, delta: 1, channel: 0 });
+    const archive = call({ op: "export", doc, format: "easel" }).payload;
+    const copy = call({ op: "open", name: "samples.easel.zip" }, archive).response;
+    assert.equal(copy.rows[0].gains[0], 1);
+    const check = (bytes, edited) => {
+      const file = Buffer.from(bytes);
+      assert.equal(file.readUInt16BE(22), depth);
+      assert.equal(file.readUInt16BE(24), mode);
+      const end = file.length - (mode + 1) * 2 * stride;
+      assert.equal(file.readUInt16BE(end - 2), 0);
+      for (let i = 0; i < mode * 2; i++) {
+        const read = (buffer, at) => depth === 32 ? buffer.readFloatBE(at) : buffer.readUIntBE(at, stride);
+        const value = read(input, 40 + i * stride);
+        const max = 2 ** depth - 1;
+        const scaled = mode === 4 ? max - 2 * (max - value) : 2 * value;
+        assert.equal(read(file, end + i * stride), edited && i < 2 ? scaled : value);
+      }
+    };
+    for (const format of ["psd", "psb"]) {
+      const bytes = call({ op: "export", doc: copy.doc, format }).payload;
+      check(bytes, true);
+      const reopened = call({ op: "open", name: "again." + format }, bytes).response;
+      check(call({ op: "export", doc: reopened.doc, format }).payload, true);
+      call({ op: "close", doc: reopened.doc });
+    }
+    call({ op: "layers", doc: copy.doc, layer: copy.rows[0].id, action: "precisionReset" });
+    check(call({ op: "export", doc: copy.doc, format: "psd" }).payload, false);
+    const duplicate = call({ op: "layers", doc, layer, action: "duplicate" }).response.rows.find(row => row.id !== layer);
+    call({ ...change, layer: duplicate.id, action: "precisionReset" });
+    call({ op: "update", doc, id: duplicate.id, opacity: 0.5 });
+    const stack = call({ op: "export", doc, format: "psd" }).payload;
+    const roundTrip = call({ op: "open", name: "stack.psd" }, stack).response;
+    assert.equal(roundTrip.rows.length, 2);
+    assert.ok(roundTrip.rows.every(r => r.precision === rows[0].precision));
+    const merged = Buffer.from(stack);
+    const offset = stack.length - (mode + 1) * 2 * stride;
+    const sample = (buf, index) => depth === 32 ? buf.readFloatBE(index) : buf.readUIntBE(index, stride);
+    const base = sample(input, 40);
+    const adjusted = mode === 4 ? 2 * base - (2 ** depth - 1) : 2 * base;
+    assert.ok(Math.abs(sample(merged, offset) - (base + adjusted) / 2) <= 0.51);
+    call({ op: "close", doc: roundTrip.doc });
+    for (const id of [doc, copy.doc]) call({ op: "close", doc: id });
+  }
+});
+
 await test("a native copy retains the original 16-bit grayscale Photoshop bytes", () => {
   const input = Buffer.alloc(44);
   input.write("8BPS");

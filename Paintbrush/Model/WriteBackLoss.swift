@@ -2,9 +2,7 @@ import Foundation
 
 /// Something in a file that saving it back from Easel would lose.
 package enum WriteBackLoss: String, Sendable, CaseIterable {
-    /// 16 or 32 bits a channel, which Easel keeps as 8.
     case depth
-    /// Greys, CMYK or bitmap, which Easel keeps as RGB.
     case colorMode
     /// Alpha or spot channels beside the picture's own.
     case extraChannels

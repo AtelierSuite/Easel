@@ -21,6 +21,7 @@ package final class LayerImage: Sendable {
             self.temperature = temperature
         }
     }
+    package let precision: PrecisionRaster?
     package let rawSource: RawSource?
     package let cgImage: CGImage
     /// Tells these pixels apart from any others, for caches keyed on them.
@@ -37,7 +38,8 @@ package final class LayerImage: Sendable {
     /// Small copies made from these pixels, by what they are for and size.
     private let thumbnailCache = Mutex<[String: CGImage]>([:])
 
-    package init(_ cgImage: CGImage, isBlank: Bool = false, encoded: Data? = nil, rawSource: RawSource? = nil) {
+    package init(_ cgImage: CGImage, isBlank: Bool = false, encoded: Data? = nil, rawSource: RawSource? = nil, precision: PrecisionRaster? = nil) {
+        self.precision = precision
         self.rawSource = rawSource
         self.cgImage = cgImage
         self.isBlank = isBlank

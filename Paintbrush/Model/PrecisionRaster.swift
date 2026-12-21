@@ -1,0 +1,171 @@
+import CoreGraphics
+import Foundation
+
+package struct PrecisionRaster: Codable, Sendable {
+    let mode: Int
+    let depth: Int
+    let planes: [Data]
+    let profile: Data?
+    package var exposure = 0.0
+    package var gains = [Double](repeating: 0, count: 4)
+
+    package var label: String {
+        let model = mode == 1 ? "Gray" : mode == 4 ? "CMYK" : "RGB"
+        return "\(model) · \(depth) bit"
+    }
+
+    package var components: [String] {
+        mode == 1 ? ["Gray"] : mode == 4 ? ["C", "M", "Y", "K"] : ["R", "G", "B"]
+    }
+
+    func matches(width: Int, height: Int) -> Bool {
+        guard [1, 3, 4].contains(mode), [8, 16, 32].contains(depth), mode != 3 || depth != 8,
+              (mode...mode + 1).contains(planes.count), gains.count == 4,
+              gains.allSatisfy({ (-8...8).contains($0) }), (-8...8).contains(exposure) else { return false }
+        return planes.allSatisfy { $0.count == width * height * (depth / 8) }
+    }
+
+    func sample(_ bytes: [UInt8], _ i: Int) -> Double {
+        if depth == 8 { return Double(bytes[i]) / 255 }
+        if depth == 16 { return Double(Int(bytes[i * 2]) * 256 + Int(bytes[i * 2 + 1])) / 65535 }
+        let p = i * 4
+        let high = UInt32(bytes[p]) << 24 | UInt32(bytes[p + 1]) << 16
+        let low = UInt32(bytes[p + 2]) << 8 | UInt32(bytes[p + 3])
+        let value = Float(bitPattern: high | low)
+        return value.isFinite ? Double(value) : 0
+    }
+
+    func store(_ value: Double, in bytes: inout [UInt8], at i: Int) {
+        if depth == 32 {
+            let bits = Float(min(Double(Float.greatestFiniteMagnitude), max(-Double(Float.greatestFiniteMagnitude), value))).bitPattern
+            for j in 0..<4 { bytes[i * 4 + j] = UInt8(truncatingIfNeeded: bits >> (24 - j * 8)) }
+        } else {
+            let unit = max(0, min(1, value))
+            if depth == 8 {
+                bytes[i] = UInt8((unit * 255).rounded())
+            } else {
+                let sample = Int((unit * 65535).rounded())
+                bytes[i * 2] = UInt8(sample >> 8)
+                bytes[i * 2 + 1] = UInt8(truncatingIfNeeded: sample)
+            }
+        }
+    }
+
+    func developed() -> [[UInt8]] {
+        var result = planes.map { [UInt8]($0) }
+        let count = result[0].count / (depth / 8)
+        for c in 0..<mode where exposure != 0 || gains[c] != 0 {
+            let gain = pow(2, gains[c])
+            let light = pow(2, exposure / (depth == 32 ? 1 : 2.2) / (mode == 4 ? 2 : 1))
+            for i in 0..<count {
+                let original = sample(result[c], i)
+                let adjusted = mode == 4 ? 1 - (1 - original) * gain : original * gain
+                store(adjusted * light, in: &result[c], at: i)
+            }
+        }
+        if result.count == mode {
+            var alpha = [UInt8](repeating: 255, count: result[0].count)
+            if depth == 32 {
+                for i in 0..<count { store(1, in: &alpha, at: i) }
+            }
+            result.append(alpha)
+        }
+        return result
+    }
+
+    package func adjusting(width: Int, height: Int, delta: Double, channel: Int? = nil, reset: Bool = false) -> LayerImage? {
+        guard delta.isFinite, matches(width: width, height: height) else { return nil }
+        var next = self
+        if reset {
+            next.exposure = 0
+            next.gains = [Double](repeating: 0, count: 4)
+        } else if let channel {
+            guard (0..<mode).contains(channel) else { return nil }
+            next.gains[channel] = min(8, max(-8, gains[channel] + delta))
+        } else {
+            next.exposure = min(8, max(-8, exposure + delta))
+        }
+        guard let preview = PSDReader.preview(next, width: width, height: height) else { return nil }
+        return LayerImage(preview, precision: next)
+    }
+}
+
+struct PrecisionStack {
+    struct Entry {
+        let layer: Layer
+        let x: Int
+        let y: Int
+        let planes: [[UInt8]]
+        let mask: [UInt8]?
+    }
+
+    let format: PrecisionRaster
+    let entries: [UUID: Entry]
+
+    init?(_ composition: Composition) {
+        guard let first = composition.layers.first?.image.precision, composition.groups.isEmpty,
+              composition.channels.count + first.mode + 1 <= 56 else { return nil }
+        var layers: [UUID: Entry] = [:]
+        for layer in composition.layers {
+            let image = layer.image
+            guard let source = image.precision, source.mode == first.mode, source.depth == first.depth,
+                  source.profile == first.profile, source.matches(width: image.width, height: image.height),
+                  layer.vector == nil, layer.text == nil, layer.adjustment == nil, layer.smartObject == nil,
+                  layer.missingLink == nil, layer.filters.isEmpty, layer.effects.isEmpty,
+                  !layer.isClipped, layer.blendMode == .normal, layer.transform.rotation == 0,
+                  layer.transform.scaleX == 1, layer.transform.scaleY == 1,
+                  let left = Int32(exactly: layer.bounds.minX), let top = Int32(exactly: layer.bounds.minY),
+                  Int32(exactly: layer.bounds.maxX) != nil, Int32(exactly: layer.bounds.maxY) != nil else { return nil }
+            var mask: [UInt8]?
+            if let value = layer.mask {
+                guard value.image.size == image.size, let pixels = Bitmap.pixels(of: value.image.cgImage) else { return nil }
+                mask = stride(from: 3, to: pixels.bytes.count, by: 4).map { pixels.bytes[$0] }
+            }
+            layers[layer.id] = Entry(layer: layer, x: Int(left), y: Int(top), planes: source.developed(), mask: mask)
+        }
+        format = first
+        entries = layers
+    }
+
+    func expanded(_ bytes: [UInt8]) -> [UInt8] {
+        if format.depth == 8 { return bytes }
+        var result = [UInt8](repeating: 0, count: bytes.count * (format.depth / 8))
+        for i in bytes.indices { format.store(Double(bytes[i]) / 255, in: &result, at: i) }
+        return result
+    }
+
+    func merged(_ composition: Composition, width: Int, height: Int) -> [[UInt8]] {
+        let layers = composition.layers.compactMap { $0.isVisible ? entries[$0.id] : nil }
+        if layers.count == 1, let item = layers.first, item.x == 0, item.y == 0,
+           item.layer.image.size == composition.size, item.mask == nil,
+           item.layer.opacity == 1, item.layer.fillOpacity == 1 { return item.planes }
+        let count = format.mode
+        var planes = [[UInt8]](repeating: [UInt8](repeating: 0, count: width * height * (format.depth / 8)), count: count + 1)
+        var color = [Double](repeating: 0, count: count)
+        for y in 0..<height {
+            for x in 0..<width {
+                var alpha = 0.0
+                for c in 0..<count { color[c] = 0 }
+                for entry in layers {
+                    let u = x - entry.x, v = y - entry.y
+                    let layer = entry.layer
+                    guard u >= 0, v >= 0, u < layer.image.width, v < layer.image.height else { continue }
+                    let i = v * layer.image.width + u
+                    var a = format.sample(entry.planes[count], i) * layer.opacity * layer.fillOpacity
+                    if let mask = entry.mask, layer.mask?.isEnabled == true { a *= Double(mask[i]) / 255 }
+                    a = min(1, max(0, a))
+                    for c in 0..<count {
+                        color[c] = format.sample(entry.planes[c], i) * a + color[c] * (1 - a)
+                    }
+                    alpha = a + alpha * (1 - a)
+                }
+                let p = y * width + x
+                if alpha > 0 {
+                    for c in 0..<count { format.store(color[c] / alpha, in: &planes[c], at: p) }
+                }
+                format.store(alpha, in: &planes[count], at: p)
+            }
+        }
+        return planes
+    }
+}

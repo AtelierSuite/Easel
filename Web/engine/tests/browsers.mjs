@@ -53,6 +53,19 @@ try {
       assert.equal(await page.locator('[aria-modal="true"] :focus').count(), 1);
       await page.keyboard.press("Escape");
       await page.locator(".ds-sheet").waitFor({ state: "detached" });
+      await page.evaluate(async () => {
+        const bytes = new Uint8Array(52);
+        bytes.set([56, 66, 80, 83, 0, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0, 2, 0, 16, 0, 3]);
+        bytes.set([64, 1, 64, 2, 64, 1, 64, 2, 64, 1, 64, 2], 40);
+        await easel.load(() => easel.engine.call("open", { name: "deep.psd" }, bytes), "deep.psd");
+        easel.panel.showRowMenu(easel.selected, { x: 100, y: 150 });
+      });
+      await page.getByRole("menuitem", { name: /RGB · 16 bit/ }).hover();
+      await page.getByRole("menuitem", { name: "R 0", exact: true }).hover();
+      await page.getByRole("menuitem", { name: "+0.5", exact: true }).click();
+      await page.waitForFunction(() => easel.info.rows[0].gains[0] === 0.5);
+      await page.evaluate(() => easel.perform("undo"));
+      await page.waitForFunction(() => easel.info.rows[0].gains[0] === 0);
       await page.evaluate(() => easel.load(() => easel.engine.call("new", { width: 160, height: 96 }), "Demo.easel.zip"));
       assert.equal(await page.evaluate(() => easel.name), "Demo");
       await page.evaluate(() => easel.newImage("canvas"));

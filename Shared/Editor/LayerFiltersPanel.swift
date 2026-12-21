@@ -157,6 +157,26 @@ struct LayerFiltersPanel: View {
 
     @ViewBuilder
     private func filterActions(_ layer: Layer) -> some View {
+        if let source = layer.image.precision {
+            Menu {
+                Section("Adjust.Exposure") {
+                    Text(verbatim: String(format: "%+.1f EV", source.exposure))
+                    Button("−0.5 EV") { state.adjustSamples(layer, delta: -0.5) }
+                    Button("+0.5 EV") { state.adjustSamples(layer, delta: 0.5) }
+                }
+                ForEach(source.components.indices, id: \.self) { index in
+                    Menu {
+                        Button("−0.5") { state.adjustSamples(layer, delta: -0.5, channel: index) }
+                        Button("+0.5") { state.adjustSamples(layer, delta: 0.5, channel: index) }
+                    } label: {
+                        Text(verbatim: source.components[index] + String(format: " %+.1f", source.gains[index]))
+                    }
+                }
+                Button("Adjust.Reset") { state.adjustSamples(layer, reset: true) }
+            } label: {
+                Text(verbatim: source.label)
+            }.disabled(state.composition.isLocked(layer) || state.isBusy)
+        }
         if let raw = layer.image.rawSource {
             Menu("RAW") {
                 Section("Adjust.Exposure") {

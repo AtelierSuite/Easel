@@ -13,17 +13,19 @@ package enum PSDWriter {
         let height = Int(composition.size.height.rounded())
         var out = PSDBinaryWriter(isLarge: large)
 
-        // Header: RGB, 8 bits, colour and transparency.
+        let native = PrecisionStack(composition)
+        let depth = native?.format.depth ?? 8
+        let mode = native?.format.mode ?? 3
         out.ascii("8BPS")
         out.uint16(large ? 2 : 1)
         out.zeros(6)
         guard composition.channels.count <= 52,
               composition.channels.allSatisfy({ $0.samples.count == width * height }) else { throw ImageCodec.Failure.unwritable }
-        out.uint16(4 + composition.channels.count)
+        out.uint16(mode + 1 + composition.channels.count)
         out.uint32(height)
         out.uint32(width)
-        out.uint16(8)
-        out.uint16(3)
+        out.uint16(depth)
+        out.uint16(mode)
         out.uint32(0)
 
         // Colours go back to the profile the file had, or the app's own.
@@ -39,7 +41,8 @@ package enum PSDWriter {
         // Image resources: the colour profile the pixels are in, then the
         // resolution, guides and layer comps.
         var resources = PSDBinaryWriter()
-        if let icc = kept?.data ?? Bitmap.colorSpace.copyICCData() as Data? {
+        let profile = native == nil ? (kept?.data ?? Bitmap.colorSpace.copyICCData() as Data?) : native?.format.profile
+        if let icc = profile {
             resources.ascii("8BIM")
             resources.uint16(1039)
             resources.uint16(0)
@@ -88,15 +91,21 @@ package enum PSDWriter {
 
         // Layers.
         var info = PSDBinaryWriter(isLarge: large)
-        let records = Self.records(for: composition, space: space, large: large)
-        info.int16(composition.channels.isEmpty ? records.count : -records.count)
+        let records = Self.records(for: composition, space: space, large: large, native: native)
+        info.int16(composition.channels.isEmpty && native == nil ? records.count : -records.count)
         for record in records { info.bytes(record.header) }
         for record in records { info.bytes(record.channels) }
         if info.data.count % 2 != 0 { info.zeros(1) }
         var section = PSDBinaryWriter(isLarge: large)
-        section.length(info.data.count)
-        section.bytes(info.data)
-        section.uint32(0) // No global mask.
+        if depth == 8 {
+            section.length(info.data.count)
+            section.bytes(info.data)
+            section.uint32(0)
+        } else {
+            section.length(0)
+            section.uint32(0)
+            section.taggedBlock(depth == 16 ? "Lr16" : "Lr32", info.data, padding: 4)
+        }
         // The tiles pattern overlays name, once each: the file's own as they
         // were, which its styles and fills name, then any new ones.
         let keptPatterns = composition.photoshop?.patternBlocks ?? []
@@ -138,6 +147,14 @@ package enum PSDWriter {
         out.length(section.data.count)
         out.bytes(section.data)
 
+        if let native {
+            out.uint16(0)
+            for plane in native.merged(composition, width: width, height: height) { out.bytes(plane) }
+            for channel in composition.channels {
+                out.bytes(native.expanded(channel.isSpot ? channel.samples.map { 255 - $0 } : Array(channel.samples)))
+            }
+            return Data(out.data)
+        }
         // The flattened picture.
         let merged = CompositionRenderer.render(composition)
         guard let pixels = Self.pixels(of: merged, in: space) else { throw ImageCodec.Failure.unwritable }
@@ -166,7 +183,7 @@ package enum PSDWriter {
 
     /// Records bottom first, with group folders around their layers: a
     /// divider below them and the folder's own record above.
-    private static func records(for composition: Composition, space: CGColorSpace, large: Bool) -> [Record] {
+    private static func records(for composition: Composition, space: CGColorSpace, large: Bool, native: PrecisionStack?) -> [Record] {
         var records: [Record] = []
         var open: [UUID] = []
         // Each layer and group keeps the id Photoshop gave it, which its
@@ -256,7 +273,7 @@ package enum PSDWriter {
             }) {
                 extra.append(("shmd", block))
             }
-            records.append(layerRecord(layer, canvasSize: composition.size, swatches: composition.patterns, space: space, large: large, extraBlocks: extra))
+            records.append(layerRecord(layer, canvasSize: composition.size, swatches: composition.patterns, space: space, large: large, native: native, extraBlocks: extra))
         }
         close(down: 0)
         return records
@@ -264,7 +281,7 @@ package enum PSDWriter {
 
     private static func layerRecord(
         _ layer: Layer, canvasSize: CGSize, swatches: [PatternSwatch], space: CGColorSpace, large: Bool,
-        extraBlocks: [(key: String, data: [UInt8])] = []
+        native: PrecisionStack?, extraBlocks: [(key: String, data: [UInt8])] = []
     ) -> Record {
         // An adjustment Photoshop has a record for is written as one, with
         // no pixels; it may take some of its strength from the opacity.
@@ -348,13 +365,18 @@ package enum PSDWriter {
         let frame = drawnFrame(for: layer, canvasSize: canvasSize)
         plain.transform.position.x -= frame.minX
         plain.transform.position.y -= frame.minY
-        let pixels = adjustment == nil ? Self.pixels(of: CompositionRenderer.render(layers: [plain], size: frame.size), in: space) : nil
-        let rect = pixels.map { opaqueBounds($0).offsetBy(dx: frame.minX, dy: frame.minY) } ?? .zero
+        let entry = native?.entries[layer.id]
+        let pixels = adjustment == nil && entry == nil ? Self.pixels(of: CompositionRenderer.render(layers: [plain], size: frame.size), in: space) : nil
+        let rect = entry?.layer.bounds ?? pixels.map { opaqueBounds($0).offsetBy(dx: frame.minX, dy: frame.minY) } ?? .zero
         // A mask over an adjustment covers the canvas; otherwise the pixels.
         let maskRect = adjustment == nil ? rect : CGRect(origin: .zero, size: canvasSize)
 
         var channels: [(id: Int, data: [UInt8])] = []
-        if let pixels, rect.width > 0 {
+        if let entry {
+            channels = entry.planes.enumerated().map { index, plane in
+                (index == entry.planes.count - 1 ? -1 : index, [0, 0] + plane)
+            }
+        } else if let pixels, rect.width > 0 {
             let planes = Self.planes(pixels, rect: rect.offsetBy(dx: -frame.minX, dy: -frame.minY))
             channels = [(-1, planes[3]), (0, planes[0]), (1, planes[1]), (2, planes[2])].map { id, plane in
                 (id, channelData(plane, width: Int(rect.width), height: Int(rect.height), large: large))
@@ -364,7 +386,11 @@ package enum PSDWriter {
         }
 
         var mask: WrittenMask?
-        if let layerMask = layer.mask {
+        if let native, let alpha = entry?.mask {
+            let data = [UInt8](arrayLiteral: 0, 0) + native.expanded(alpha)
+            mask = (maskRect, data, layer.mask?.isEnabled != true)
+            channels.append((-2, data))
+        } else if let layerMask = layer.mask {
             // The mask drawn where the layer sits; the rest of the canvas
             // shows, as an Easel mask does past the layer's edges.
             let maskFrame = adjustment == nil ? frame : CGRect(origin: .zero, size: canvasSize)

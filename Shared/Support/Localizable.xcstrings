@@ -39963,31 +39963,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Grayscale, CMYK or bitmap color, which Easel keeps as RGB"
+            "value" : "Grayscale, CMYK or bitmap color may be converted to RGB"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "グレースケール、CMYK、またはビットマップのカラーモード（EaselではRGBになります）"
+            "value" : "グレースケール、CMYK、ビットマップがRGBに変換される場合があります"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "회색조, CMYK 또는 비트맵 색상 모드(Easel에서는 RGB로 유지됨)"
+            "value" : "회색조, CMYK 또는 비트맵 색상이 RGB로 변환될 수 있음"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "灰度、CMYK 或位图颜色模式（Easel 会保留为 RGB）"
+            "value" : "灰度、CMYK 或位图颜色可能转换为 RGB"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "灰階、CMYK 或點陣圖色彩模式（Easel 會保留為 RGB）"
+            "value" : "灰階、CMYK 或點陣圖色彩可能轉換為 RGB"
           }
         }
       }
@@ -39998,31 +39998,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "16 or 32 bits a channel, which Easel keeps as 8"
+            "value" : "16- or 32-bit samples may be reduced to 8 bits by pixel edits or unsupported layer combinations"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "チャンネルあたり16または32ビットの色（Easelでは8ビットになります）"
+            "value" : "ピクセルの編集や未対応のレイヤー構成により、16・32ビットのデータが8ビットになる場合があります"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "채널당 16 또는 32비트 색상(Easel에서는 8비트로 유지됨)"
+            "value" : "픽셀 편집이나 지원하지 않는 레이어 조합으로 인해 16비트 또는 32비트 값이 8비트로 변환될 수 있음"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "每通道 16 或 32 位色彩（Easel 会保留为 8 位）"
+            "value" : "像素编辑或不支持的图层组合可能会将 16 或 32 位数据降至 8 位"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "每通道 16 或 32 位元色彩（Easel 會保留為 8 位元）"
+            "value" : "像素編輯或不支援的圖層組合可能會將 16 或 32 位元資料降至 8 位元"
           }
         }
       }

@@ -692,6 +692,18 @@ export class LayersInspector {
           { label: t("Action.Files"), disabled: !this.info.actionSteps, action: () => this.window.actionFiles() },
           { label: t("Action.Batch"), disabled: !this.info.actionSteps, action: () => this.layers({ ...at, action: "batchAction" }) });
       }
+      if (row.precision) {
+        const changes = channel => [-0.5, 0.5].map(delta => ({
+          label: (delta > 0 ? "+" : "") + delta + (channel == null ? " EV" : ""),
+          action: () => this.layers({ ...at, action: "precisionAdjust", channel, delta }),
+        }));
+        items.push({
+          label: `${row.precision} · ${row.exposure} EV`, disabled: row.locked || row.groupLocked,
+          submenu: [...changes(), ...row.components.map((name, index) => ({
+            label: name + " " + row.gains[index], submenu: changes(index),
+          })), { label: t("Adjust.Reset"), action: () => this.layers({ ...at, action: "precisionReset" }) }],
+        });
+      }
       if (row.raw) items.push({
         label: `RAW · ${row.rawExposure} EV · ${row.rawTemperature} K`,
         submenu: [["rawDarker", "−0.5 EV"], ["rawBrighter", "+0.5 EV"], ["rawCooler", "−500 K"], ["rawWarmer", "+500 K"],

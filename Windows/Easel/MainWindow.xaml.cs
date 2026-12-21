@@ -112,6 +112,7 @@ public sealed partial class MainWindow : Window
         layerCommands[command] = Command(key, command);
 
     readonly List<MenuFlyoutItem> documentItems = new(), selectionItems = new();
+    MenuFlyoutSubItem precisionMenu = null!;
     MenuFlyoutItem undoItem = null!, redoItem = null!;
 
     MenuFlyoutItem NeedsSelection(MenuFlyoutItem item)
@@ -163,6 +164,7 @@ public sealed partial class MainWindow : Window
             Command("Canvas.FlipHorizontal", "flipHorizontal"), Command("Canvas.FlipVertical", "flipVertical"), Line(),
             Command("Layers.Flatten", "flatten"));
 
+        precisionMenu = Sub(Loc.T("Adjust.Exposure"));
         var raw = Sub("RAW");
         foreach (var (command, label) in new[] { ("rawDarker", "−0.5 EV"), ("rawBrighter", "+0.5 EV"),
             ("rawCooler", "−500 K"), ("rawWarmer", "+500 K"), ("rawReset", Loc.T("Adjust.Reset")) })
@@ -179,7 +181,7 @@ public sealed partial class MainWindow : Window
             LayerCommand("Action.Record", "recordAction"), LayerCommand("Action.Stop", "stopAction"),
             LayerCommand("Action.Files", "actionFiles"),
             LayerCommand("Action.Cancel", "cancelAction"), LayerCommand("Action.Play", "playAction"), LayerCommand("Action.Batch", "batchAction"), Line(),
-            raw, LayerCommand("Filters.AutoNoise", "autoNoise"), LayerCommand("Filters.SaveAction", "saveFilters"),
+            raw, precisionMenu, LayerCommand("Filters.AutoNoise", "autoNoise"), LayerCommand("Filters.SaveAction", "saveFilters"),
             LayerCommand("Filters.Replay", "replayFilters"), LayerCommand("Filters.Batch", "batchFilters"), Line(),
             LayerCommand("Trace.Title", "trace"), LayerCommand("Mask.RemoveBackground", "removeBackground"), Line(),
             LayerCommand("Windows.Relink", "relink"), LayerCommand("Layers.Rasterize", "rasterize"), Line(),
@@ -449,6 +451,34 @@ public sealed partial class MainWindow : Window
         layerCommands["stopAction"].IsEnabled = layerCommands["cancelAction"].IsEnabled = recording;
         layerCommands["actionFiles"].IsEnabled = !recording && playable;
         layerCommands["playAction"].IsEnabled = layerCommands["batchAction"].IsEnabled = !recording && playable && layerCommands["trace"].IsEnabled;
+        precisionMenu.Items.Clear();
+        precisionMenu.Visibility = Visibility.Collapsed;
+        if (row is { IsGroup: false } && CurrentLayer is { } pixel &&
+            pixel.TryGetProperty("precision", out var format) && format.GetString() is { Length: > 0 } title)
+        {
+            precisionMenu.Text = $"{title} · {pixel.GetProperty("exposure").GetDouble():+0.0;-0.0;0} EV";
+            precisionMenu.Visibility = Visibility.Visible;
+            precisionMenu.IsEnabled = !row.GroupLocked && !row.Locked;
+            void AddSteps(MenuFlyoutSubItem target, int? channel)
+            {
+                foreach (double delta in new[] { -0.5, 0.5 })
+                {
+                    var label = (delta < 0 ? "−0.5" : "+0.5") + (channel == null ? " EV" : "");
+                    target.Items.Add(Item(label, () => LayerAction("precisionAdjust",
+                        new JsonObject { ["delta"] = delta, ["channel"] = channel })));
+                }
+            }
+            AddSteps(precisionMenu, null);
+            int index = 0;
+            foreach (var component in pixel.GetProperty("components").EnumerateArray())
+            {
+                var gain = pixel.GetProperty("gains")[index].GetDouble();
+                var part = new MenuFlyoutSubItem { Text = $"{component.GetString()} {gain:+0.0;-0.0;0}" };
+                AddSteps(part, index++);
+                precisionMenu.Items.Add(part);
+            }
+            precisionMenu.Items.Add(Item(Loc.T("Adjust.Reset"), () => LayerAction("precisionReset")));
+        }
         var hasRaw = row is { GroupLocked: false, Locked: false } && CurrentLayer is { } rawLayer &&
             rawLayer.TryGetProperty("raw", out var rawFlag) && rawFlag.GetBoolean();
         foreach (var command in new[] { "rawBrighter", "rawDarker", "rawCooler", "rawWarmer", "rawReset" })

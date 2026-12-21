@@ -93,6 +93,18 @@ extension EditorState {
         addSourceLayers(images.map { (LayerImage($0.image), $0.name) })
     }
 
+    func adjustSamples(_ layer: Layer, delta: Double = 0, channel: Int? = nil, reset: Bool = false) {
+        guard let source = layer.image.precision, !composition.isLocked(layer) else { return }
+        enqueue({
+            source.adjusting(width: layer.image.width, height: layer.image.height, delta: delta, channel: channel, reset: reset)
+        }, apply: { [weak self] result in
+            self?.update { composition in
+                guard let current = composition[layer.id], current.image === layer.image, !composition.isLocked(current) else { return }
+                composition[layer.id]?.image = result
+            }
+        })
+    }
+
     func developRaw(_ layer: Layer, exposure: Float = 0, temperature: Float = 0, reset: Bool = false) {
         guard let source = layer.image.rawSource, !composition.isLocked(layer) else { return }
         let next = LayerImage.RawSource(data: source.data, exposure: reset ? 0 : min(5, max(-5, source.exposure + exposure)),
