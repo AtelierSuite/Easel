@@ -49,6 +49,7 @@ public sealed partial class MainWindow : Window
         BuildToolbar();
         BuildTools();
         canvas.ZoomChanged += ShowZoom;
+        canvas.ViewChanged += RefreshTiles;
         canvas.ContextRequestedAt += ShowCanvasMenu;
         Root.PreviewKeyDown += OnLayerShortcut;
         Root.KeyDown += OnKeyDown;
@@ -154,7 +155,8 @@ public sealed partial class MainWindow : Window
             Command("Select.All", "selectAll", "Ctrl+A", Ctrl, VirtualKey.A));
 
         var image = Bar("Menu.Image",
-            Command("Canvas.ImageSize", "imageSize"), Line(),
+            Command("Windows.ImageSize", "imageSize"), Item(Loc.T("Panel.ImageSize.Title"), () => _ = ImageSize(true)),
+            Item(Loc.T("Windows.Histogram"), () => _ = Histogram()), Line(),
             Command("Canvas.RotateLeft", "rotateLeft"), Command("Canvas.RotateRight", "rotateRight"),
             Command("Canvas.FlipHorizontal", "flipHorizontal"), Command("Canvas.FlipVertical", "flipVertical"), Line(),
             Command("Layers.Flatten", "flatten"));
@@ -181,10 +183,24 @@ public sealed partial class MainWindow : Window
 
         var zoomItems = new List<MenuFlyoutItemBase>
         {
-            Command("Menu.ZoomIn", "zoomIn", "Ctrl++", Ctrl, (VirtualKey)187), Command("Menu.ZoomOut", "zoomOut", "Ctrl+-", Ctrl, (VirtualKey)189),
+            Command("Menu.ZoomIn", "zoomIn", "Ctrl++"), Command("Menu.ZoomOut", "zoomOut", "Ctrl+-"),
             Command("Canvas.FitToScreen", "zoomFit", "Ctrl+0", Ctrl, VirtualKey.Number0), Command("Canvas.ActualSize", "zoomActual", "Ctrl+1", Ctrl, VirtualKey.Number1),
         };
         var view = Bar("Menu.View", zoomItems.ToArray());
+        var rulers = new ToggleMenuFlyoutItem { Text = Loc.T("Canvas.ShowRulers") };
+        rulers.Click += (_, _) =>
+        {
+            canvas.Rulers = rulers.IsChecked;
+            ToolPalette.Margin = new Thickness(canvas.Rulers ? 44 : 12, 12, 12, 12);
+            canvas.RefreshView();
+        };
+        view.Items.Add(rulers);
+        var snap = new ToggleMenuFlyoutItem { Text = Loc.T("Options.Snap") };
+        snap.Click += (_, _) => canvas.Snap = snap.IsChecked;
+        view.Items.Add(snap);
+        view.Items.Add(Item(Loc.T("Web.Guide.Vertical"), () => _ = AddGuide(true)));
+        view.Items.Add(Item(Loc.T("Web.Guide.Horizontal"), () => _ = AddGuide(false)));
+        view.Items.Add(Item(Loc.T("Canvas.ClearGuides"), () => LayerAction("clearGuides")));
         view.Items.Add(Line());
         var panels = new[] { ("layers", "Panel.Layers.Title"), ("adjustments", "Panel.Adjustments.Title"), ("filters", "Panel.Filters.Title"),
             ("effects", "Panel.Effects.Title"), ("text", "Panel.Text.Title"), ("history", "Panel.History.Title"), ("comps", "Panel.Comps.Title"),
@@ -325,6 +341,7 @@ public sealed partial class MainWindow : Window
         if (Down(VirtualKey.Shift)) return;
         var command = (Down(VirtualKey.Control), Down(VirtualKey.Menu), (int)e.Key) switch
         {
+            (true, false, 187) => "zoomIn", (true, false, 189) => "zoomOut",
             (true, false, 221) => "moveUp", (true, false, 219) => "moveDown",
             (false, true, 221) => "selectAbove", (false, true, 219) => "selectBelow",
             (true, false, 188) => "toggleVisible", (true, false, 191) => "toggleLock",

@@ -266,7 +266,7 @@ public sealed partial class MainWindow
         await ConfirmDiscard(() => Load(() => engine.Call("new", new JsonObject { ["width"] = width.Value, ["height"] = height.Value, ["fill"] = fill }), Loc.T("Export.DefaultName"), null));
     }
 
-    async Task ImageSize()
+    async Task ImageSize(bool resizeCanvas = false)
     {
         if (Info is not { } info) return;
         var width = new NumberBox { Header = Loc.T("ImageSize.Width"), Value = info.GetProperty("width").GetDouble(), Minimum = 1, Maximum = 30000, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
@@ -276,11 +276,11 @@ public sealed partial class MainWindow
         stack.Children.Add(height);
         var dialog = new ContentDialog
         {
-            Title = Loc.T("Panel.ImageSize.Title"), Content = stack, PrimaryButtonText = Loc.T("Common.OK"), CloseButtonText = Loc.T("Common.Cancel"),
+            Title = Loc.T(resizeCanvas ? "Panel.ImageSize.Title" : "Windows.ImageSize"), Content = stack, PrimaryButtonText = Loc.T("Common.OK"), CloseButtonText = Loc.T("Common.Cancel"),
             DefaultButton = ContentDialogButton.Primary, XamlRoot = Root.XamlRoot,
         };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-        await Edit("resize", new JsonObject { ["width"] = width.Value, ["height"] = height.Value }, all: true);
+        await Edit("resize", new JsonObject { ["canvas"] = resizeCanvas, ["width"] = width.Value, ["height"] = height.Value }, all: true);
     }
 
     public async Task ImportImage()
@@ -558,14 +558,17 @@ public sealed partial class MainWindow
     async Task Render()
     {
         if (doc == null) return;
-        var result = await engine.Call("render", new JsonObject { ["doc"] = doc, ["maxSize"] = 4096 });
-        if (result.Payload == null || Info is not { } info) return;
+        var version = ++renderVersion;
+        var currentDocument = doc;
+        var result = await engine.Call("render", new JsonObject { ["doc"] = currentDocument, ["maxSize"] = 4096 });
+        if (currentDocument != doc || version != renderVersion || result.Payload == null || Info is not { } info) return;
         var width = result.Response.GetProperty("width").GetInt32();
         var height = result.Response.GetProperty("height").GetInt32();
         shownPixels = (byte[])result.Payload.Clone();
         shownWidth = width;
         shownHeight = height;
         canvas.SetPicture(result.Payload, width, height, info.GetProperty("width").GetDouble(), info.GetProperty("height").GetDouble());
+        RefreshTiles();
         ShowZoom();
     }
 
@@ -573,6 +576,8 @@ public sealed partial class MainWindow
     {
         if (Info is { } info)
         {
+            canvas.Guides = info.GetProperty("guides").EnumerateArray()
+                .Select(g => (g.GetProperty("axis").GetString() == "vertical", g.GetProperty("position").GetDouble())).ToList();
             var rows = Rows;
             if (!rows.Any(r => r.Id == Selected)) Selected = (rows.LastOrDefault(r => !r.IsGroup) ?? rows.FirstOrDefault())?.Id;
             if (filterTarget != Selected || CurrentLayer is not { ValueKind: JsonValueKind.Object } target || !target.TryGetProperty("filterMask", out var hasFilter) || !hasFilter.GetBoolean()) filterTarget = null;
@@ -777,16 +782,5 @@ public sealed partial class MainWindow
     {
         adjustmentMenu.Items.Clear();
         foreach (var item in AdjustmentMenuItems()) adjustmentMenu.Items.Add(item);
-    }
-
-    /// The colour of the shown picture at a point in the document, for the eyedropper.
-    Windows.UI.Color? ColorAt(double x, double y)
-    {
-        if (shownPixels == null || Info is not { } info) return null;
-        var px = (int)(x / info.GetProperty("width").GetDouble() * shownWidth);
-        var py = (int)(y / info.GetProperty("height").GetDouble() * shownHeight);
-        if (px < 0 || py < 0 || px >= shownWidth || py >= shownHeight) return null;
-        var i = (py * shownWidth + px) * 4;
-        return Windows.UI.Color.FromArgb(255, shownPixels[i], shownPixels[i + 1], shownPixels[i + 2]);
     }
 }

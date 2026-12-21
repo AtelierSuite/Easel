@@ -218,11 +218,7 @@ public sealed partial class MainWindow
                 _ = Edit("fill", new JsonObject { ["x"] = end.X, ["y"] = end.Y, ["color"] = ColorArray(color), ["tolerance"] = 0.1 });
                 break;
             case "eyedropper":
-                if (ColorAt(end.X, end.Y) is { } picked)
-                {
-                    color = picked;
-                    ShowToolOptions();
-                }
+                _ = Sample(end);
                 break;
             case "gradient" when moved:
                 _ = Edit("gradient", new JsonObject

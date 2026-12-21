@@ -22,7 +22,47 @@ public readonly record struct CanvasPoint(double X, double Y, double Pressure, d
 public sealed class CanvasView : Grid
 {
     readonly CanvasControl control = new();
-    CanvasBitmap? picture;
+    CanvasBitmap? picture, preview;
+    readonly List<(Rect Area, CanvasBitmap Bitmap)> tiles = new();
+    readonly Dictionary<uint, Vector2> touches = new();
+    public event Action? DragCancelled;
+    public event Action? ViewChanged;
+    public bool Rulers, Snap;
+    public List<(bool Vertical, double Position)> Guides = new();
+
+    public void RefreshView()
+    {
+        ViewChanged?.Invoke();
+        control.Invalidate();
+    }
+
+    public void ClearTiles()
+    {
+        foreach (var tile in tiles) tile.Bitmap.Dispose();
+        tiles.Clear();
+        control.Invalidate();
+    }
+
+    public void AddTile(Rect area, byte[] rgba)
+    {
+        var image = Bitmap(rgba, (int)area.Width, (int)area.Height);
+        tiles.Add((area, image));
+        control.Invalidate();
+    }
+
+    public void Preview(byte[]? pixels = null, int width = 0, int height = 0)
+    {
+        preview?.Dispose();
+        preview = pixels == null ? null : Bitmap(pixels, width, height);
+        control.Invalidate();
+    }
+
+    CanvasBitmap Bitmap(byte[] rgba, int width, int height)
+    {
+        Premultiply(rgba);
+        return CanvasBitmap.CreateFromBytes(control, rgba, width, height, Windows.Graphics.DirectX.DirectXPixelFormat.R8G8B8A8UIntNormalized);
+    }
+
     byte[]? pendingPixels;
     int pendingWidth, pendingHeight;
     CanvasImageBrush? checkerboard;
@@ -77,11 +117,12 @@ public sealed class CanvasView : Grid
         SizeChanged += (_, _) =>
         {
             if (!fitted || fitting) ZoomToFit();
-            else control.Invalidate();
+            else RefreshView();
         };
         PointerPressed += OnPointerPressed;
         PointerMoved += OnPointerMoved;
         PointerReleased += OnPointerReleased;
+        PointerCaptureLost += (_, e) => EndPointer(e, cancel: true);
         PointerCanceled += (_, e) => EndPointer(e, cancel: true);
         PointerWheelChanged += OnWheel;
         RightTapped += (_, e) =>
@@ -109,6 +150,19 @@ public sealed class CanvasView : Grid
         var resized = documentWidth != DocumentWidth || documentHeight != DocumentHeight;
         DocumentWidth = documentWidth;
         DocumentHeight = documentHeight;
+        ClearTiles();
+        Preview();
+        Premultiply(rgba);
+        pendingPixels = rgba;
+        pendingWidth = width;
+        pendingHeight = height;
+        if (resized || !fitted) ZoomToFit();
+        stroke.Clear();
+        control.Invalidate();
+    }
+
+    static void Premultiply(byte[] rgba)
+    {
         // Premultiplied, as Win2D draws.
         for (var i = 0; i < rgba.Length; i += 4)
         {
@@ -118,16 +172,14 @@ public sealed class CanvasView : Grid
             rgba[i + 1] = (byte)((rgba[i + 1] * a + 127) / 255);
             rgba[i + 2] = (byte)((rgba[i + 2] * a + 127) / 255);
         }
-        pendingPixels = rgba;
-        pendingWidth = width;
-        pendingHeight = height;
-        if (resized || !fitted) ZoomToFit();
-        stroke.Clear();
-        control.Invalidate();
     }
 
     public void Clear()
     {
+        ClearTiles();
+        Preview();
+        picture?.Dispose();
+        SetSelection(null);
         picture = null;
         pendingPixels = null;
         DocumentWidth = DocumentHeight = 0;
@@ -145,7 +197,7 @@ public sealed class CanvasView : Grid
         SetZoom(Math.Clamp(zoom, 0.01, 1), null);
         origin = new Vector2((float)((ActualWidth - DocumentWidth * Zoom) / 2), (float)((ActualHeight - DocumentHeight * Zoom) / 2));
         fitted = fitting = true;
-        control.Invalidate();
+        RefreshView();
     }
 
     /// Zooms keeping the picture's point under `anchor` (the view's centre when null) where it is.
@@ -159,7 +211,46 @@ public sealed class CanvasView : Grid
         fitted = true;
         fitting = false;
         ZoomChanged?.Invoke();
-        control.Invalidate();
+        RefreshView();
+    }
+
+    public CanvasPoint Snapped(CanvasPoint point)
+    {
+        if (!Snap) return point;
+        double Nearest(double value, bool vertical, double length)
+        {
+            var positions = Guides.Where(g => g.Vertical == vertical).Select(g => g.Position).Concat([0, length / 2, length]);
+            var near = positions.MinBy(p => Math.Abs(p - value));
+            return Math.Abs(near - value) * Zoom <= 6 ? near : value;
+        }
+        return point with { X = Nearest(point.X, true, DocumentWidth), Y = Nearest(point.Y, false, DocumentHeight) };
+    }
+
+    void DrawGuides(CanvasDrawingSession session)
+    {
+        var cyan = Color.FromArgb(210, 0, 160, 230);
+        foreach (var (vertical, position) in Guides)
+        {
+            if (vertical) session.DrawLine(ToView(position, 0), ToView(position, DocumentHeight), cyan);
+            else session.DrawLine(ToView(0, position), ToView(DocumentWidth, position), cyan);
+        }
+        if (!Rulers) return;
+        var background = Color.FromArgb(224, 42, 42, 42);
+        session.FillRectangle(new Rect(0, 0, ActualWidth, 20), background);
+        session.FillRectangle(new Rect(0, 20, 40, Math.Max(0, ActualHeight - 20)), background);
+        using var font = new Microsoft.Graphics.Canvas.Text.CanvasTextFormat { FontSize = 10 };
+        var step = Math.Max(1, Math.Pow(2, Math.Ceiling(Math.Log2(60 / Zoom))));
+        var ink = Microsoft.UI.Colors.White;
+        for (double x = 0; x <= DocumentWidth; x += step)
+        {
+            var px = ToView(x, 0).X;
+            if (px >= 40 && px < ActualWidth) session.DrawText("| " + x, px, 2, ink, font);
+        }
+        for (double y = 0; y <= DocumentHeight; y += step)
+        {
+            var py = ToView(0, y).Y;
+            if (py >= 20 && py < ActualHeight) session.DrawText(y.ToString(), 2, py, ink, font);
+        }
     }
 
     public Point ToDocument(Point view) => new((view.X - origin.X) / Zoom, (view.Y - origin.Y) / Zoom);
@@ -224,16 +315,26 @@ public sealed class CanvasView : Grid
         var rect = new Rect(origin.X, origin.Y, DocumentWidth * Zoom, DocumentHeight * Zoom);
         checkerboard ??= Checkerboard(sender);
         session.FillRectangle(rect, checkerboard);
-        if (picture != null)
+        if (preview != null) session.DrawImage(preview, rect);
+        else if (picture != null)
         {
             var interpolation = Zoom * DocumentWidth / picture.SizeInPixels.Width >= 2
                 ? CanvasImageInterpolation.NearestNeighbor
                 : CanvasImageInterpolation.HighQualityCubic;
             session.DrawImage(picture, rect, new Rect(0, 0, picture.SizeInPixels.Width, picture.SizeInPixels.Height), 1, interpolation);
+            foreach (var (area, image) in tiles)
+            {
+                var top = ToView(area.X, area.Y);
+                var destination = new Rect(top.X, top.Y, area.Width * Zoom, area.Height * Zoom);
+                session.FillRectangle(destination, checkerboard);
+                session.DrawImage(image, destination, new Rect(0, 0, area.Width, area.Height), 1,
+                    Zoom >= 1 ? CanvasImageInterpolation.NearestNeighbor : CanvasImageInterpolation.Linear);
+            }
+
         }
         session.DrawRectangle(rect, dark ? Color.FromArgb(60, 255, 255, 255) : Color.FromArgb(40, 0, 0, 0), 1);
 
-        if (stroke.Count > 0)
+        if (stroke.Count > 0 && preview == null)
         {
             var color = strokeErases ? (dark ? Color.FromArgb(160, 30, 30, 30) : Color.FromArgb(160, 240, 240, 240)) : strokeColor;
             color.A = (byte)(color.A * Math.Clamp(strokeOpacity, 0, 1));
@@ -269,6 +370,7 @@ public sealed class CanvasView : Grid
             DrawAnts(session, box);
         }
         overlay?.Invoke(session, ToView);
+        DrawGuides(session);
     }
 
     void DrawAnts(CanvasDrawingSession session, CanvasGeometry outline)
@@ -305,8 +407,23 @@ public sealed class CanvasView : Grid
 
     void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (pointer != null || DocumentWidth <= 0) return;
+        if (DocumentWidth <= 0) return;
         var current = e.GetCurrentPoint(this);
+        if (current.PointerDeviceType == PointerDeviceType.Touch)
+        {
+            if (pointer != null && touches.Count == 0) return;
+            touches[current.PointerId] = current.Position.ToVector2();
+            if (touches.Count > 1)
+            {
+                CapturePointer(e.Pointer);
+                if (pointer != null && !panning) DragCancelled?.Invoke();
+                pointer = null;
+                panning = false;
+                e.Handled = true;
+                return;
+            }
+        }
+        if (pointer != null || touches.Count > 0 && current.PointerDeviceType != PointerDeviceType.Touch) return;
         if (current.Properties.IsRightButtonPressed) return;
         Focus(FocusState.Pointer);
         CapturePointer(e.Pointer);
@@ -326,13 +443,29 @@ public sealed class CanvasView : Grid
 
     void OnPointerMoved(object sender, PointerRoutedEventArgs e)
     {
+        if (touches.TryGetValue(e.Pointer.PointerId, out var last))
+        {
+            var next = e.GetCurrentPoint(this).Position.ToVector2();
+            touches[e.Pointer.PointerId] = next;
+            if (touches.Count == 2)
+            {
+                var other = touches.First(p => p.Key != e.Pointer.PointerId).Value;
+                var ratio = Vector2.Distance(next, other) / Math.Max(1, Vector2.Distance(last, other));
+                var midpoint = (other + last) / 2;
+                SetZoom(Zoom * ratio, midpoint.ToPoint());
+                origin += (next - last) / 2;
+                RefreshView();
+                e.Handled = true;
+                return;
+            }
+        }
         if (pointer != e.Pointer.PointerId) return;
         if (panning)
         {
             var at = e.GetCurrentPoint(this).Position;
             fitting = false;
             origin = originAtPanStart + new Vector2((float)(at.X - panStart.X), (float)(at.Y - panStart.Y));
-            control.Invalidate();
+            RefreshView();
         }
         else
         {
@@ -350,13 +483,14 @@ public sealed class CanvasView : Grid
 
     void EndPointer(PointerRoutedEventArgs e, bool cancel)
     {
+        touches.Remove(e.Pointer.PointerId);
         if (pointer != e.Pointer.PointerId) return;
         pointer = null;
         ReleasePointerCapture(e.Pointer);
         if (!panning)
         {
-            if (cancel) CancelStroke();
-            DragEnded?.Invoke(PointOf(e));
+            if (cancel) DragCancelled?.Invoke();
+            else DragEnded?.Invoke(PointOf(e));
         }
         panning = false;
         e.Handled = true;
@@ -376,7 +510,7 @@ public sealed class CanvasView : Grid
             var horizontal = current.Properties.IsHorizontalMouseWheel || modifiers.HasFlag(VirtualKeyModifiers.Shift);
             fitting = false;
             origin += horizontal ? new Vector2(-delta, 0) : new Vector2(0, delta);
-            control.Invalidate();
+            RefreshView();
         }
         e.Handled = true;
     }
