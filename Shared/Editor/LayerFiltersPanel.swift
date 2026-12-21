@@ -227,7 +227,7 @@ private struct PrecisionSourceSection: View {
                 valueText: String(format: "%+.1f EV", exposure)
             )
             .onEditingChanged { editing in
-                if !editing { state.setSamples(layer, exposure: (exposure * 10).rounded() / 10) }
+                if !editing { commitExposure() }
             }
             .disabled(locked)
             ForEach(source.components.indices, id: \.self) { index in
@@ -241,9 +241,7 @@ private struct PrecisionSourceSection: View {
                     valueText: String(format: "%+.1f", gains.indices.contains(index) ? gains[index] : 0)
                 )
                 .onEditingChanged { editing in
-                    if !editing, gains.indices.contains(index) {
-                        state.setSamples(layer, channel: index, value: (gains[index] * 10).rounded() / 10)
-                    }
+                    if !editing { commitGain(index) }
                 }
                 .disabled(locked)
             }
@@ -256,6 +254,19 @@ private struct PrecisionSourceSection: View {
         }
         .onAppear { sync() }
         .onChange(of: layer.image.id) { _, _ in sync() }
+    }
+
+    private func commitExposure() {
+        let value = (exposure * 10).rounded() / 10
+        guard abs(value - source.exposure) >= 0.05 else { return sync() }
+        state.setSamples(layer, exposure: value)
+    }
+
+    private func commitGain(_ index: Int) {
+        guard gains.indices.contains(index) else { return }
+        let value = (gains[index] * 10).rounded() / 10
+        guard abs(value - source.gains[index]) >= 0.05 else { return sync() }
+        state.setSamples(layer, channel: index, value: value)
     }
 
     private func sync() {
@@ -285,7 +296,7 @@ private struct RawSourceSection: View {
                 valueText: String(format: "%+.1f EV", exposure)
             )
             .onEditingChanged { editing in
-                if !editing { state.setRaw(layer, exposure: Float((exposure * 10).rounded() / 10)) }
+                if !editing { commitExposure() }
             }
             .disabled(locked)
             LabeledSlider(
@@ -295,7 +306,7 @@ private struct RawSourceSection: View {
                 valueText: String(format: "%.0f K", temperature)
             )
             .onEditingChanged { editing in
-                if !editing { state.setRaw(layer, temperature: Float((temperature / 50).rounded() * 50)) }
+                if !editing { commitTemperature() }
             }
             .disabled(locked)
             Button("Adjust.Reset", systemImage: "arrow.counterclockwise") {
@@ -305,6 +316,18 @@ private struct RawSourceSection: View {
         }
         .onAppear { sync() }
         .onChange(of: raw) { _, _ in sync() }
+    }
+
+    private func commitExposure() {
+        let value = (exposure * 10).rounded() / 10
+        guard abs(value - Double(raw.exposure)) >= 0.05 else { return sync() }
+        state.setRaw(layer, exposure: Float(value))
+    }
+
+    private func commitTemperature() {
+        let value = (temperature / 50).rounded() * 50
+        guard abs(value - Double(raw.temperature ?? 5500)) >= 25 else { return sync() }
+        state.setRaw(layer, temperature: Float(value))
     }
 
     private func sync() {
