@@ -1380,7 +1380,7 @@ private struct ChannelPanel: View {
                     Button(role: .confirm) { dismiss() }
                 }
             }
-            .alert("Layers.Rename.Title", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            .alert("Channels.Rename.Title", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
                 TextField("Channels.Name", text: $renameText)
                 Button("Common.Cancel", role: .cancel) { renaming = nil }
                 Button("Layers.Rename.Confirm") {
