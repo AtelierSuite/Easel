@@ -438,6 +438,12 @@ extension PrecisionRaster {
             let rgb = [color.red, color.green, color.blue].map(PixelFilters.srgbToLinear)
             return [curve.encoded(0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2])]
         }
+        #if os(WASI) || os(Windows) || os(Linux)
+        if mode == 3, let profile = RGBMatrixProfile(profile) {
+            let value = profile.encoded(SIMD3(color.red, color.green, color.blue))
+            return [value.x, value.y, value.z]
+        }
+        #endif
         if let profile, let space = CGColorSpace(iccData: profile as CFData),
            let components = color.cgColor.converted(to: space, intent: .defaultIntent, options: nil)?.components,
            components.count == mode + 1 {

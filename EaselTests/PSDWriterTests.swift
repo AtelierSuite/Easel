@@ -365,6 +365,38 @@ struct PSDWriterTests {
         }
     }
 
+    @Test func portableRGBMatrixMatchesSystemConversion() throws {
+        let srgb = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        for name in [CGColorSpace.sRGB, CGColorSpace.linearSRGB, CGColorSpace.displayP3, CGColorSpace.adobeRGB1998] {
+            let space = try #require(CGColorSpace(name: name))
+            let profile = try #require(space.copyICCData() as Data?)
+            let matrix = try #require(RGBMatrixProfile(profile))
+            for bytes in [SIMD3<Double>(160, 100, 80), SIMD3<Double>(60, 90, 120), SIMD3<Double>(128, 128, 128)] {
+                let v = bytes / 255
+                for toSRGB in [true, false] {
+                    let source = try #require(CGColor(colorSpace: toSRGB ? space : srgb, components: [v.x, v.y, v.z, 1]))
+                    let expected = try #require(source.converted(to: toSRGB ? srgb : space, intent: .relativeColorimetric, options: nil)?.components)
+                    let actual = toSRGB ? matrix.srgb(v) : matrix.encoded(v)
+                    for i in 0..<3 {
+                        #expect(abs(actual[i] - Double(expected[i])) * 255 < 1.5)
+                    }
+                }
+            }
+            var rgba: [UInt8] = [80, 50, 40, 128, 0, 0, 0, 0]
+            matrix.convert(&rgba, toSRGB: true)
+            #expect(rgba[3...] == [128, 0, 0, 0, 0])
+            matrix.convert(&rgba, toSRGB: false)
+            for (actual, expected) in zip(rgba, [80, 50, 40, 128, 0, 0, 0, 0]) {
+                #expect(abs(Int(actual) - expected) <= 1)
+            }
+            var singular = profile
+            let tag = try #require(singular.range(of: Data("rXYZ".utf8)))
+            let offset = singular[tag.upperBound..<(tag.upperBound + 4)].reduce(0) { $0 * 256 + Int($1) }
+            singular.replaceSubrange((offset + 8)..<(offset + 20), with: Data(count: 12))
+            #expect(RGBMatrixProfile(singular) == nil)
+        }
+    }
+
     @Test func paintInLinearGray() throws {
         let profile = try #require(CGColorSpace(name: CGColorSpace.linearGray)?.copyICCData() as Data?)
         let raster = PrecisionRaster(mode: 1, depth: 16, planes: [Data(count: 800)], profile: profile)

@@ -1088,6 +1088,12 @@ package enum PSDReader {
                 out[offset + 3] = UInt8(a)
             }
         }
+        #if os(WASI) || os(Windows) || os(Linux)
+        if format.mode == .rgb, let profile = RGBMatrixProfile(format.profile) {
+            profile.convert(&bytes, toSRGB: true)
+            return PixelBuffer(width: width, height: height, bytes: bytes).makeImage()
+        }
+        #endif
         // In the file's own profile, or sRGB; drawn into the app's own
         // layout from there.
         guard let provider = CGDataProvider(data: Data(bytes) as CFData),

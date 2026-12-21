@@ -1290,6 +1290,50 @@ await test("round brushes blend into native planes and preserve untouched pixels
   }
 });
 
+await test("RGB matrix profiles convert preview and inserted pixels in opposite directions", () => {
+  const profile = Buffer.alloc(276);
+  profile.writeUInt32BE(profile.length);
+  profile.write("RGB XYZ ", 16);
+  profile.write("acsp", 36);
+  profile.writeUInt32BE(6, 128);
+  const columns = [[0.43607, 0.2225, 0.01393], [0.38506, 0.71688, 0.0971], [0.14308, 0.06062, 0.71417]];
+  profile.write("curv", 264);
+  for (const [i, channel] of [..."rgb"].entries()) {
+    const tag = 132 + i * 24, xyz = 204 + i * 20;
+    profile.write(channel + "XYZ", tag);
+    profile.writeUInt32BE(xyz, tag + 4);
+    profile.writeUInt32BE(20, tag + 8);
+    profile.write(channel + "TRC", tag + 12);
+    profile.writeUInt32BE(264, tag + 16);
+    profile.writeUInt32BE(12, tag + 20);
+    profile.write("XYZ ", xyz);
+    columns[i].forEach((v, j) => profile.writeInt32BE(Math.round(v * 65536), xyz + 8 + 4 * j));
+  }
+  const header = Buffer.alloc(46);
+  header.write("8BPS");
+  for (const [offset, value] of [[4, 1], [12, 3], [16, 1], [20, 1], [22, 16], [24, 3], [38, 1039]]) header.writeUInt16BE(value, offset);
+  header.writeUInt32BE(12 + profile.length, 30);
+  header.write("8BIM", 34);
+  header.writeUInt32BE(profile.length, 42);
+  const planes = Buffer.from([160, 3, 100, 1, 80, 2]);
+  const input = Buffer.concat([header, profile, Buffer.alloc(6), planes]);
+  const { doc, rows } = call({ op: "open", name: "linear.psd" }, input).response;
+  near(pixel(call({ op: "render", doc }).payload, 1, 0, 0), [207, 168, 152, 255]);
+  const original = Buffer.from(call({ op: "export", doc, format: "psb", snapshot: true }).payload);
+  assert.deepEqual(original.subarray(-8, -2), planes);
+  const plain = Buffer.concat([header.subarray(0, 30), Buffer.alloc(10), Buffer.from([160, 100, 80])]);
+  plain[23] = 8;
+  const photo = call({ op: "open", name: "plain.psd" }, plain).response.doc;
+  const png = call({ op: "export", doc: photo, format: "png", snapshot: true }).payload;
+  call({ op: "layers", doc, action: "addImage", layer: rows[0].id, name: "insert.png" }, png);
+  const file = Buffer.from(call({ op: "export", doc, format: "psd", snapshot: true }).payload);
+  assert.ok(file.includes(profile));
+  near([file.at(-8), file.at(-6), file.at(-4), file.at(-2)], [90, 32, 20, 255]);
+  const reopened = call({ op: "open", name: "saved.psd" }, file).response.doc;
+  near(pixel(call({ op: "render", doc: reopened }).payload, 1, 0, 0), [160, 100, 80, 255]);
+  for (const id of [doc, photo, reopened]) call({ op: "close", doc: id });
+});
+
 await test("grayscale ICC curves affect the preview without rewriting samples or alpha", () => {
   const parametric = (type, ...values) => {
     const bytes = Buffer.alloc(4 + 4 * values.length);

@@ -559,6 +559,12 @@ package enum PSDWriter {
     /// An image's pixels in the colour space the file is written in.
     static func pixels(of image: CGImage, in space: CGColorSpace) -> PixelBuffer? {
         guard space !== Bitmap.colorSpace else { return Bitmap.pixels(of: image) }
+        #if os(WASI) || os(Windows) || os(Linux)
+        if let profile = RGBMatrixProfile(space.copyICCData() as Data?), var pixels = Bitmap.pixels(of: image) {
+            profile.convert(&pixels.bytes, toSRGB: false)
+            return pixels
+        }
+        #endif
         let width = image.width, height = image.height
         var data = [UInt8](repeating: 0, count: width * height * 4)
         let drawn = data.withUnsafeMutableBytes { buffer -> Bool in
