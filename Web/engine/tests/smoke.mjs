@@ -747,6 +747,11 @@ await test("refinement previews preserve selection and produce an undoable layer
   const pictures = ["Overlay", "Matte", "Black", "White"].map(view =>
     Buffer.from(call({ op: "refinePreview", doc, view, radius: 2 }).payload).toString("base64"));
   assert.equal(new Set(pictures).size, 4);
+  const clean = call({ op: "layers", action: "refineMask", doc, layer, radius: 2, cleanColors: true }).response;
+  assert.equal(clean.layerCount, 2);
+  assert.ok(clean.rows.some(r => r.masked && r.visible && r.id !== layer));
+  assert.ok(clean.rows.some(r => !r.masked && !r.visible && r.id === layer));
+  assert.equal(call({ op: "undo", doc }).response.layerCount, 1);
   assert.ok(call({ op: "layers", action: "refineMask", doc, layer, radius: 2 }).response.rows[0].masked);
   assert.ok(!call({ op: "undo", doc }).response.rows[0].masked);
 });

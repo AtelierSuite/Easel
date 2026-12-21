@@ -159,6 +159,11 @@ try {
       await page.waitForFunction(() => easel.selectedRow().masked);
       await page.evaluate(() => easel.perform("undo"));
       await page.waitForFunction(() => !easel.selectedRow().masked);
+      await page.evaluate(() => easel.refinePanel());
+      await page.locator(".app__refine [data-clean]").click();
+      await page.waitForFunction(() => easel.info.layerCount === 2 && easel.selectedRow()?.masked);
+      await page.evaluate(() => easel.perform("undo"));
+      await page.waitForFunction(() => easel.info.layerCount === 1 && !easel.selectedRow()?.masked);
       await page.evaluate(async () => {
         await easel.selectArea({ shape: "none" });
         await easel.perform("undo");

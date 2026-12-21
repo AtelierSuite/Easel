@@ -1226,6 +1226,7 @@ export class EaselWindow {
             <label>${escapeHTML(t(label))}
               <span class="ds-slider"><input type="range" name="${key}" min="${min}" max="100" value="${value}"><output class="ds-numeric">${value}</output></span>
             </label>`).join("")}
+          ${canMask && row.type === "pixel" ? `<button class="ds-button" data-clean>${escapeHTML(t("Refine.CleanCopy"))}</button>` : ""}
           ${canMask ? `<button class="ds-button" data-mask>${escapeHTML(t("Mask.AddFromSelection"))}</button>` : ""}
         </div>
         <div class="ds-sheet__buttons">
@@ -1260,9 +1261,11 @@ export class EaselWindow {
       dismissSheet(backdrop);
       if (doc === this.doc) this.selectArea({ shape: "refine", ...values() });
     };
-    if (canMask) backdrop.querySelector("[data-mask]").onclick = () => {
+    for (const button of backdrop.querySelectorAll("[data-mask], [data-clean]")) button.onclick = () => {
       dismissSheet(backdrop);
-      if (doc === this.doc && row.id === this.selected) this.edit("layers", { action: "refineMask", ...values() });
+      if (doc === this.doc && row.id === this.selected) {
+        this.edit("layers", { action: "refineMask", ...values(), cleanColors: button.hasAttribute("data-clean") }, { all: true });
+      }
     };
     preview();
   }

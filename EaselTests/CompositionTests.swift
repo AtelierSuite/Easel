@@ -5,6 +5,27 @@ import Testing
 
 @Suite("Composition")
 struct CompositionTests {
+    @Test func cleanMaskCopiesInteriorColorWithoutChangingAlphaOrCrossingHoles() throws {
+        var document = Composition.blank(size: CGSize(width: 4, height: 1))
+        let pixels = PixelBuffer(width: 4, height: 1, bytes: [255, 0, 0, 255, 0, 128, 0, 128, 0, 0, 0, 0, 0, 0, 255, 255])
+        let coverage = PixelBuffer(width: 4, height: 1, bytes: [255, 128, 0, 128].flatMap { [UInt8](repeating: $0, count: 4) })
+        let mask = LayerMask(image: LayerImage(try #require(coverage.makeImage())))
+        document.layers[0].image = LayerImage(try #require(pixels.makeImage()))
+        let original = document.layers[0]
+        let added = document.applyEdgeMask(mask, to: original.id, cleanColors: true)
+        let id = try #require(added)
+        #expect(document[original.id]?.isVisible == false)
+        #expect(document[original.id]?.image == original.image)
+        let result = try #require(document[id])
+        #expect(result.mask == mask)
+        #expect(result.isVisible)
+        let bytes = try #require(Bitmap.pixels(of: result.image.cgImage)).bytes
+        #expect(bytes[4] > 110 && bytes[5] < 18 && bytes[7] == 128)
+        #expect(bytes[8...] == pixels.bytes[8...])
+        let repeated = document.applyEdgeMask(mask, to: id, cleanColors: true)
+        #expect(repeated == nil)
+    }
+
     @Test func learnedUpscaleKeepsLayerPositionsMasksAndPremultipliedEdges() throws {
         let size = CGSize(width: 12, height: 8)
         var document = Composition.blank(size: size)

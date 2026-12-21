@@ -264,7 +264,10 @@ enum LayerActions {
                                                   contrast: request["contrast"] as? Double ?? 0, shift: request["shift"] as? Double ?? 0)
             else { throw ObjectSelector.Failure.nothingFound }
             let size = composition.size
-            composition[layer.id]?.mask = LayerMask.revealing(refined, of: layer, canvasSize: size)
+            let mask = LayerMask.revealing(refined, of: layer, canvasSize: size)
+            guard let result = composition.applyEdgeMask(mask, to: layer.id, cleanColors: request["cleanColors"] as? Bool == true)
+            else { throw ObjectSelector.Failure.nothingFound }
+            return result
         case "addMask":
             let layer = try unlocked(id, in: composition)
             guard layer.mask == nil else { return nil }

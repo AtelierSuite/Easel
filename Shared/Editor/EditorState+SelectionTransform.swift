@@ -318,19 +318,23 @@ extension EditorState {
         return SelectionEditPreview(shade: shade, outline: outline, draft: draft)
     }
 
-    func applyRefinedMask() {
+    func applyRefinedMask(cleanColors: Bool = false) {
         guard let draft = selectionEditDraft, draft.refining, draft.size > 0, let selection,
               let layer = activeLayer, layer.mask == nil, !composition.isLocked(layer) else { return }
         let snapshot = composition
         closeSelectionEditDraft()
-        enqueue({ () -> LayerMask? in
+        enqueue({ () -> (Composition, UUID)? in
             let picture = CompositionRenderer.render(snapshot)
             guard let refined = selection.refined(along: picture, radius: draft.size, feather: draft.feather,
                                                    contrast: draft.contrast, shift: draft.shift) else { return nil }
-            return LayerMask.revealing(refined, of: layer, canvasSize: snapshot.size)
-        }, apply: { [weak self] mask in
-            guard let self, composition == snapshot, activeLayer?.id == layer.id else { return }
-            updateActiveLayer { $0.mask = mask }
+            let mask = LayerMask.revealing(refined, of: layer, canvasSize: snapshot.size)
+            var edited = snapshot
+            guard let id = edited.applyEdgeMask(mask, to: layer.id, cleanColors: cleanColors) else { return nil }
+            return (edited, id)
+        }, apply: { [weak self] result in
+            guard let self, composition == snapshot, activeLayer?.id == layer.id, self.selection == selection else { return }
+            write(result.0)
+            activeLayerID = result.1
             isEditingMask = true
         })
     }

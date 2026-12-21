@@ -946,8 +946,17 @@ public sealed partial class MainWindow
         var dialog = new ContentDialog { Title = Loc.T("Select.RefineEdge"),
             Content = new ScrollViewer { Content = list, MaxHeight = 520 }, XamlRoot = Root.XamlRoot,
             PrimaryButtonText = Loc.T("Select.Apply"), CloseButtonText = Loc.T("Common.Cancel") };
+        var clean = new CheckBox { Content = Loc.T("Refine.CleanCopy") };
         if (layer is { IsGroup: false, Masked: false, Locked: false, GroupLocked: false })
+        {
             dialog.SecondaryButtonText = Loc.T("Mask.AddFromSelection");
+            if (layer.Type == "pixel")
+            {
+                list.Children.Add(clean);
+                clean.Checked += (_, _) => dialog.IsPrimaryButtonEnabled = false;
+                clean.Unchecked += (_, _) => dialog.IsPrimaryButtonEnabled = true;
+            }
+        }
         JsonObject Values() => new() { ["radius"] = size.Value, ["feather"] = feather.Value,
             ["contrast"] = contrast.Value / 100, ["shift"] = shift.Value };
         int generation = 0;
@@ -986,6 +995,7 @@ public sealed partial class MainWindow
         if (answer == ContentDialogResult.Secondary && Selected == layer?.Id)
         {
             options["action"] = "refineMask";
+            options["cleanColors"] = clean.IsChecked == true;
             await Edit("layers", options, all: true);
         }
         else if (answer == ContentDialogResult.Primary)

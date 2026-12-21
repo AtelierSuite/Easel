@@ -371,6 +371,11 @@ struct ToolOptionsBar: View {
                 }
                 .accessibilityIdentifier("selectionEditCancel")
                 if draft.refining, let layer = state.activeLayer, layer.mask == nil, !state.composition.isLocked(layer) {
+                    if layer.text == nil, layer.vector == nil, layer.smartObject == nil, layer.adjustment == nil, layer.missingLink == nil {
+                        GlassIconButton(symbol: "paintbrush.pointed.fill", label: "Refine.CleanCopy") {
+                            state.applyRefinedMask(cleanColors: true)
+                        }.disabled(draft.size <= 0)
+                    }
                     GlassIconButton(symbol: "rectangle.inset.filled", label: "Mask.AddFromSelection") {
                         state.applyRefinedMask()
                     }.disabled(draft.size <= 0)
