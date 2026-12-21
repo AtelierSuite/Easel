@@ -5,6 +5,8 @@ package struct RecordedAction: Equatable, Codable, Sendable {
     private enum Step: Equatable, Codable, Sendable {
         case create(Creation, UUID, UUID)
         case focus(UUID?)
+        case selection(RecordedSelection?, CGSize)
+        case invertSelection
         case remove(UUID)
         case folder(UUID, String, Double, LayerBlendMode?, Bool)
         case visibility(Bool)
@@ -129,6 +131,26 @@ package struct RecordedAction: Equatable, Codable, Sendable {
 
     package init() {}
 
+    package var editsLayers: Bool {
+        steps.contains {
+            switch $0 {
+            case .selection, .invertSelection, .focus: return false
+            default: return true
+            }
+        }
+    }
+
+    package mutating func recordSelection(from old: Selection?, to new: Selection?, canvas: CGSize) {
+        guard old != new else { return }
+        if let old, let new, old.shape == new.shape, old.isInverted != new.isInverted {
+            steps.append(.invertSelection)
+        } else {
+            let step = Step.selection(new.map(RecordedSelection.init), canvas)
+            if case .selection = steps.last { steps[steps.count - 1] = step }
+            else { steps.append(step) }
+        }
+    }
+
     package func tracks(_ id: UUID, root: UUID?) -> Bool {
         guard let root else { return false }
         return id == root || created.contains(id)
@@ -211,7 +233,7 @@ package struct RecordedAction: Equatable, Codable, Sendable {
     }
 
     package func png(from data: Data) throws -> Data {
-        guard count > 0, !ImageCodec.isReadSmaller(data) else { throw ImageCodec.Failure.unwritable }
+        guard editsLayers, !ImageCodec.isReadSmaller(data) else { throw ImageCodec.Failure.unwritable }
         let image = try ImageCodec.decode(data)
         var document = Composition(image: image, name: "")
         guard fits(document.size, targets: 1) else { throw ImageCodec.Failure.unwritable }
@@ -240,7 +262,7 @@ package struct RecordedAction: Equatable, Codable, Sendable {
         var changedType = false
         for step in steps {
             switch step {
-            case .create, .focus, .remove, .folder: continue
+            case .create, .focus, .remove, .folder, .selection, .invertSelection: continue
             case .visibility(let value): result.isVisible = value
             case .clipped(let value): result.isClipped = value
             case .rename(let name): result.name = name
@@ -313,6 +335,7 @@ package struct RecordedAction: Equatable, Codable, Sendable {
         }
         for step in steps {
             switch step {
+            case .selection, .invertSelection: continue
             case .focus(let id):
                 flush()
                 active = id == nil ? root : id.flatMap { targets[$0] }
@@ -351,7 +374,7 @@ package struct RecordedAction: Equatable, Codable, Sendable {
         flush()
     }
 
-    func play(on id: UUID, batch: Bool, in document: inout Composition) {
+    func play(on id: UUID, batch: Bool, in document: inout Composition, selection: inout Selection?) {
         let outputs = Set(created)
         let source = outputs.contains(id) ? origin : id
         let targets = document.layers.compactMap { layer -> UUID? in
@@ -362,14 +385,32 @@ package struct RecordedAction: Equatable, Codable, Sendable {
             } else if layer.id != id { return nil }
             return layer.id
         }
-        guard fits(document.size, targets: targets.count) else { return }
-        for target in targets { replay(on: target, in: &document) }
+        guard !targets.isEmpty, fits(document.size, targets: targets.count) else { return }
+        for step in steps {
+            switch step {
+            case .selection(let clip, let canvas):
+                if let clip {
+                    guard let scaled = clip.selection(from: canvas, to: document.size) else { continue }
+                    selection = scaled
+                } else { selection = nil }
+            case .invertSelection: selection?.isInverted.toggle()
+            default: break
+            }
+        }
+        if editsLayers {
+            for target in targets { replay(on: target, in: &document) }
+        }
     }
 }
 
 extension Composition {
     package mutating func playAction(on id: UUID, batch: Bool) {
+        var selection: Selection?
+        playAction(on: id, batch: batch, selection: &selection)
+    }
+
+    package mutating func playAction(on id: UUID, batch: Bool, selection: inout Selection?) {
         guard let action = recordedAction else { return }
-        action.play(on: id, batch: batch, in: &self)
+        action.play(on: id, batch: batch, in: &self, selection: &selection)
     }
 }

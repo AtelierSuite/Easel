@@ -1572,6 +1572,72 @@ await test("recorded flood fill follows the new image boundary and skips locked 
   call({ op: "close", doc });
 });
 
+await test("recorded selection masks scale, invert once across a batch and leave the document clean", () => {
+  const { doc, rows } = call({ op: "new", width: 24, height: 20 }).response;
+  const layer = rows[0].id;
+  const run = action => call({ op: "layers", doc, action, layer }).response;
+  run("duplicate");
+  run("duplicate");
+  call({ op: "select", doc, shape: "rectangle", rect: [2, 2, 6, 6] });
+  run("recordAction");
+  call({ op: "select", doc, shape: "rectangle", rect: [12, 4, 6, 8], mode: "add" });
+  call({ op: "select", doc, shape: "invert" });
+  run("stopAction");
+  const saved = call({ op: "export", doc, format: "easel", snapshot: true }).payload;
+  const copy = call({ op: "open", name: "mask.easel" }, saved).response.doc;
+  call({ op: "resize", doc: copy, width: 48, height: 40 });
+  call({ op: "export", doc: copy, format: "easel" });
+  assert.equal(call({ op: "saved", doc: copy }).response.edited, false);
+  const played = call({ op: "layers", doc: copy, action: "batchAction", layer }).response;
+  assert.ok(played.selection);
+  assert.equal(played.edited, false);
+  call({ op: "clear", doc: copy, layer });
+  for (const row of played.rows.filter(r => r.id !== layer)) call({ op: "update", doc: copy, id: row.id, visible: false });
+  const pixels = call({ op: "render", doc: copy }).payload;
+  assert.equal(pixel(pixels, 48, 8, 8)[3], 255);
+  assert.equal(pixel(pixels, 48, 30, 16)[3], 255);
+  assert.equal(pixel(pixels, 48, 20, 16)[3], 0);
+  for (const id of [doc, copy]) call({ op: "close", doc: id });
+});
+
+await test("selection actions scale after reopening and travel through history with layer edits", () => {
+  const { doc, rows } = call({ op: "new", width: 32, height: 32 }).response;
+  const layer = rows[0].id;
+  const run = (action, key = doc) => call({ op: "layers", doc: key, layer, action }).response;
+  const select = (shape, rect, key = doc) => call({ op: "select", doc: key, shape, rect }).response.selection;
+  run("recordAction");
+  select("rectangle", [2, 3, 10, 7]);
+  select("invert");
+  const stopped = run("stopAction");
+  assert.equal(stopped.actionSteps, 2);
+  assert.equal(stopped.actionEditsLayers, false);
+  const saved = call({ op: "export", doc, format: "easel", snapshot: true }).payload;
+  const copy = call({ op: "open", name: "selection.easel" }, saved).response.doc;
+  call({ op: "resize", doc: copy, width: 64, height: 96 });
+  select("rectangle", [4, 9, 20, 21], copy);
+  const expected = select("invert", null, copy);
+  const prior = select("all", null, copy);
+  const played = run("playAction", copy);
+  assert.equal(played.selection, expected);
+  assert.equal(call({ op: "undo", doc: copy }).response.selection, prior);
+  assert.equal(call({ op: "redo", doc: copy }).response.selection, expected);
+  assert.equal(call({ op: "history", doc: copy, index: played.historyIndex - 1 }).response.selection, prior);
+  run("recordAction", copy);
+  select("none", null, copy);
+  call({ op: "update", doc: copy, id: layer, opacity: 0.25 });
+  assert.equal(run("stopAction", copy).actionEditsLayers, true);
+  call({ op: "update", doc: copy, id: layer, opacity: 1 });
+  select("all", null, copy);
+  assert.equal(run("playAction", copy).selection, null);
+  const undone = call({ op: "undo", doc: copy }).response;
+  assert.equal(undone.selection, prior);
+  assert.equal(undone.rows[0].opacity, 1);
+  const redone = call({ op: "redo", doc: copy }).response;
+  assert.equal(redone.selection, null);
+  assert.equal(redone.rows[0].opacity, 0.25);
+  for (const id of [doc, copy]) call({ op: "close", doc: id });
+});
+
 await test("recorded fills and selection edits match the source after reopening", () => {
   const { doc, rows } = call({ op: "new", width: 40, height: 32 }).response;
   const layer = rows[0].id;
@@ -1585,7 +1651,7 @@ await test("recorded fills and selection edits match the source after reopening"
   call({ op: "withSelection", doc, layer, action: "fill", color: [1, 1, 0, 1] });
   call({ op: "select", doc, shape: "rectangle", rect: [10, 10, 4, 4] });
   call({ op: "clear", doc, layer });
-  assert.equal(call({ op: "layers", doc, layer, action: "stopAction" }).response.actionSteps, 5);
+  assert.equal(call({ op: "layers", doc, layer, action: "stopAction" }).response.actionSteps, 8);
   const source = call({ op: "render", doc }).payload;
   near(pixel(source, 40, 1, 1), [0, 0, 255, 255]);
   near(pixel(source, 40, 16, 16), [255, 255, 0, 255]);
@@ -1606,10 +1672,10 @@ await test("recorded brush symmetry, selection and erasing survive archive and b
   call({ op: "select", doc, shape: "rectangle", rect: [0, 0, 32, 16] });
   const brush = { op: "stroke", doc, layer, kind: "paint", symmetry: "vertical",
     color: [1, 0, 0, 1], size: 6, points: [8, 1, 1, 8, 30, 1] };
-  assert.equal(call(brush).response.actionSteps, 1);
+  assert.equal(call(brush).response.actionSteps, 2);
   call({ op: "select", doc, shape: "none" });
   call({ ...brush, kind: "erase", symmetry: "off", points: [16, 1, 1, 16, 30, 1] });
-  assert.equal(run("stopAction").actionSteps, 2);
+  assert.equal(run("stopAction").actionSteps, 4);
   call({ op: "update", doc, id: layer, visible: false });
   run("playAction", target);
   const check = (id, scale) => {

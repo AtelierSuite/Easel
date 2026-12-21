@@ -255,6 +255,19 @@ final class Bridge {
                 else { throw Failure(message: String(localized: "Error.LayerLocked")) }
                 recordings[key] = (id, RecordedAction())
                 return describe(key)
+            case "playAction", "batchAction":
+                guard recordings[key] == nil, let layer = (request["layer"] as? String).flatMap(UUID.init(uuidString:)) else { return describe(key) }
+                let before = try document(request)
+                let previous = selections[key]
+                var composition = before
+                composition.playAction(on: layer, batch: request["action"] as? String == "batchAction", selection: &selections[key])
+                let changed = previous != selections[key]
+                if changed || before != composition {
+                    histories[key, default: History()].record(before, label: "Action.Play", restoresSelection: changed,
+                                                             selection: changed ? previous : nil)
+                    documents[key] = composition
+                }
+                return describe(key)
             case "cancelAction":
                 recordings[key] = nil
                 return describe(key)
@@ -444,6 +457,7 @@ final class Bridge {
         case "select":
             let documentID = try id(request)
             let composition = try document(request)
+            let previous = selections[documentID]
             if let shape = request["shape"] as? String, shape == "object" || shape == "subject" {
                 let point = shape == "object" ? CGPoint(x: request["x"] as? Double ?? 0, y: request["y"] as? Double ?? 0) : nil
                 let made = Selection(shape: .mask(try ObjectSelector.select(in: composition, at: point)))
@@ -454,6 +468,7 @@ final class Bridge {
             } else {
                 selections[documentID] = Arranging.select(request, in: composition, current: selections[documentID])
             }
+            recordings[documentID]?.draft.recordSelection(from: previous, to: selections[documentID], canvas: composition.size)
             return describe(documentID)
 
         #if os(Windows)
@@ -481,12 +496,10 @@ final class Bridge {
             let documentID = try id(request)
             var current = try document(request)
             var history = histories[documentID] ?? History()
-            let size = current.size
             if let target = request["index"] as? Int {
-                while target < history.undos.count, let prior = history.undo(current) { current = prior }
-                while target > history.undos.count, let next = history.redo(current) { current = next }
+                while target < history.undos.count, let prior = history.undo(current, selection: &selections[documentID]) { current = prior }
+                while target > history.undos.count, let next = history.redo(current, selection: &selections[documentID]) { current = next }
             }
-            if size != current.size { selections[documentID] = nil }
             documents[documentID] = current
             histories[documentID] = history
             return describe(documentID)
@@ -495,8 +508,7 @@ final class Bridge {
             let documentID = try id(request)
             guard let current = documents[documentID] else { throw Failure(message: "No such document") }
             var history = histories[documentID] ?? History()
-            if let state = op == "undo" ? history.undo(current) : history.redo(current) {
-                if current.size != state.size { selections[documentID] = nil }
+            if let state = op == "undo" ? history.undo(current, selection: &selections[documentID]) : history.redo(current, selection: &selections[documentID]) {
                 documents[documentID] = state
             }
             histories[documentID] = history
@@ -646,6 +658,7 @@ final class Bridge {
         let history = histories[documentID] ?? History()
         result["canExportPXD"] = pixelmatorSources[documentID] != nil && !composition.needsCopyBeforeEditing && composition.channels.isEmpty && composition.slices.isEmpty && composition.recordedAction == nil
         result["canEnlarge"] = composition.canEnlarge
+        result["actionEditsLayers"] = composition.recordedAction?.editsLayers ?? false
         result["recordingAction"] = recordings[documentID] != nil
         result["actionSteps"] = recordings[documentID]?.draft.count ?? composition.recordedAction?.count ?? 0
         result["checkpoints"] = checkpoints[documentID]?.keys.sorted() ?? []

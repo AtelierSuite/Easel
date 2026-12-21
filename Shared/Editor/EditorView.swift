@@ -164,6 +164,9 @@ struct EditorView<Actions: View>: View {
         let state = state
         let history = history
         state.edited = { history.record(from: $0, to: $1, tool: state.tool) }
+        state.actionSelectionChanged = { [weak state] before, after in
+            history.recordSelection(from: before, to: after) { [weak state] in state?.selection = $0 }
+        }
         // Always the editor's own undo manager; see `CompositionHistory`.
         history.attach(
             to: nil,

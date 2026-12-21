@@ -616,7 +616,7 @@ export class EaselWindow {
 
   actionFiles() {
     const doc = this.doc;
-    if (doc == null || this.saving || !this.info?.actionSteps || this.info.recordingAction) return;
+    if (doc == null || this.saving || !this.info?.actionEditsLayers || this.info.recordingAction) return;
     const picker = document.createElement("input");
     picker.type = "file";
     picker.accept = "image/png,image/jpeg";

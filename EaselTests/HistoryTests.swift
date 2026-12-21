@@ -6,6 +6,44 @@ import Testing
 @MainActor
 @Suite("History")
 struct HistoryTests {
+    @Test(arguments: [true, false])
+    func recordedSelectionRestoresWithTheArtwork(editOpacity: Bool) throws {
+        let source = EditorState()
+        source.attach(to: Composition.blank(size: CGSize(width: 20, height: 10))) { _ in }
+        source.recordingLayer = source.composition.layers[0].id
+        source.selection = Selection(shape: .ellipse(CGRect(x: 1, y: 2, width: 5, height: 4)))
+        source.invertSelection()
+        if editOpacity { source.update { $0.layers[0].opacity = 0.25 } }
+        source.finishAction(save: true)
+        let saved = try CompositionArchive.composition(fromZip: CompositionArchive.zipped(source.composition))
+        var target = Composition.blank(size: CGSize(width: 40, height: 30))
+        target.recordedAction = try #require(saved.recordedAction)
+        #expect(target.recordedAction?.editsLayers == editOpacity)
+        let state = EditorState()
+        let history = CompositionHistory()
+        var published = target
+        state.attach(to: target) { published = $0 }
+        state.edited = { history.record(from: $0, to: $1) }
+        history.attach(to: nil, read: { state.read() }, write: { state.write($0) }, restored: { state.showRestored($0) })
+        state.actionSelectionChanged = { before, after in
+            history.recordSelection(from: before, to: after) { state.selection = $0 }
+        }
+        state.selectAll()
+        let original = state.selection
+        state.playAction(on: target.layers[0].id, batch: false)
+        let expected = Selection(shape: .ellipse(CGRect(x: 2, y: 6, width: 10, height: 12)), isInverted: true)
+        #expect(state.selection == expected)
+        #expect(published.layers[0].opacity == (editOpacity ? 0.25 : 1))
+        #expect(history.position == 1)
+        history.undo()
+        #expect(state.selection == original)
+        #expect(published == target)
+        history.redo()
+        #expect(state.selection == expected)
+        #expect(published.layers[0].opacity == (editOpacity ? 0.25 : 1))
+    }
+
+
     @Test func aDragIsOneUndoStep() {
         let state = EditorState()
         let history = CompositionHistory()

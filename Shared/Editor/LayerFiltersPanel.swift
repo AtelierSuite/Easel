@@ -200,11 +200,11 @@ struct LayerFiltersPanel: View {
         } else {
             Button("Action.Record") { state.recordingLayer = layer.id }
                 .disabled(state.composition.isLocked(layer) || layer.isAdjustment)
-            Button("Action.Play") { state.update { $0.playAction(on: layer.id, batch: false) } }
+            Button("Action.Play") { state.playAction(on: layer.id, batch: false) }
                 .disabled(state.composition.recordedAction == nil || state.composition.isLocked(layer) || layer.isAdjustment)
             Button("Action.Files") { choosingFiles = true }
-                .disabled(processing || state.composition.recordedAction == nil)
-            Button("Action.Batch") { state.update { $0.playAction(on: layer.id, batch: true) } }
+                .disabled(processing || state.composition.recordedAction?.editsLayers != true)
+            Button("Action.Batch") { state.playAction(on: layer.id, batch: true) }
                 .disabled(state.composition.recordedAction == nil || state.composition.layers.count < 2)
         }
         Button("Filters.AutoNoise") { state.update { $0.runFilters("autoNoise", on: layer.id) } }

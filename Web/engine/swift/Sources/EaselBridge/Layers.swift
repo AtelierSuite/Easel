@@ -32,8 +32,6 @@ enum LayerActions {
             let image = try BayerDNG.develop(settings)
             guard image.size == layer.image.size else { throw BayerDNG.Failure.unsupported }
             composition[layer.id]?.image = image
-        case "playAction", "batchAction":
-            if let id { composition.playAction(on: id, batch: request["action"] as? String == "batchAction") }
         case "autoNoise", "saveFilters", "replayFilters", "batchFilters":
             if let id, let action = request["action"] as? String { composition.runFilters(action, on: id) }
         case "removeBackground":

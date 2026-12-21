@@ -122,7 +122,28 @@ final class CompositionHistory {
         }
         limit(to: min(Self.levels(for: new.size), pressureLimit))
         register(restoring: old, with: undoManager)
-        let name = HistoryNaming.name(from: old, to: new, tool: tool)
+        addStep(HistoryNaming.name(from: old, to: new, tool: tool))
+    }
+
+    func recordSelection(from before: Selection?, to after: Selection?, apply: @escaping @MainActor (Selection?) -> Void) {
+        guard before != after, let undoManager else { return }
+        lastScope = nil
+        registerSelection(before, inverse: after, manager: undoManager, apply: apply)
+        addStep(String(localized: "Action.Play"))
+    }
+
+    private func registerSelection(_ target: Selection?, inverse: Selection?, manager: UndoManager,
+                                   apply: @escaping @MainActor (Selection?) -> Void) {
+        manager.registerUndo(withTarget: self) { history in
+            MainActor.assumeIsolated {
+                history.registerSelection(inverse, inverse: target, manager: manager, apply: apply)
+                history.lastScope = nil
+                apply(target)
+            }
+        }
+    }
+
+    private func addStep(_ name: String) {
         if groupIsOpen, position > 0 {
             // Part of the same step as the change before it.
             steps[position] = name

@@ -449,7 +449,8 @@ public sealed partial class MainWindow : Window
         bool playable = Info is { } playbackInfo && playbackInfo.TryGetProperty("actionSteps", out var steps) && steps.GetInt32() > 0;
         layerCommands["recordAction"].IsEnabled = !recording && layerCommands["trace"].IsEnabled;
         layerCommands["stopAction"].IsEnabled = layerCommands["cancelAction"].IsEnabled = recording;
-        layerCommands["actionFiles"].IsEnabled = !recording && playable;
+        layerCommands["actionFiles"].IsEnabled = !recording && playable && Info is { } fileInfo
+            && fileInfo.TryGetProperty("actionEditsLayers", out var editsLayers) && editsLayers.GetBoolean();
         layerCommands["playAction"].IsEnabled = layerCommands["batchAction"].IsEnabled = !recording && playable && layerCommands["trace"].IsEnabled;
         precisionMenu.Items.Clear();
         precisionMenu.Visibility = Visibility.Collapsed;

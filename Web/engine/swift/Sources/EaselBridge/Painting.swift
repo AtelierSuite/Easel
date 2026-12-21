@@ -329,8 +329,14 @@ enum Painting {
 /// Each document's earlier and undone states, as whole compositions: their
 /// pixels are shared between states until a layer is painted.
 struct History {
-    private(set) var undos: [Composition] = []
-    private(set) var redos: [Composition] = []
+    struct Snapshot {
+        let composition: Composition
+        let restoresSelection: Bool
+        let selection: Selection?
+    }
+
+    private(set) var undos: [Snapshot] = []
+    private(set) var redos: [Snapshot] = []
     private static let limit = 50
 
     var canUndo: Bool { !undos.isEmpty }
@@ -338,23 +344,29 @@ struct History {
 
     private(set) var labels = ["History.Opened"]
 
-    mutating func record(_ composition: Composition, label: String) {
+    mutating func record(_ composition: Composition, label: String, restoresSelection: Bool = false, selection: Selection? = nil) {
         labels = Array(labels.prefix(undos.count + 1)) + [label]
         if labels.count > Self.limit + 1 { labels.removeFirst() }
-        undos.append(composition)
+        undos.append(Snapshot(composition: composition, restoresSelection: restoresSelection, selection: selection))
         if undos.count > Self.limit { undos.removeFirst() }
         redos.removeAll()
     }
 
-    mutating func undo(_ current: Composition) -> Composition? {
+    mutating func undo(_ current: Composition, selection: inout Selection?) -> Composition? {
         guard let previous = undos.popLast() else { return nil }
-        redos.append(current)
-        return previous
+        redos.append(Snapshot(composition: current, restoresSelection: previous.restoresSelection,
+                              selection: previous.restoresSelection ? selection : nil))
+        if previous.restoresSelection { selection = previous.selection }
+        else if current.size != previous.composition.size { selection = nil }
+        return previous.composition
     }
 
-    mutating func redo(_ current: Composition) -> Composition? {
+    mutating func redo(_ current: Composition, selection: inout Selection?) -> Composition? {
         guard let next = redos.popLast() else { return nil }
-        undos.append(current)
-        return next
+        undos.append(Snapshot(composition: current, restoresSelection: next.restoresSelection,
+                              selection: next.restoresSelection ? selection : nil))
+        if next.restoresSelection { selection = next.selection }
+        else if current.size != next.composition.size { selection = nil }
+        return next.composition
     }
 }

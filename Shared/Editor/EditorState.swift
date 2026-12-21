@@ -178,7 +178,28 @@ final class EditorState {
     // MARK: Selection and drafts
 
     var selection: Selection? {
-        didSet { if selection == nil, selectionEditDraft != nil { closeSelectionEditDraft() } }
+        didSet {
+            if recordingLayer != nil { actionDraft.recordSelection(from: oldValue, to: selection, canvas: composition.size) }
+            if selection == nil, selectionEditDraft != nil { closeSelectionEditDraft() }
+        }
+    }
+
+    @ObservationIgnored var actionSelectionChanged: (Selection?, Selection?) -> Void = { _, _ in }
+
+    func playAction(on id: Layer.ID, batch: Bool) {
+        guard let action = composition.recordedAction, recordingLayer == nil else { return }
+        if action.editsLayers, holdsEdits, !isHoldingEdits {
+            heldEdit = { [weak self] in self?.playAction(on: id, batch: batch) }
+            return
+        }
+        var picture = composition
+        var next = selection
+        picture.playAction(on: id, batch: batch, selection: &next)
+        if next != selection {
+            actionSelectionChanged(selection, next)
+            selection = next
+        }
+        if picture != composition { write(picture) }
     }
     /// A stroke still under the finger.
     var activeStroke: Stroke?

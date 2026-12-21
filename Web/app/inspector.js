@@ -689,7 +689,7 @@ export class LayersInspector {
       } else {
         items.push({ label: t("Action.Record"), action: () => this.layers({ ...at, action: "recordAction" }) },
           { label: t("Action.Play"), disabled: !this.info.actionSteps, action: () => this.layers({ ...at, action: "playAction" }) },
-          { label: t("Action.Files"), disabled: !this.info.actionSteps, action: () => this.window.actionFiles() },
+          { label: t("Action.Files"), disabled: !this.info.actionEditsLayers, action: () => this.window.actionFiles() },
           { label: t("Action.Batch"), disabled: !this.info.actionSteps, action: () => this.layers({ ...at, action: "batchAction" }) });
       }
       if (row.precision) {
