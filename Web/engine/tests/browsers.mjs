@@ -55,6 +55,42 @@ try {
       assert.equal(await page.locator('[aria-modal="true"] :focus').count(), 1);
       await page.keyboard.press("Escape");
       await page.locator(".ds-sheet").waitFor({ state: "detached" });
+      await page.evaluate(async () => {
+        const { response: { doc } } = await easel.engine.call("new", { width: 128, height: 80, fill: [0, 0, 0, 0] });
+        const paths = [[[5, 3], [62, 3], [62, 65], [5, 65]], [[66, 42], [126, 42]]].map((points, i) => ({
+          nodes: points.map(([x, y]) => ({ x, y, smooth: false })), closed: !i, fill: [1, 0, 0, 1], stroke: null, strokeWidth: 1,
+        }));
+        const { response: { added: layer } } = await easel.engine.call("vector", { doc, action: "add", paths });
+        const style = (path, options) => easel.engine.call("vector", { doc, action: "style", layer, path, ...options });
+        await style(1, { text: { string: "Test", fontSize: 16, color: [0, 0, 1, 1] } });
+        const canvas = document.createElement("canvas");
+        canvas.width = 128;
+        canvas.height = 80;
+        const context = canvas.getContext("2d", { willReadFrequently: true });
+        for (const options of [{ pattern: "checker" }, { gradient: "angular" }, { gradient: "diamond" }]) {
+          await style(0, options);
+          const { payload } = await easel.engine.call("export", { doc, format: "svg", snapshot: true });
+          const xml = new TextDecoder().decode(payload);
+          if (!xml.includes("<textPath ") || !xml.includes("<pattern ")) throw Error("SVG shapes flattened");
+          const image = new Image();
+          image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);
+          await image.decode();
+          context.clearRect(0, 0, 128, 80);
+          context.drawImage(image, 0, 0);
+          const rendered = context.getImageData(0, 0, 128, 80).data;
+          const { payload: expected } = await easel.engine.call("render", { doc });
+          for (const x of [8, 18, 30, 41, 52]) {
+            for (const y of [7, 16, 28, 40, 54]) {
+              const index = (y * 128 + x) * 4 + 3;
+              if (Math.abs(rendered[index] - expected[index]) > 4) {
+                throw Error("SVG " + JSON.stringify(options) + " at " + [x, y, rendered[index], expected[index]]);
+              }
+            }
+          }
+          if (!context.getImageData(66, 20, 60, 30).data.some((v, i) => i % 4 === 3 && v > 128)) throw Error("Missing path text");
+        }
+        await easel.engine.call("close", { doc });
+      });
       const textBounds = await page.evaluate(async bytes => {
         const { response: { doc } } = await easel.engine.call("open", { name: "words.ai" }, Uint8Array.from(bytes));
         const { payload } = await easel.engine.call("render", { doc });

@@ -398,11 +398,16 @@ await test("paths take gradients, patterns, stroke styles and text, grow, outlin
   assert.equal(paths()[0].gradient.stops.length, 3);
   assert.equal(paths()[1].gradient, null);
   call({ op: "vector", doc, layer, action: "style", pattern: "dots" });
+  const exportSvg = () => new TextDecoder().decode(call({ op: "export", doc, format: "svg", snapshot: true }).payload);
+  assert.match(exportSvg(), /<pattern [^>]*patternUnits="userSpaceOnUse"/);
+  assert.match(exportSvg(), /<circle /);
   assert.equal(paths()[0].pattern, "dots");
   assert.equal(paths()[0].gradient, null);
   call({ op: "vector", doc, layer, action: "style", strokeStyle: { dash: "dashed", endArrow: "triangle" } });
   assert.equal(paths()[1].strokeStyle.dash, "dashed");
   call({ op: "vector", doc, layer, action: "style", path: 1, text: { string: "Hello" } });
+  assert.match(exportSvg(), /<textPath xlink:href="#baseline[0-9]+" startOffset="0%">Hello<\/textPath>/);
+  assert.match(exportSvg(), /fill="url\(#pattern[0-9]+\)"/);
   assert.equal(paths()[1].text.string, "Hello");
   assert.equal(paths()[1].stroke, null);
   call({ op: "vector", doc, layer, action: "style", path: 1, text: null });
