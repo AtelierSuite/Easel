@@ -8,6 +8,7 @@ import { decodeHEIC, isHEIF } from "./heic.js";
 
 const DOCUMENT_TYPES = {
   "image/vnd.adobe.photoshop": [".psd", ".psb"],
+  "application/pdf": [".pdf", ".ai"],
   "application/zip": [".zip"],
   "application/octet-stream": [".pxd", ".easel"],
   "image/png": [".png"],
@@ -23,7 +24,7 @@ const DOCUMENT_TYPES = {
 /** The longest side the engine keeps a picture at, as `Bitmap.maximumDimension`. */
 const MAX_SIDE = 8192;
 
-const ENGINE_READS = new Set(["psd", "psb", "pxd", "easel", "zip", "png", "jpg", "jpeg", "gif"]);
+const ENGINE_READS = new Set(["pdf", "ai", "psd", "psb", "pxd", "easel", "zip", "png", "jpg", "jpeg", "gif"]);
 
 const extension = (name) => (name.includes(".") ? name.slice(name.lastIndexOf(".") + 1).toLowerCase() : "");
 
@@ -139,7 +140,7 @@ async function readChildren(directory, prefix, entries) {
 /** Whether a file is a picture rather than a layered document. */
 export function isPicture(file) {
   const kind = extension(file.name);
-  return file.type.startsWith("image/") ? !["psd", "psb", "pxd", "easel", "zip"].includes(kind) : ["png", "jpg", "jpeg", "gif"].includes(kind);
+  return file.type.startsWith("image/") ? !["pdf", "ai", "psd", "psb", "pxd", "easel", "zip"].includes(kind) : ["png", "jpg", "jpeg", "gif"].includes(kind);
 }
 
 /**

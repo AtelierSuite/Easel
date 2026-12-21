@@ -1,0 +1,426 @@
+import CoreGraphics
+import Foundation
+import zlib
+
+package enum PDFImport {
+    private static let invalid = CocoaError(.fileReadCorruptFile)
+    private static let unsupported = CocoaError(.fileReadUnsupportedScheme)
+
+    package static func composition(from data: Data) throws -> Composition {
+        guard data.starts(with: "%PDF-".utf8), data.count <= 256 * 1024 * 1024,
+              let marker = data.range(of: Data("startxref".utf8), options: .backwards) else { throw invalid }
+        let bytes = Array(data)
+        var scanner = Scanner(bytes: bytes, index: data.distance(from: data.startIndex, to: marker.upperBound))
+        guard let start = Int(try scanner.token()), bytes.indices.contains(start) else { throw invalid }
+        scanner.index = start
+        guard try scanner.token() == "xref" else { throw unsupported }
+        var offsets: [Int: Int] = [:]
+        while true {
+            let token = try scanner.token()
+            if token == "trailer" { break }
+            guard let first = Int(token), (0...1000000).contains(first),
+                  let count = Int(try scanner.token()), (0...50000).contains(count), offsets.count + count <= 50000 else { throw invalid }
+            for id in first..<(first + count) {
+                guard let offset = Int(try scanner.token()) else { throw invalid }
+                let generation = try scanner.token()
+                if try scanner.token() == "n", Int(generation) == 0, bytes.indices.contains(offset) { offsets[id] = offset }
+            }
+        }
+        let trailer = try scanner.value()
+        guard trailer["/Encrypt"] == nil, trailer["/Prev"] == nil else { throw unsupported }
+        var file = File(bytes: bytes, offsets: offsets)
+        let catalog = try file.resolve(trailer["/Root"])
+        let tree = try file.resolve(catalog["/Pages"])
+        guard tree["/Count"]?.number == 1 else { throw unsupported }
+        var page = tree
+        for _ in 0..<12 {
+            guard let child = page["/Kids"]?.items.first else { break }
+            let next = try file.resolve(child)
+            guard case .dictionary(var fields) = next else { throw invalid }
+            for key in ["/Resources", "/MediaBox", "/CropBox", "/Rotate"] where fields[key] == nil { fields[key] = page[key] }
+            page = .dictionary(fields)
+        }
+        guard page["/Type"]?.name == "/Page", (page["/Rotate"]?.number ?? 0) == 0,
+              (page["/UserUnit"]?.number ?? 1) == 1, page["/Annots"] == nil else { throw unsupported }
+        let box = try file.resolve(page["/CropBox"] ?? page["/MediaBox"]).items.compactMap(\.number)
+        guard box.count == 4, box.allSatisfy({ abs($0) <= 1000000 }) else { throw invalid }
+        let size = CGSize(width: ceil(box[2] - box[0]), height: ceil(box[3] - box[1]))
+        let limit = Double(Bitmap.maximumDimension)
+        guard (1...limit).contains(size.width), (1...limit).contains(size.height) else { throw unsupported }
+        var drawing = Drawing(canvas: size, state: State(matrix: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: -box[0], ty: box[3])))
+        let resources = try file.resolve(page["/Resources"] ?? .dictionary([:]))
+        guard let contents = page["/Contents"] else { throw invalid }
+        let refs = contents.items.isEmpty ? [contents] : contents.items
+        guard refs.count <= 256 else { throw unsupported }
+        for ref in refs {
+            let (_, stream) = try file.stream(ref, limit: 8 * 1024 * 1024)
+            try drawing.read(stream, resources: resources, file: &file)
+        }
+        try drawing.flush()
+        guard !drawing.layers.isEmpty, drawing.stack.isEmpty else { throw invalid }
+        return Composition(size: size, layers: drawing.layers)
+    }
+
+    private enum Object {
+        case name(String), number(Double), array([Object]), dictionary([String: Object]), reference(Int)
+        var name: String? { if case .name(let s) = self { s } else { nil } }
+        var number: Double? { if case .number(let n) = self { n } else { nil } }
+        var items: [Object] { if case .array(let a) = self { a } else { [] } }
+        subscript(key: String) -> Object? {
+            if case .dictionary(let fields) = self { return fields[key] }
+            return nil
+        }
+    }
+
+    private struct Scanner {
+        let bytes: [UInt8]
+        var index = 0
+        var budget = 300000
+
+        mutating func space() {
+            while index < bytes.count {
+                if bytes[index] == 37 {
+                    while index < bytes.count, bytes[index] != 10, bytes[index] != 13 { index += 1 }
+                } else if bytes[index] <= 32 { index += 1 } else { break }
+            }
+        }
+
+        mutating func token() throws -> String {
+            space()
+            guard budget > 0, index < bytes.count else { throw invalid }
+            budget -= 1
+            let start = index, first = bytes[index]
+            index += 1
+            if first == 60 || first == 62 {
+                if index < bytes.count, bytes[index] == first { index += 1 }
+                else if first == 60 {
+                    while index < bytes.count, bytes[index] != 62 { index += 1 }
+                    guard index < bytes.count else { throw invalid }
+                    index += 1
+                    return "string"
+                }
+            } else if first == 40 {
+                var depth = 1
+                while index < bytes.count, depth > 0 {
+                    switch bytes[index] {
+                    case 40: depth += 1
+                    case 41: depth -= 1
+                    case 92: index += 1
+                    default: break
+                    }
+                    index += 1
+                }
+                guard depth == 0 else { throw invalid }
+                return "string"
+            } else if first != 91 && first != 93 {
+                while index < bytes.count, bytes[index] > 32, ![37, 40, 41, 47, 60, 62, 91, 93].contains(bytes[index]) { index += 1 }
+            }
+            guard index - start <= 512 else { throw invalid }
+            return String(decoding: bytes[start..<index], as: UTF8.self)
+        }
+
+        mutating func value(depth: Int = 0) throws -> Object {
+            guard depth < 24 else { throw unsupported }
+            let key = try token()
+            if key == "<<" {
+                var fields: [String: Object] = [:]
+                while true {
+                    let name = try token()
+                    if name == ">>" { break }
+                    guard name.hasPrefix("/") else { throw invalid }
+                    fields[name] = try value(depth: depth + 1)
+                }
+                return .dictionary(fields)
+            }
+            if key == "[" {
+                var list: [Object] = []
+                space()
+                while index < bytes.count, bytes[index] != 93 {
+                    list.append(try value(depth: depth + 1))
+                    space()
+                }
+                guard index < bytes.count else { throw invalid }
+                index += 1
+                return .array(list)
+            }
+            if let n = Double(key), n.isFinite {
+                let saved = index
+                if let id = Int(key), (try? token()) == "0", (try? token()) == "R" { return .reference(id) }
+                index = saved
+                return .number(n)
+            }
+            return .name(key)
+        }
+    }
+
+    private struct File {
+        let bytes: [UInt8]
+        let offsets: [Int: Int]
+        var remaining = 256 * 1024 * 1024
+
+        func object(_ id: Int) throws -> (Object, Scanner) {
+            guard let index = offsets[id] else { throw invalid }
+            var scanner = Scanner(bytes: bytes, index: index)
+            guard try scanner.token() == String(id), try scanner.token() == "0", try scanner.token() == "obj" else { throw invalid }
+            let value = try scanner.value()
+            return (value, scanner)
+        }
+
+        func resolve(_ value: Object?) throws -> Object {
+            guard let value else { throw invalid }
+            if case .reference(let id) = value { return try object(id).0 }
+            return value
+        }
+
+        mutating func stream(_ ref: Object, limit: Int) throws -> (Object, [UInt8]) {
+            guard case .reference(let id) = ref else { throw invalid }
+            var (info, scanner) = try object(id)
+            guard try scanner.token() == "stream", let length = try resolve(info["/Length"]).number,
+                  let count = Int(exactly: length), count > 0, count <= remaining else { throw invalid }
+            if scanner.index < bytes.count, bytes[scanner.index] == 13 { scanner.index += 1 }
+            if scanner.index < bytes.count, bytes[scanner.index] == 10 { scanner.index += 1 }
+            guard count <= bytes.count - scanner.index else { throw invalid }
+            let data = bytes[scanner.index..<(scanner.index + count)]
+            let capacity = min(limit, remaining)
+            guard info["/DecodeParms"] == nil else { throw unsupported }
+            if let filter = info["/Filter"] {
+                guard filter.name == "/FlateDecode" || (filter.items.count == 1 && filter.items[0].name == "/FlateDecode") else { throw unsupported }
+                var buffer = [UInt8](repeating: 0, count: capacity)
+                var size = uLongf(capacity)
+                let result = data.withUnsafeBufferPointer { input in
+                    buffer.withUnsafeMutableBufferPointer { out in
+                        uncompress(out.baseAddress, &size, input.baseAddress, uLong(count))
+                    }
+                }
+                guard result == Z_OK else { throw invalid }
+                remaining -= max(count, Int(size))
+                return (info, Array(buffer.prefix(Int(size))))
+            }
+            guard count <= capacity else { throw unsupported }
+            remaining -= count
+            return (info, Array(data))
+        }
+    }
+}
+
+extension PDFImport {
+    private struct State {
+        var matrix: CGAffineTransform
+        var fill = RGBAColor.black
+        var stroke = RGBAColor.black
+        var fillChannels = 1
+        var strokeChannels = 1
+        var width = 1.0
+        var style = VectorStrokeStyle(cap: .butt, join: .miter)
+    }
+
+    private struct Drawing {
+        let canvas: CGSize
+        var state: State
+        var stack: [State] = []
+        var layers: [Layer] = []
+        var paths: [VectorPath] = []
+        var contours: [[VectorNode]] = []
+        var nodes: [VectorNode] = []
+        var closed = false
+        var pixelBudget = 96_000_000.0
+        var operations = 100000
+
+        mutating func flush() throws {
+            guard !paths.isEmpty else { return }
+            let bounds = VectorContent(paths: paths).bounds.integral
+            guard !bounds.isNull, bounds.width <= 8192, bounds.height <= 8192 else { throw unsupported }
+            pixelBudget -= bounds.width * bounds.height
+            guard pixelBudget >= 0, layers.count < 512 else { throw unsupported }
+            layers.append(.vector(paths, name: "PDF \(layers.count + 1)"))
+            paths = []
+        }
+
+        mutating func finishContour() {
+            if nodes.count > 2, nodes.first?.point == nodes.last?.point {
+                let end = nodes.removeLast()
+                nodes[0].controlIn = end.controlIn
+                closed = true
+            }
+            if nodes.count > 1 { contours.append(nodes) }
+            nodes = []
+        }
+
+        mutating func paint(_ op: String) throws {
+            finishContour()
+            defer { contours = []; closed = false }
+            guard op != "n", let first = contours.first else { return }
+            let fills = !["s", "S"].contains(op)
+            let strokes = !["f", "F", "f*"].contains(op)
+            let width = state.width * hypot(state.matrix.a, state.matrix.b)
+            guard width.isFinite, (0...8192).contains(width), paths.count < 10000 else { throw unsupported }
+            let path = VectorPath(nodes: first, isClosed: closed || fills || op == "s",
+                                  extraContours: contours.count > 1 ? Array(contours.dropFirst()) : nil,
+                                  fill: fills ? state.fill : nil, stroke: strokes ? state.stroke : nil,
+                                  strokeWidth: strokes ? max(width, 0.1) : 0, strokeStyle: strokes ? state.style : nil)
+            paths.append(path)
+        }
+
+        mutating func place(_ ref: Object, resources: Object, file: inout File, depth: Int) throws {
+            let header = try file.resolve(ref)
+            if header["/Subtype"]?.name == "/Form" {
+                guard depth < 8, nodes.isEmpty, contours.isEmpty else { throw unsupported }
+                let (form, commands) = try file.stream(ref, limit: 8 * 1024 * 1024)
+                let nested = try file.resolve(form["/Resources"] ?? resources)
+                let saved = state, prior = stack
+                stack = []
+                if let matrix = form["/Matrix"] {
+                    let v = matrix.items.compactMap(\.number)
+                    guard v.count == 6, v.allSatisfy({ abs($0) <= 10000 }) else { throw unsupported }
+                    state.matrix = CGAffineTransform(a: v[0], b: v[1], c: v[2], d: v[3], tx: v[4], ty: v[5]).concatenating(saved.matrix)
+                }
+                try read(commands, resources: nested, file: &file, depth: depth + 1)
+                guard stack.isEmpty, nodes.isEmpty, contours.isEmpty else { throw invalid }
+                state = saved
+                stack = prior
+                return
+            }
+            guard let width = header["/Width"]?.number, let height = header["/Height"]?.number,
+                  (1...8192).contains(width), (1...8192).contains(height) else { throw unsupported }
+            try flush()
+            let (info, rgb) = try file.stream(ref, limit: 3 * Int(width) * Int(height))
+            guard info["/Subtype"]?.name == "/Image", info["/ColorSpace"]?.name == "/DeviceRGB",
+                  info["/BitsPerComponent"]?.number == 8, info["/Decode"] == nil, info["/Mask"] == nil,
+                  let w = Int(exactly: width), let h = Int(exactly: height), rgb.count == w * h * 3 else { throw unsupported }
+            let t = state.matrix
+            guard t.b == 0, t.c == 0, t.a > 0, t.d < 0 else { throw unsupported }
+            pixelBudget -= width * height
+            guard pixelBudget >= 0, layers.count < 512 else { throw unsupported }
+            var alpha: [UInt8]?
+            if let mask = info["/SMask"] {
+                let (gray, bytes) = try file.stream(mask, limit: w * h)
+                guard bytes.count == w * h, gray["/ColorSpace"]?.name == "/DeviceGray",
+                      gray["/Width"]?.number == width, gray["/Height"]?.number == height,
+                      gray["/BitsPerComponent"]?.number == 8, gray["/Decode"] == nil else { throw unsupported }
+                alpha = bytes
+            }
+            var rgba = [UInt8](repeating: 0, count: w * h * 4)
+            for i in 0..<(w * h) {
+                let a = alpha?[i] ?? 255
+                for c in 0..<3 { rgba[4 * i + c] = UInt8((Int(rgb[3 * i + c]) * Int(a) + 127) / 255) }
+                rgba[4 * i + 3] = a
+            }
+            guard let image = PixelBuffer(width: w, height: h, bytes: rgba).makeImage() else { throw invalid }
+            let position = CGPoint(x: t.tx + t.a / 2, y: t.ty + t.d / 2)
+            layers.append(Layer(name: String(localized: "Layer.DefaultName.Image"), image: LayerImage(image),
+                                transform: LayerTransform(position: position, scaleX: t.a / width, scaleY: -t.d / height)))
+        }
+
+        mutating func read(_ data: [UInt8], resources: Object, file: inout File, depth: Int = 0) throws {
+            let images = try file.resolve(resources["/XObject"] ?? .dictionary([:]))
+            let spaces = try file.resolve(resources["/ColorSpace"] ?? .dictionary([:]))
+            let graphics = try file.resolve(resources["/ExtGState"] ?? .dictionary([:]))
+            var scanner = Scanner(bytes: data)
+            var args: [Double] = []
+            var resource: String?
+            while true {
+                scanner.space()
+                guard scanner.index < data.count else { break }
+                let op = try scanner.token()
+                if let n = Double(op) {
+                    guard n.isFinite, abs(n) <= 1000000, args.count < 16 else { throw unsupported }
+                    args.append(n)
+                    continue
+                }
+                if op.hasPrefix("/") { resource = op; continue }
+                guard operations > 0 else { throw unsupported }
+                operations -= 1
+                let t = state.matrix
+                func point(_ x: Double, _ y: Double) throws -> CGPoint {
+                    let p = CGPoint(x: x, y: y).applying(t)
+                    guard abs(p.x) < 1000000, abs(p.y) < 1000000 else { throw unsupported }
+                    return p
+                }
+                switch (op, args.count) {
+                case ("q", 0):
+                    guard stack.count < 64 else { throw unsupported }
+                    stack.append(state)
+                case ("Q", 0):
+                    guard let saved = stack.popLast() else { throw invalid }
+                    state = saved
+                case ("cm", 6):
+                    let m = CGAffineTransform(a: args[0], b: args[1], c: args[2], d: args[3], tx: args[4], ty: args[5]).concatenating(t)
+                    guard [m.a, m.b, m.c, m.d, m.tx, m.ty].allSatisfy({ abs($0) <= 1000000 }) else { throw unsupported }
+                    state.matrix = m
+                case ("m", 2):
+                    finishContour()
+                    closed = false
+                    nodes = [VectorNode(point: try point(args[0], args[1]))]
+                case ("l", 2):
+                    guard !nodes.isEmpty else { throw invalid }
+                    nodes.append(VectorNode(point: try point(args[0], args[1])))
+                case ("c", 6), ("v", 4), ("y", 4):
+                    guard let last = nodes.last else { throw invalid }
+                    let end = try point(args[args.count - 2], args[args.count - 1])
+                    let start = op == "v" ? last.point : try point(args[0], args[1])
+                    let control = op == "y" ? end : try point(args[args.count - 4], args[args.count - 3])
+                    nodes[nodes.count - 1].controlOut = start
+                    nodes.append(VectorNode(point: end, controlIn: control))
+                case ("re", 4):
+                    finishContour()
+                    let x = args[0], y = args[1], right = x + args[2], top = y + args[3]
+                    nodes = try [point(x, y), point(right, y), point(right, top), point(x, top)].map { VectorNode(point: $0) }
+                    closed = true
+                case ("W", 0), ("W*", 0):
+                    guard contours.isEmpty, nodes.count == 4, closed, nodes.allSatisfy({ $0.controlIn == nil && $0.controlOut == nil }),
+                          nodes[0].point.y == nodes[1].point.y, nodes[1].point.x == nodes[2].point.x,
+                          nodes[2].point.y == nodes[3].point.y, nodes[3].point.x == nodes[0].point.x,
+                          min(nodes[0].point.x, nodes[2].point.x) <= 0, max(nodes[0].point.x, nodes[2].point.x) >= canvas.width,
+                          min(nodes[0].point.y, nodes[2].point.y) <= 0, max(nodes[0].point.y, nodes[2].point.y) >= canvas.height
+                    else { throw unsupported }
+                case ("h", 0): closed = true
+                case (_, 0) where ["S", "s", "f", "F", "f*", "B", "B*", "b", "b*", "n"].contains(op): try paint(op)
+                case ("w", 1): state.width = args[0]
+                case ("J", 1): state.style.cap = args[0] == 0 ? .butt : args[0] == 1 ? .round : .square
+                case ("j", 1): state.style.join = args[0] == 0 ? .miter : args[0] == 1 ? .round : .bevel
+                case ("M", 1), ("i", 1), ("ri", 0), ("BMC", 0), ("EMC", 0): break
+                case ("gs", 0):
+                    guard let resource else { throw invalid }
+                    let entry = try file.resolve(graphics[resource])
+                    guard (entry["/ca"]?.number ?? 1) == 1, (entry["/CA"]?.number ?? 1) == 1,
+                          (entry["/BM"]?.name ?? "/Normal") == "/Normal", entry["/SMask"] == nil else { throw unsupported }
+                case ("cs", 0), ("CS", 0):
+                    guard let resource else { throw invalid }
+                    let space = try file.resolve(spaces[resource] ?? .name(resource))
+                    let channels: Int
+                    switch space.name {
+                    case "/DeviceRGB": channels = 3
+                    case "/DeviceGray": channels = 1
+                    case "/DeviceCMYK": channels = 4
+                    default:
+                        guard space.items.count == 2, space.items[0].name == "/ICCBased",
+                              let value = try file.resolve(space.items[1])["/N"]?.number, [1.0, 3.0, 4.0].contains(value) else { throw unsupported }
+                        channels = Int(value)
+                    }
+                    if op == "cs" { state.fillChannels = channels } else { state.strokeChannels = channels }
+                case ("rg", 3), ("RG", 3), ("g", 1), ("G", 1), ("k", 4), ("K", 4),
+                     ("sc", _), ("SC", _), ("scn", _), ("SCN", _):
+                    if op.lowercased().hasPrefix("sc") {
+                        guard resource == nil, args.count == (op == op.lowercased() ? state.fillChannels : state.strokeChannels) else { throw unsupported }
+                    }
+                    let v = args.map { min(1, max(0, $0)) }
+                    let color: RGBAColor
+                    if v.count == 4 {
+                        let black = 1 - v[3]
+                        color = RGBAColor(red: (1 - v[0]) * black, green: (1 - v[1]) * black, blue: (1 - v[2]) * black)
+                    } else {
+                        color = RGBAColor(red: v[0], green: v.count == 1 ? v[0] : v[1], blue: v.last!)
+                    }
+                    if op == op.lowercased() { state.fill = color } else { state.stroke = color }
+                case ("Do", 0):
+                    guard let resource, let ref = images[resource] else { throw unsupported }
+                    try place(ref, resources: resources, file: &file, depth: depth)
+                default: throw unsupported
+                }
+                args.removeAll(keepingCapacity: true)
+                resource = nil
+            }
+            guard args.isEmpty else { throw invalid }
+        }
+    }
+}

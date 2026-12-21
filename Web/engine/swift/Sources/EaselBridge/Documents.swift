@@ -13,6 +13,7 @@ enum Documents {
             return try CompositionArchive.composition(from: wrapper)
         }
         let bytes = [UInt8](data.prefix(4))
+        if bytes == Array("%PDF".utf8) { return try PDFImport.composition(from: data) }
         if bytes == Array("8BPS".utf8) { return try PSDReader.composition(from: data) }
         if bytes.starts(with: [0x50, 0x4B]) {
             if lower.hasSuffix(".pxd") || (try? ZipArchive.entry(named: PXDFormat.databaseName, in: data)) != nil {

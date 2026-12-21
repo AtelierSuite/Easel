@@ -238,7 +238,7 @@ public sealed partial class MainWindow
     async Task OpenChosen()
     {
         var picker = Initialize(new FileOpenPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary });
-        foreach (var type in DocumentTypes.Append(".zip").Concat(PictureTypes)) picker.FileTypeFilter.Add(type);
+        foreach (var type in DocumentTypes.Append(".zip").Append(".pdf").Append(".ai").Concat(PictureTypes)) picker.FileTypeFilter.Add(type);
         var file = await picker.PickSingleFileAsync();
         if (file != null) await ConfirmDiscard(() => Open(file.Path));
     }

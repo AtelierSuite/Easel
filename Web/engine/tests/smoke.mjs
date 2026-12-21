@@ -368,6 +368,14 @@ await test("paths take gradients, patterns, stroke styles and text, grow, outlin
   assert.match(pdf, /^%PDF-1.4/);
   assert.match(pdf, /B\*/);
   assert.match(pdf, /\/SMask/);
+  for (const name of ["shapes.pdf", "illustration.ai"]) {
+    const open = call({ op: "open", name }, Buffer.from(pdf, "latin1")).response;
+    const vector = open.rows.find(row => row.type === "vector");
+    assert.equal(open.rows.length, 2);
+    assert.equal(call({ op: "paths", doc: open.doc, layer: vector.id }).response.paths.length, 2);
+    near(pixel(call({ op: "render", doc: open.doc }).payload, 60, 12, 12), [255, 0, 0, 255]);
+    call({ op: "close", doc: open.doc });
+  }
   const xref = Number(pdf.match(/startxref\n(\d+)/)[1]);
   assert.equal(pdf.slice(xref, xref + 4), "xref");
   for (const [index, match] of [...pdf.slice(xref).matchAll(/(\d{10}) 00000 n/g)].entries()) {

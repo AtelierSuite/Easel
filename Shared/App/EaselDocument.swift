@@ -4,6 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension UTType {
+    static let illustratorArtwork = UTType("com.adobe.illustrator.ai-image") ?? UTType(importedAs: "com.adobe.illustrator.ai-image")
     /// Easel's own layered document, declared in Info.plist.
     static let easelImage = UTType(exportedAs: "com.tsubuzaki.Easel.image", conformingTo: .package)
     /// Photoshop documents, declared by the system.
@@ -27,7 +28,7 @@ struct EaselDocument: FileDocument {
     /// then they are saved as an Easel copy before they are edited, as is
     /// a picture too large to be read whole.
     static let readableContentTypes: [UTType] = [
-        .easelImage, .zip, .png, .jpeg, .heic, .photoshopImage, .photoshopLargeImage,
+        .easelImage, .pdf, .illustratorArtwork, .zip, .png, .jpeg, .heic, .photoshopImage, .photoshopLargeImage,
         .pixelmatorProImage, .pixelmatorProPackage,
     ]
     static let writableContentTypes: [UTType] = [
@@ -50,6 +51,10 @@ struct EaselDocument: FileDocument {
     }
 
     static func composition(from file: FileWrapper, contentType: UTType) throws -> Composition {
+        if contentType.conforms(to: .pdf) || contentType.conforms(to: .illustratorArtwork) {
+            guard let data = file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+            return try PDFImport.composition(from: data)
+        }
         // Earlier builds saved Easel packages over Pixelmator files, keeping
         // their names; those open as the Easel images they now are.
         if contentType.conforms(to: .zip), !isPixelmator(contentType) {
@@ -77,6 +82,10 @@ struct EaselDocument: FileDocument {
 
     /// The document as a file of this type, given the file it is saved over.
     func written(as contentType: UTType, existing: FileWrapper?) throws -> FileWrapper {
+        if contentType.conforms(to: .pdf) || contentType.conforms(to: .illustratorArtwork) {
+            guard let existing else { throw CocoaError(.fileWriteUnknown) }
+            return existing
+        }
         // A file that would lose something is left exactly as it was until
         // it has been saved as a copy.
         if composition.needsCopyBeforeEditing, let existing,

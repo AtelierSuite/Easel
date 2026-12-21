@@ -52,6 +52,19 @@
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
+			<string>PDF Artwork</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.adobe.pdf</string>
+				<string>com.adobe.illustrator.ai-image</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
 			<string>Photoshop Document</string>
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>

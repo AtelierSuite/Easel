@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import Testing
+import UniformTypeIdentifiers
 @testable import Easel
 @testable import Paintbrush
 
@@ -48,6 +49,33 @@ struct VectorExportTests {
         composition.layers[1].filters = [LayerFilter(kind: .motionBlur)]
         let svg = try #require(String(data: SVGWriter.data(for: composition), encoding: .utf8))
         #expect(!svg.contains("fill=\"#FF0000\""))
+    }
+
+    @Test func pdfAndIllustratorOpenAsEditableCopies() throws {
+        let shape = VectorPath.shape(ShapeSpec(kind: .rectangle, start: CGPoint(x: 20, y: 20), end: CGPoint(x: 80, y: 80),
+                                               isFilled: true, lineWidth: 1, color: RGBAColor(red: 1, green: 0, blue: 0)))
+        let source = Composition(size: size, layers: [.vector(shape, name: "Square")])
+        let data = PDFWriter.data(for: source)
+        for suffix in ["pdf", "ai"] {
+            let wrapper = FileWrapper(regularFileWithContents: data)
+            let type: UTType = suffix == "pdf" ? .pdf : .illustratorArtwork
+            let document = try EaselDocument.composition(from: wrapper, contentType: type)
+            let saved = try EaselDocument(composition: document).written(as: type, existing: wrapper)
+            #expect(saved.regularFileContents == data)
+            #expect(document.size == size)
+            #expect(document.layers.first?.vector?.paths.first?.nodes.count == 4)
+            let image = CompositionRenderer.render(document)
+            let expected = TestImages.pixel(CompositionRenderer.render(source), x: 50, y: 50)
+            let actual = TestImages.pixel(image, x: 50, y: 50)
+            #expect(abs(actual.red - expected.red) <= 1)
+            #expect(abs(actual.green - expected.green) <= 1)
+            #expect(abs(actual.blue - expected.blue) <= 1)
+            #expect(actual.alpha == expected.alpha)
+            let url = URL(fileURLWithPath: "/tmp/Artwork." + suffix)
+            #expect(DocumentConversion.requiresCopy(url, composition: document))
+            #expect(!DocumentConversion.canConvert(url))
+        }
+        #expect(throws: (any Error).self) { try PDFImport.composition(from: Data(data.dropLast(64))) }
     }
 
     @Test func pdfIsOnePageThatLooksLikeThePicture() throws {
