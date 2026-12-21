@@ -105,6 +105,52 @@ struct PSDWriterTests {
         #expect(edited.suffix(bytes.count).prefix(depth / 8) == Data(count: depth / 8))
     }
 
+    @Test(arguments: [16, 32], [false, true])
+    func clippedLayersAndMaskedFoldersKeepSamples(depth: Int, large: Bool) throws {
+        let size = CGSize(width: 1, height: 1)
+        func plane(_ value: Double) -> Data {
+            if depth == 16 {
+                let word = UInt16((value * 65535).rounded())
+                return Data([UInt8(word >> 8), UInt8(truncatingIfNeeded: word)])
+            }
+            let bits = Float(value).bitPattern
+            return Data([24, 16, 8, 0].map { UInt8(truncatingIfNeeded: bits >> $0) })
+        }
+        func image(_ planes: [Data]) -> LayerImage {
+            let raster = PrecisionRaster(mode: 1, depth: depth, planes: planes, profile: nil)
+            return LayerImage(Bitmap.solid(size: size, color: .white), precision: raster)
+        }
+        let coverage = depth == 16 ? 32769.0 / 65535 : 0.500125
+        let mask = depth == 16 ? 16387.0 / 65535 : 0.250125
+        let tint = depth == 16 ? 49153.0 / 65535 : 1.375
+        var group = LayerGroup(name: "Isolated")
+        group.blendMode = .normal
+        group.mask = GroupMask(image: image([plane(mask)]), transform: LayerTransform(position: CGPoint(x: 0.5, y: 0.5)))
+        var base = Layer(name: "Base", image: image([plane(0.2), plane(coverage)]), canvasSize: size)
+        base.groupID = group.id
+        var clipped = Layer(name: "Clip", image: image([plane(tint)]), canvasSize: size)
+        clipped.groupID = group.id
+        clipped.isClipped = true
+        var document = Composition(size: size, layers: [base, clipped], groups: [group])
+        let file = try PSDWriter.data(for: document, large: large)
+        let effective = depth == 16 ? coverage * mask : Double(Float(coverage)) * Double(Float(mask))
+        #expect(file.suffix(depth / 4) == plane(tint) + plane(effective))
+        let copy = try PSDReader.composition(from: file)
+        #expect(copy.groups.first?.mask?.image.precision?.planes.first == plane(mask))
+        #expect(copy.layers.last?.isClipped == true)
+        #expect(copy.layers.first?.image.precision?.planes.last == plane(coverage))
+        let archived = try CompositionArchive.composition(fromZip: CompositionArchive.zipped(copy))
+        #expect(archived.groups.first?.mask?.image.precision?.planes.first == plane(mask))
+        let second = try PSDWriter.data(for: archived, large: large)
+        #expect(second.suffix(depth / 4) == file.suffix(depth / 4))
+        document.groups[0].mask?.isEnabled = false
+        let disabled = try PSDWriter.data(for: document, large: large)
+        #expect(disabled.suffix(depth / 4) == plane(tint) + plane(coverage))
+        document.layers[0].isVisible = false
+        let hidden = try PSDWriter.data(for: document, large: large)
+        #expect(hidden.suffix(depth / 4) == Data(count: depth / 4))
+    }
+
     @Test(arguments: [1, 3, 4], [false, true])
     func nativeBlendInNestedFolders(mode: Int, large: Bool) throws {
         let size = CGSize(width: 1, height: 1)

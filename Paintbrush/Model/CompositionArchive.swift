@@ -65,6 +65,7 @@ package enum CompositionArchive {
     package struct GroupMaskRecord: Codable {
         package var groupID: UUID
         package var file: String
+        package var precisionFile: String?
         package var transform: LayerTransform
         package var isEnabled: Bool
     }
@@ -183,6 +184,13 @@ package enum CompositionArchive {
     private static func manifest(
         for composition: Composition, original: LayerImage?, prefix: String = "", write: (String, Data) throws -> Void
     ) throws -> Manifest {
+        func writeMask(_ image: LayerImage, file: String) throws -> String? {
+            try write(file, try image.pngData())
+            guard let precision = image.precision else { return nil }
+            let samples = file + ".plist"
+            try write(samples, try PropertyListEncoder.binary.encode(precision))
+            return samples
+        }
         var written: [ObjectIdentifier: String] = [:]
         var rawFiles: [String: String] = [:]
         var precisionFiles: [String: String] = [:]
@@ -209,13 +217,8 @@ package enum CompositionArchive {
             var maskPrecisionFile: String?
             if let mask = layer.mask {
                 let name = prefix + "\(layer.id.uuidString)-mask.png"
-                try write(name, try mask.image.pngData())
+                maskPrecisionFile = try writeMask(mask.image, file: name)
                 maskFile = name
-                if let precision = mask.image.precision {
-                    let samples = name + ".plist"
-                    try write(samples, try PropertyListEncoder.binary.encode(precision))
-                    maskPrecisionFile = samples
-                }
             }
             var filterMaskFile: String?
             if let mask = layer.filterMask {
@@ -261,8 +264,9 @@ package enum CompositionArchive {
         for group in composition.groups {
             guard let mask = group.mask else { continue }
             let file = prefix + "group-\(group.id.uuidString)-mask.png"
-            try write(file, try mask.image.pngData())
-            groupMasks.append(GroupMaskRecord(groupID: group.id, file: file, transform: mask.transform, isEnabled: mask.isEnabled))
+            let samples = try writeMask(mask.image, file: file)
+            groupMasks.append(GroupMaskRecord(groupID: group.id, file: file, precisionFile: samples,
+                                              transform: mask.transform, isEnabled: mask.isEnabled))
         }
         var patterns: [PatternRecord] = []
         for pattern in composition.patterns {
@@ -304,6 +308,19 @@ package enum CompositionArchive {
         from manifest: Manifest, original: LayerImage?, read: (String) -> Data?
     ) throws -> Composition {
         guard manifest.version <= currentVersion else { throw Failure.newerVersion }
+        func readMask(_ maskFile: String, samples: String?) throws -> LayerImage {
+            guard let data = read(maskFile) else { throw Failure.missingLayer(maskFile) }
+            let pixels = try ImageCodec.decode(data)
+            var precision: PrecisionRaster?
+            if let file = samples {
+                guard let bytes = read(file) else { throw Failure.missingLayer(file) }
+                let samples = try PropertyListDecoder().decode(PrecisionRaster.self, from: bytes)
+                guard samples.mode == 1, samples.planes.count == 1, samples.matches(width: pixels.width, height: pixels.height)
+                else { throw Failure.missingLayer(file) }
+                precision = samples
+            }
+            return LayerImage(pixels, encoded: data, precision: precision)
+        }
         var images: [String: LayerImage] = [:]
         if let original { images[originalImageMarker] = original }
         let layers = try manifest.layers.map { record in
@@ -331,17 +348,8 @@ package enum CompositionArchive {
             }
             var mask: LayerMask?
             if let maskFile = record.maskFile {
-                guard let data = read(maskFile) else { throw Failure.missingLayer(maskFile) }
-                let pixels = try ImageCodec.decode(data)
-                var precision: PrecisionRaster?
-                if let file = record.maskPrecisionFile {
-                    guard let bytes = read(file) else { throw Failure.missingLayer(file) }
-                    let samples = try PropertyListDecoder().decode(PrecisionRaster.self, from: bytes)
-                    guard samples.mode == 1, samples.planes.count == 1, samples.matches(width: pixels.width, height: pixels.height)
-                    else { throw Failure.missingLayer(file) }
-                    precision = samples
-                }
-                mask = LayerMask(image: LayerImage(pixels, encoded: data, precision: precision), isEnabled: record.maskEnabled ?? true)
+                let image = try readMask(maskFile, samples: record.maskPrecisionFile)
+                mask = LayerMask(image: image, isEnabled: record.maskEnabled ?? true)
             }
             var layer = Layer(
                 id: record.id, name: record.name, image: image, text: record.text, vector: record.vector,
@@ -379,9 +387,8 @@ package enum CompositionArchive {
         var groups = manifest.groups ?? []
         for record in manifest.groupMasks ?? [] {
             guard let index = groups.firstIndex(where: { $0.id == record.groupID }) else { continue }
-            guard let data = read(record.file) else { throw Failure.missingLayer(record.file) }
             groups[index].mask = GroupMask(
-                image: LayerImage(try ImageCodec.decode(data), encoded: data), transform: record.transform,
+                image: try readMask(record.file, samples: record.precisionFile), transform: record.transform,
                 isEnabled: record.isEnabled
             )
         }

@@ -102,10 +102,11 @@ struct PrecisionStack {
 
     let format: PrecisionRaster
     let entries: [UUID: Entry]
+    let groupMasks: [UUID: [UInt8]]
 
     init?(_ composition: Composition) {
         guard let first = composition.layers.first?.image.precision,
-              composition.groups.allSatisfy({ $0.mask == nil && $0.opacity == 1 && $0.blendMode == nil }),
+              composition.groups.allSatisfy({ Self.supports($0.blendMode ?? .normal) }),
               composition.channels.count + first.mode + 1 <= 56 else { return nil }
         var layers: [UUID: Entry] = [:]
         for layer in composition.layers {
@@ -114,7 +115,7 @@ struct PrecisionStack {
                   source.profile == first.profile, source.matches(width: image.width, height: image.height),
                   layer.vector == nil, layer.text == nil, layer.adjustment == nil, layer.smartObject == nil,
                   layer.missingLink == nil, layer.filters.isEmpty, layer.effects.isEmpty,
-                  !layer.isClipped, Self.supports(layer.blendMode), let placement = PrecisionPlacement(layer) else { return nil }
+                  Self.supports(layer.blendMode), let placement = PrecisionPlacement(layer) else { return nil }
             var mask: [UInt8]?
             if let value = layer.mask {
                 guard value.image.size == image.size, let pixels = Bitmap.pixels(of: value.image.cgImage) else { return nil }
@@ -129,6 +130,23 @@ struct PrecisionStack {
             let placed = placement.render(source, planes: source.developed(), mask: mask)
             layers[layer.id] = Entry(layer: layer, rect: placement.rect, planes: placed.planes, mask: placed.mask)
         }
+        var masks: [UUID: [UInt8]] = [:]
+        for group in composition.groups {
+            guard let mask = group.mask else { continue }
+            if let retained = mask.image.precision, retained.depth == first.depth, retained.mode == 1,
+               retained.matches(width: mask.image.width, height: mask.image.height) {
+                var layer = Layer(name: group.name, image: mask.image, canvasSize: composition.size)
+                layer.transform = mask.transform
+                guard let placement = PrecisionPlacement(layer, frame: CGRect(origin: .zero, size: composition.size)) else { return nil }
+                let plane = Array(retained.planes[0])
+                masks[group.id] = placement.render(retained, planes: [plane, plane], mask: nil).planes[1]
+            } else {
+                guard let pixels = Bitmap.pixels(of: mask.canvasImage(size: composition.size)) else { return nil }
+                let alpha = stride(from: 3, to: pixels.bytes.count, by: 4).map { pixels.bytes[$0] }
+                masks[group.id] = Self.expanded(alpha, format: first)
+            }
+        }
+        groupMasks = masks
         format = first
         entries = layers
     }
@@ -144,7 +162,9 @@ struct PrecisionStack {
 
     private static func supports(_ mode: LayerBlendMode) -> Bool {
         switch mode {
-        case .normal, .multiply, .screen, .darken, .lighten, .difference, .exclusion, .overlay, .hardLight: return true
+        case .normal, .multiply, .screen, .darken, .lighten, .difference, .exclusion, .overlay, .hardLight,
+             .softLight, .colorBurn, .colorDodge, .plusLighter, .plusDarker, .vividLight, .linearLight,
+             .pinLight, .hardMix, .subtract, .divide: return true
         default: return false
         }
     }
@@ -159,50 +179,161 @@ struct PrecisionStack {
         case .exclusion: return base + source - 2 * base * source
         case .overlay: return base <= 0.5 ? 2 * base * source : 1 - 2 * (1 - base) * (1 - source)
         case .hardLight: return blend(.overlay, source, base)
+        case .softLight:
+            if source <= 0.5 { return base - (1 - 2 * source) * base * (1 - base) }
+            let d = base <= 0.25 ? ((16 * base - 12) * base + 4) * base : sqrt(base)
+            return base + (2 * source - 1) * (d - base)
+        case .colorBurn: return base >= 1 ? 1 : source <= 0 ? 0 : max(1 - (1 - base) / source, 0)
+        case .colorDodge: return base <= 0 ? 0 : source >= 1 ? 1 : min(base / (1 - source), 1)
+        case .plusDarker: return max(0, base + source - 1)
+        case .plusLighter: return min(1, base + source)
+        case .vividLight: return source <= 0.5 ? blend(.colorBurn, base, 2 * source) : blend(.colorDodge, base, 2 * source - 1)
+        case .linearLight: return min(1, max(0, base + 2 * source - 1))
+        case .pinLight: return source <= 0.5 ? min(base, 2 * source) : max(base, 2 * source - 1)
+        case .hardMix: return base + source >= 1 ? 1 : 0
+        case .subtract: return max(0, base - source)
+        case .divide: return source <= 0 ? (base <= 0 ? 0 : 1) : min(base / source, 1)
         default: return source
         }
     }
 
-    func merged(_ composition: Composition, width: Int, height: Int) -> [[UInt8]] {
-        let layers = composition.layers.compactMap { layer -> Entry? in
-            guard layer.isVisible, composition.ancestors(of: layer.groupID).allSatisfy(\.isVisible) else { return nil }
-            return entries[layer.id]
+    private struct Sample {
+        var color = SIMD4<Double>.zero
+        var alpha = 0.0
+    }
+
+    private struct Source {
+        let x: Int
+        let y: Int
+        let width: Int
+        let height: Int
+        let opacity: Double
+        let mode: LayerBlendMode
+        let planes: [[UInt8]]
+        let mask: [UInt8]?
+
+        init(_ entry: Entry, layer: Layer) {
+            x = entry.x
+            y = entry.y
+            width = Int(entry.rect.width)
+            height = Int(entry.rect.height)
+            opacity = layer.opacity * layer.fillOpacity
+            mode = layer.blendMode
+            planes = entry.planes
+            mask = layer.mask?.isEnabled == true ? entry.mask : nil
         }
-        if layers.count == 1, let item = layers.first, item.x == 0, item.y == 0,
-           item.rect.size == composition.size, item.mask == nil,
-           item.layer.opacity == 1, item.layer.fillOpacity == 1 { return item.planes }
+    }
+
+    private enum Node {
+        case layer(Source, [Source])
+        case group([Node], Double, LayerBlendMode, [UInt8]?)
+        case faded([Node], Double)
+    }
+
+    private func nodes(_ items: [DrawItem]) -> [Node] {
+        var result: [Node] = []
+        var pending: [Layer] = []
+        func flush() {
+            for unit in pending.clippingUnits where unit.base.isVisible && unit.base.opacity > 0 {
+                guard let base = entries[unit.base.id] else { continue }
+                let clipped = unit.clipped.compactMap { layer -> Source? in
+                    guard layer.isVisible, layer.opacity > 0, let entry = entries[layer.id] else { return nil }
+                    return Source(entry, layer: layer)
+                }
+                result.append(.layer(Source(base, layer: unit.base), clipped))
+            }
+            pending.removeAll(keepingCapacity: true)
+        }
+        for item in items {
+            switch item {
+            case .layer(let layer): pending.append(layer)
+            case .group(let group, let children):
+                guard group.isVisible, group.opacity > 0 else { continue }
+                flush()
+                let mask = group.activeMask == nil ? nil : groupMasks[group.id]
+                result.append(.group(nodes(children), group.opacity, group.blendMode ?? .normal, mask))
+            case .faded(let group, let children):
+                guard group.isVisible, group.opacity > 0 else { continue }
+                flush()
+                result.append(.faded(nodes(children), group.opacity))
+            }
+        }
+        flush()
+        return result
+    }
+
+    private func read(_ source: Source, x: Int, y: Int) -> Sample {
+        let u = x - source.x, v = y - source.y
+        guard u >= 0, v >= 0, u < source.width, v < source.height else { return Sample() }
+        let i = v * source.width + u
+        var alpha = format.sample(source.planes[format.mode], i) * source.opacity
+        if let mask = source.mask { alpha *= format.sample(mask, i) }
+        guard alpha > 0 else { return Sample() }
+        var sample = Sample(alpha: min(1, alpha))
+        for c in 0..<format.mode { sample.color[c] = format.sample(source.planes[c], i) }
+        return sample
+    }
+
+    private func composite(_ top: Sample, over bottom: Sample, mode: LayerBlendMode) -> Sample {
+        guard top.alpha > 0 else { return bottom }
+        guard bottom.alpha > 0 else { return top }
+        var color = top.color
+        if mode != .normal {
+            for c in 0..<format.mode {
+                let mixed = Self.blend(mode, bottom.color[c], top.color[c])
+                color[c] += bottom.alpha * (mixed - top.color[c])
+            }
+        }
+        let behind = bottom.alpha * (1 - top.alpha)
+        let alpha = top.alpha + behind
+        return Sample(color: (color * top.alpha + bottom.color * behind) / alpha, alpha: alpha)
+    }
+
+    private func render(_ nodes: [Node], x: Int, y: Int, index: Int, over background: Sample) -> Sample {
+        var pixel = background
+        for node in nodes {
+            switch node {
+            case .layer(let base, let clips):
+                var sample = read(base, x: x, y: y)
+                guard sample.alpha > 0 else { continue }
+                if !clips.isEmpty {
+                    let coverage = sample.alpha
+                    sample.alpha = 1
+                    for clip in clips {
+                        sample = composite(read(clip, x: x, y: y), over: sample, mode: clip.mode)
+                    }
+                    sample.alpha = coverage
+                }
+                pixel = composite(sample, over: pixel, mode: base.mode)
+            case .group(let children, let opacity, let mode, let mask):
+                var sample = render(children, x: x, y: y, index: index, over: Sample())
+                sample.alpha *= opacity
+                if let mask { sample.alpha *= min(1, max(0, format.sample(mask, index))) }
+                pixel = composite(sample, over: pixel, mode: mode)
+            case .faded(let children, let opacity):
+                let through = render(children, x: x, y: y, index: index, over: pixel)
+                let a = pixel.alpha * (1 - opacity), b = through.alpha * opacity
+                if a + b > 0 {
+                    pixel = Sample(color: (pixel.color * a + through.color * b) / (a + b), alpha: a + b)
+                }
+            }
+        }
+        return pixel
+    }
+
+    func merged(_ composition: Composition, width: Int, height: Int) -> [[UInt8]] {
+        let stack = nodes(composition.drawItems)
+        if stack.count == 1, case .layer(let item, let clips) = stack[0], clips.isEmpty,
+           item.x == 0, item.y == 0, item.width == width, item.height == height,
+           item.mask == nil, item.opacity == 1 { return item.planes }
         let count = format.mode
         var planes = [[UInt8]](repeating: [UInt8](repeating: 0, count: width * height * (format.depth / 8)), count: count + 1)
-        var color = [Double](repeating: 0, count: count)
         for y in 0..<height {
             for x in 0..<width {
-                var alpha = 0.0
-                for c in 0..<count { color[c] = 0 }
-                for entry in layers {
-                    let u = x - entry.x, v = y - entry.y
-                    let layer = entry.layer
-                    guard u >= 0, v >= 0, u < Int(entry.rect.width), v < Int(entry.rect.height) else { continue }
-                    let i = v * Int(entry.rect.width) + u
-                    var a = format.sample(entry.planes[count], i) * layer.opacity * layer.fillOpacity
-                    if let mask = entry.mask, layer.mask?.isEnabled == true { a *= format.sample(mask, i) }
-                    a = min(1, max(0, a))
-                    for c in 0..<count {
-                        let source = format.sample(entry.planes[c], i)
-                        var sample = source
-                        if layer.blendMode != .normal, alpha > 0 {
-                            let backdrop = color[c] / alpha
-                            let blended = Self.blend(layer.blendMode, backdrop, source)
-                            sample += alpha * (blended - source)
-                        }
-                        color[c] = sample * a + color[c] * (1 - a)
-                    }
-                    alpha = a + alpha * (1 - a)
-                }
                 let p = y * width + x
-                if alpha > 0 {
-                    for c in 0..<count { format.store(color[c] / alpha, in: &planes[c], at: p) }
-                }
-                format.store(alpha, in: &planes[count], at: p)
+                let pixel = render(stack, x: x, y: y, index: p, over: Sample())
+                for c in 0..<count { format.store(pixel.color[c], in: &planes[c], at: p) }
+                format.store(pixel.alpha, in: &planes[count], at: p)
             }
         }
         return planes

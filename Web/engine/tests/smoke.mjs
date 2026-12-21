@@ -1165,6 +1165,17 @@ await test("pass-through groups retain native blend results and respect folder v
   const { doc, rows } = call({ op: "open", name: "blend.psd" }, input).response;
   const layer = call({ op: "layers", action: "duplicate", doc, layer: rows[0].id }).response.added;
   call({ op: "layers", doc, action: "precisionAdjust", layer, channel: 0, delta: 1 });
+  call({ op: "layers", doc, action: "clip", layer, clipped: true });
+  call({ op: "update", doc, id: rows[0].id, opacity: 0.5 });
+  const clipped = Buffer.from(call({ op: "export", doc, format: "psd", snapshot: true }).payload);
+  assert.equal(clipped[23], 16);
+  assert.equal(clipped.readUInt16BE(clipped.length - 4), 32770);
+  assert.equal(clipped.readUInt16BE(clipped.length - 2), 32768);
+  const reopened = call({ op: "open", name: "clip.psd" }, clipped).response;
+  assert.ok(reopened.rows.some(row => row.clipped && row.precision));
+  call({ op: "close", doc: reopened.doc });
+  call({ op: "layers", doc, action: "clip", layer, clipped: false });
+  call({ op: "update", doc, id: rows[0].id, opacity: 1 });
   const group = call({ op: "layers", action: "group", doc, layer }).response.added;
   const read = () => {
     const file = Buffer.from(call({ op: "export", doc, format: "psb", snapshot: true }).payload);
@@ -1174,11 +1185,19 @@ await test("pass-through groups retain native blend results and respect folder v
   const a = 16385 / 65535, b = 2 * a;
   for (const [blendMode, result] of Object.entries({
     multiply: a * b, screen: a + b - a * b, darken: a, lighten: b, difference: b - a,
+    colorBurn: 0, colorDodge: a / (1 - b), plusLighter: a + b, plusDarker: 0,
+    vividLight: a / (2 - 2 * b), linearLight: a + 2 * b - 1, hardMix: 0, pinLight: a,
+    softLight: a + (2 * b - 1) * (Math.sqrt(a) - a), subtract: 0, divide: a / b,
     exclusion: a + b - 2 * a * b, overlay: 2 * a * b, hardLight: 1 - 2 * (1 - a) * (1 - b),
   })) {
     call({ op: "update", doc, id: layer, blendMode });
     assert.equal(read(), Math.round(result * 65535), blendMode);
   }
+  call({ op: "update", doc, id: layer, blendMode: "multiply" });
+  call({ op: "update", doc, id: group, opacity: 0.5 });
+  assert.equal(read(), Math.round((a + a * b) * 0.5 * 65535));
+  call({ op: "update", doc, id: group, blendMode: "normal" });
+  assert.equal(read(), Math.round((a + b) * 0.5 * 65535));
   call({ op: "update", doc, id: group, visible: false });
   assert.equal(read(), 16385);
   call({ op: "close", doc });

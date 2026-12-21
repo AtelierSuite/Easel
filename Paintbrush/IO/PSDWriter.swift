@@ -233,7 +233,7 @@ package enum PSDWriter {
                 blocks += kept(group.photoshop?.blocks.filter { !PhotoshopExtras.contentKeys.contains($0.key) } ?? [], besides: blocks)
                 records.append(folderRecord(name: group.name, opacity: group.opacity, isVisible: group.isVisible,
                                             type: group.isExpanded ? 1 : 2, blendKey: group.blendMode.map(blendKey) ?? "pass",
-                                            blocks: blocks, components: native?.format.mode ?? 3, mask: group.mask.flatMap { groupMask($0, canvasSize: composition.size, large: large) },
+                                            blocks: blocks, components: native?.format.mode ?? 3, mask: group.mask.flatMap { groupMask($0, canvasSize: composition.size, large: large, samples: native?.groupMasks[id]) },
                                             maskParameters: group.photoshop?.maskParameters.map { [UInt8]($0) } ?? [], large: large))
             }
         }
@@ -488,8 +488,9 @@ package enum PSDWriter {
     }
 
     /// A group's mask over the canvas, hiding everything past it.
-    private static func groupMask(_ mask: GroupMask, canvasSize: CGSize, large: Bool) -> WrittenMask? {
+    private static func groupMask(_ mask: GroupMask, canvasSize: CGSize, large: Bool, samples: [UInt8]?) -> WrittenMask? {
         let rect = CGRect(x: 0, y: 0, width: Int(canvasSize.width), height: Int(canvasSize.height))
+        if let samples { return (rect, [0, 0] + samples, !mask.isEnabled) }
         guard rect.width > 0, rect.height > 0, let pixels = Bitmap.pixels(of: mask.canvasImage(size: rect.size)) else { return nil }
         let alpha = planes(pixels, rect: rect)[3]
         return (rect, channelData(alpha, width: Int(rect.width), height: Int(rect.height), large: large), !mask.isEnabled)

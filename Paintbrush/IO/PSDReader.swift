@@ -359,7 +359,7 @@ package enum PSDReader {
                 // Its mask covers the canvas, as an adjustment layer's does.
                 var whole = record
                 (whole.left, whole.top, whole.right, whole.bottom) = (0, 0, Int(canvas.width), Int(canvas.height))
-                if let mask = userMask(record, planes: planes, frame: whole, canvas: canvas) {
+                if let mask = userMask(record, planes: planes, frame: whole, canvas: canvas, samples: samples, depth: format.depth) {
                     groups[index].mask = GroupMask(
                         image: mask.image, transform: LayerTransform(position: CGPoint(x: canvas.width / 2, y: canvas.height / 2)),
                         isEnabled: mask.isEnabled
@@ -393,7 +393,7 @@ package enum PSDReader {
                     layer.isLocked = record.isLocked
                     layer.groupID = open.last
                     if let settings = record.blocks["shmd"].flatMap(PSDDocumentInfo.compSettings) { extras.compSettings[layer.id] = settings }
-                    layer.mask = userMask(record, planes: planes, frame: whole, canvas: canvas) ?? .revealingAll(size: canvas)
+                    layer.mask = userMask(record, planes: planes, frame: whole, canvas: canvas, samples: samples, depth: format.depth) ?? .revealingAll(size: canvas)
                     layer.photoshop = photoshopExtras(record, of: layer)
                     if filters.count == 1 {
                         // One filter stands for the whole record, kept as it was.
@@ -481,7 +481,7 @@ package enum PSDReader {
                     // corners sit. Ones Easel cannot place stay as pixels.
                     var whole = record
                     (whole.left, whole.top, whole.right, whole.bottom) = (0, 0, Int(canvas.width), Int(canvas.height))
-                    let canvasMask = userMask(record, planes: planes, frame: whole, canvas: canvas)
+                    let canvasMask = userMask(record, planes: planes, frame: whole, canvas: canvas, samples: samples, depth: format.depth)
                     let filterMask = placed.placedID.flatMap { shared.filterMasks[$0] }
                     if PSDSmartObjects.place(&layer, placed, contents: contents, filterMask: filterMask) {
                         layer.mask = canvasMask.map { mask in
