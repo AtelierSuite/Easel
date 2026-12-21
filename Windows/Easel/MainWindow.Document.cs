@@ -393,7 +393,7 @@ public sealed partial class MainWindow
     {
         if (doc == null) return;
         var picker = Initialize(new FileOpenPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary });
-        foreach (var type in PictureTypes) picker.FileTypeFilter.Add(type);
+        foreach (var type in PictureTypes.Append(".dng")) picker.FileTypeFilter.Add(type);
         var file = await picker.PickSingleFileAsync();
         if (file == null) return;
         var bytes = await PictureBytes(file.Path);

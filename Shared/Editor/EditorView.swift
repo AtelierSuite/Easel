@@ -137,7 +137,7 @@ struct EditorView<Actions: View>: View {
                 }
             }
             .dropDestination(for: DroppedImage.self) { items, _ in
-                Task { state.addImageLayers(await ImageImport.load(items)) }
+                Task { state.addSourceLayers(await ImageImport.loadLayers(items)) }
                 return true
             }
             .onPencilDoubleTap { _ in

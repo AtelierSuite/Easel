@@ -917,6 +917,23 @@ await test("DNG tiles, packed rows, compression and orientation match reference 
   }
 });
 
+await test("adding a DNG to an existing document retains the sensor after saving and undo", () => {
+  const { doc, rows } = call({ op: "new", width: 12, height: 9 }).response;
+  const image = sensor({ compression: 8, tiled: true, preview: true });
+  const added = call({ op: "layers", doc, layer: rows[0].id, action: "addImage", name: "Layer.DNG" }, image).response;
+  assert.ok(added.rows.find(row => row.id === added.added).raw);
+  assert.equal(added.rows.length, 2);
+  const original = Array.from(call({ op: "render", doc }).payload);
+  call({ op: "layers", doc, layer: added.added, action: "rawDarker" });
+  assert.notDeepEqual(Array.from(call({ op: "render", doc }).payload), original);
+  call({ op: "undo", doc });
+  assert.deepEqual(Array.from(call({ op: "render", doc }).payload), original);
+  const copy = call({ op: "open", name: "raw.easel.zip" }, call({ op: "export", doc, format: "easel" }).payload).response;
+  assert.ok(copy.rows.some(row => row.raw));
+  call({ op: "close", doc: copy.doc });
+  call({ op: "close", doc });
+});
+
 await test("16-bit Bayer development keeps source samples through ZIP and reset", () => {
   const tags = [[256, 4, 1, 12], [257, 4, 1, 8], [258, 3, 1, 16], [259, 3, 1, 1], [262, 3, 1, 32803],
     [273, 4, 1, 512], [278, 4, 1, 8], [279, 4, 1, 192], [33421, 3, 2, 0x20002], [33422, 1, 4, 0x02010100],

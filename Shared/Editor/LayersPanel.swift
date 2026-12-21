@@ -489,13 +489,13 @@ struct LayerActionsBar: View {
 
     var body: some View {
         buttons
-            .photosPicker(isPresented: $isPickingPhotos, selection: $photoItems, matching: .images, photoLibrary: .shared())
+            .photosPicker(isPresented: $isPickingPhotos, selection: $photoItems, matching: .images, preferredItemEncoding: .current, photoLibrary: .shared())
             .onChange(of: photoItems) { _, items in
                 guard !items.isEmpty else { return }
                 photoItems = []
                 Task {
-                    let result = await ImageImport.load(items)
-                    state.addImageLayers(result.images)
+                    let result = await ImageImport.loadLayers(items)
+                    state.addSourceLayers(result.images)
                     if result.failed { state.errorMessage = String(localized: "Error.ImportFailed") }
                 }
             }

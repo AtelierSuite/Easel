@@ -1,6 +1,7 @@
 import CoreGraphics
 import CoreImage
 import CoreTransferable
+import ImageIO
 import Paintbrush
 import PhotosUI
 import SwiftUI
@@ -11,14 +12,19 @@ enum ImageImport {
     typealias Item = (image: CGImage, name: String)
 
     static func load(_ items: [PhotosPickerItem]) async -> (images: [Item], failed: Bool) {
-        var images: [Item] = []
+        let result = await loadLayers(items)
+        return (result.images.map { ($0.image.cgImage, $0.name) }, result.failed)
+    }
+
+    static func loadLayers(_ items: [PhotosPickerItem]) async -> (images: [(image: LayerImage, name: String)], failed: Bool) {
+        var images: [(LayerImage, String)] = []
         var failed = false
         for item in items {
             guard let data = try? await item.loadTransferable(type: Data.self) else {
                 failed = true
                 continue
             }
-            let decoded = await decode(data)
+            let decoded = await decodeLayer(data, raw: item.supportedContentTypes.contains { $0.conforms(to: .rawImage) })
             if let decoded {
                 images.append((decoded, String(localized: "Layer.DefaultName.Photo")))
             } else {
@@ -37,9 +43,7 @@ enum ImageImport {
             defer { if access { url.stopAccessingSecurityScopedResource() } }
             let image = await Task.detached(priority: .userInitiated) { () -> LayerImage? in
                 guard let data = try? Data(contentsOf: url) else { return nil }
-                if UTType(filenameExtension: url.pathExtension)?.conforms(to: .rawImage) == true,
-                   let developed = develop(.init(data: data)) { return developed }
-                return (try? ImageCodec.decode(data)).map { LayerImage($0) }
+                return await decodeLayer(data, raw: UTType(filenameExtension: url.pathExtension)?.conforms(to: .rawImage) == true)
             }.value
             if let image { layers.append((image, url.deletingPathExtension().lastPathComponent)) }
         }
@@ -47,6 +51,11 @@ enum ImageImport {
     }
 
     nonisolated static func develop(_ source: LayerImage.RawSource) -> LayerImage? {
+        if source.usesBayerDNG == true { return try? BayerDNG.develop(source) }
+        return developCameraRaw(source) ?? (try? BayerDNG.develop(source))
+    }
+
+    nonisolated private static func developCameraRaw(_ source: LayerImage.RawSource) -> LayerImage? {
         guard let raw = CIRAWFilter(imageData: source.data, identifierHint: nil) else { return nil }
         let size = raw.nativeSize
         guard size.width > 0, size.height > 0 else { return nil }
@@ -76,14 +85,26 @@ enum ImageImport {
         return (images, failed)
     }
 
-    static func load(_ dropped: [DroppedImage]) async -> [Item] {
-        var images: [Item] = []
+    static func loadLayers(_ dropped: [DroppedImage]) async -> [(image: LayerImage, name: String)] {
+        var images: [(LayerImage, String)] = []
         for item in dropped {
-            if let image = await decode(item.data) {
+            if let image = await decodeLayer(item.data, raw: item.raw) {
                 images.append((image, String(localized: "Layer.DefaultName.Image")))
             }
         }
         return images
+    }
+
+    @concurrent
+    private static func decodeLayer(_ data: Data, raw: Bool) async -> LayerImage? {
+        let type = CGImageSourceCreateWithData(data as CFData, nil).flatMap(CGImageSourceGetType)
+        if raw || type.flatMap({ UTType($0 as String) })?.conforms(to: .rawImage) == true {
+            if let developed = develop(.init(data: data)) { return developed }
+        } else if data.starts(with: [73, 73, 42, 0]) || data.starts(with: [77, 77, 0, 42]),
+                  let developed = try? BayerDNG.develop(.init(data: data)) {
+            return developed
+        }
+        return (try? ImageCodec.decode(data)).map { LayerImage($0) }
     }
 
     /// Decoding a full-size photo takes long enough to keep off the main thread.
@@ -136,8 +157,10 @@ enum ImageImport {
 /// A picture dropped onto the canvas from another app.
 struct DroppedImage: Transferable {
     let data: Data
+    var raw = false
 
     static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(importedContentType: .rawImage) { DroppedImage(data: $0, raw: true) }
         DataRepresentation(importedContentType: .image) { DroppedImage(data: $0) }
     }
 }

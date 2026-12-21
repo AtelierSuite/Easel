@@ -185,9 +185,16 @@ enum LayerActions {
             return layer.id
         case "addImage":
             guard let payload else { throw Bridge.Failure(message: String(localized: "Error.ImportFailed")) }
-            let image = try ImageCodec.decode(payload)
-            let name = (request["name"] as? String).map { ($0 as NSString).deletingPathExtension } ?? ""
-            let layer = composition.layer(showing: image, named: name.isEmpty ? composition.emptyLayer().name : name)
+            let filename = request["name"] as? String ?? ""
+            let image: LayerImage
+            if filename.lowercased().hasSuffix(".dng") {
+                image = try BayerDNG.develop(.init(data: payload))
+            } else {
+                image = LayerImage(try ImageCodec.decode(payload))
+            }
+            let name = (filename as NSString).deletingPathExtension
+            var layer = composition.layer(showing: image.cgImage, named: name.isEmpty ? composition.emptyLayer().name : name)
+            layer.image = image
             composition.insert(layer, above: id)
             return layer.id
         case "duplicate":

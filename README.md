@@ -19,6 +19,12 @@ Check the destination before generating. Easel sends the prompt, mask and a flat
 
 The result appears on a separate layer with an editable mask. The longest generated edge is at most 1024 pixels before scaling back to the document. Undo removes the result and restores the previous canvas size.
 
+## RAW layers
+
+Open a DNG or add it as an image layer on Windows and web. On iOS and Mac, import a supported camera file from Files, Photos or a drop. Photos and other apps can supply a rendered copy instead of the camera original. Exposure and temperature controls are available when the layer retains its RAW source. Save an Easel copy to keep the original sensor data and adjustments.
+
+Apple uses Core Image for supported cameras and can also develop the portable Bayer layers. The shared reader supports unsigned 8–16-bit Bayer DNGs with a 2×2 RGB mosaic, a camera color matrix, strips or tiles, and uncompressed, Deflate or supported lossless JPEG data. It handles a raw image inside a preview's SubIFD, active area, default crop and all eight orientations. Lossless JPEG support covers single interleaved scans with equal component sampling and row-aligned restart intervals. Linear DNG, lossy JPEG, proprietary camera formats and advanced calibration are outside the shared reader. Colors can differ from a camera preview or Core Image.
+
 ## Editable PDF text
 
 PDF and PDF-compatible Illustrator copies can open with editable text layers. The reader supports simple fonts and horizontal Identity-H composite fonts with embedded Unicode mappings. For files without a Unicode mapping, it can read the Adobe Japan1, Korea1, CNS1 and GB1 collections. Font substitution can change letter widths. Vertical text, custom composite encodings and non-PDF Illustrator artwork are still unsupported.

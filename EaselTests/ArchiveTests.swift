@@ -7,6 +7,38 @@ import Testing
 
 @Suite("Saving and opening")
 struct ArchiveTests {
+    @Test func losslessSensorDataSurvivesArchiveAndRedevelopment() async throws {
+        let data = try #require(Data(base64Encoded: """
+            SUkqAAgAAAARAAABBAABAAAABAAAAAEBBAABAAAABAAAAAIBAwABAAAADAAAAAMBAwABAAAABwAAAAYBAwABAAAAI4AA
+            ABEBBAABAAAAQAEAABUBAwABAAAAAQAAABYBBAABAAAABAAAABcBBAABAAAAUAAAABoBBQABAAAA2gAAABsBBQABAAAA
+            4gAAACgBAwABAAAAAQAAADEBAgAMAAAA6gAAAI2CAwACAAAAAgACAI6CAQAEAAAAAAEBAhLGAQAEAAAAAQQAACHGCgAJ
+            AAAA9gAAAAAAAAABAAAAAQAAAAEAAAABAAAAdGlmZmZpbGUucHkARAEAAGQAAABm////ZAAAAM7///9kAAAAn////2QA
+            AAC8AAAAZAAAAAQAAABkAAAABgAAAGQAAADs////ZAAAAGoAAABkAAAAAAD/2P/EABgAAQADAQAAAAAAAAAAAAAAAAoL
+            DAEJ/8MACwwABAAEAQARAP/aAAgBAAAGAACv/wC7t/8A5/53EVBR/wCAAA/Kg96ZlUqEqkD/2Q==
+            """, options: .ignoreUnknownCharacters))
+        let start = try #require(data.range(of: Data([255, 216, 255]))).lowerBound
+        var decoder = DNGLosslessJPEG(Array(data[start...]))
+        let samples = try decoder.decode(count: 16, depth: 12, legacy: false)
+        #expect(samples == [0, 1, 2, 3, 4095, 4094, 3000, 127, 511, 255, 88, 16, 1000, 2120, 333, 1500])
+        let dropped = await ImageImport.loadLayers([DroppedImage(data: data, raw: true)])
+        #expect(dropped.first?.image.rawSource?.data == data)
+        let picture = try BayerDNG.develop(.init(data: data))
+        let layer = Layer(name: "DNG", image: picture, canvasSize: picture.size)
+        let archive = try CompositionArchive.zipped(Composition(size: picture.size, layers: [layer]))
+        let copy = try CompositionArchive.composition(fromZip: archive)
+        var settings = try #require(copy.layers.first?.image.rawSource)
+        #expect(settings.data == data)
+        #expect(settings.usesBayerDNG == true)
+        let original = try #require(Bitmap.pixels(of: picture.cgImage)).bytes
+        settings.exposure = -1
+        let darker = try #require(ImageImport.develop(settings))
+        #expect(Bitmap.pixels(of: darker.cgImage)?.bytes != original)
+        settings.exposure = 0
+        let restored = try #require(ImageImport.develop(settings))
+        #expect(Bitmap.pixels(of: restored.cgImage)?.bytes == original)
+        #expect(throws: BayerDNG.Failure.self) { try BayerDNG.develop(.init(data: Data(data.dropLast()))) }
+    }
+
     @Test func generatedPixelsStayInsideTheEditableMask() throws {
         let document = Composition.blank(size: CGSize(width: 96, height: 64), fill: .white)
         let selection = Selection(shape: .rectangle(CGRect(x: 2, y: 4, width: 16, height: 20)))

@@ -769,7 +769,12 @@ export class LayersInspector {
   async addPicture(blob, name) {
     let bytes;
     try {
-      bytes = await decodePicture(blob);
+      if (/\.dng$/i.test(name) || blob.type === "image/x-adobe-dng") {
+        if (!/\.dng$/i.test(name)) name = (name || "RAW") + ".dng";
+        bytes = new Uint8Array(await blob.arrayBuffer());
+      } else {
+        bytes = await decodePicture(blob);
+      }
     } catch {
       this.window.alert(t("Error.ImportFailed"));
       return;

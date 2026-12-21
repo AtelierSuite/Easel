@@ -1,3 +1,4 @@
+import { sensor } from "./dng.mjs";
 import { mappedPDF, typePDF } from "./pdf.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -80,6 +81,18 @@ try {
       }, [...mappedPDF("<0c66069803710b470855> Tj", "", "Japan1")]);
       assert.equal(japanese[0], "東京と大阪");
       assert.ok(japanese[1] > japanese[2] && japanese[2] > 0);
+      const raw = await page.evaluate(async bytes => {
+        await easel.load(() => easel.engine.call("new", { width: 24, height: 20 }), "Photo.easel.zip");
+        await easel.panel.addPicture(new Blob([Uint8Array.from(bytes)], { type: "image/x-adobe-dng" }), "Photo.DNG");
+        const layer = easel.info.rows.find(row => row.raw);
+        if (!layer) return null;
+        await easel.edit("layers", { action: "rawBrighter", layer: layer.id });
+        const exposure = easel.info.rows.find(row => row.raw).rawExposure;
+        await easel.perform("undo");
+        await easel.perform("undo");
+        return [exposure, easel.info.rows.length];
+      }, [...sensor({ compression: 8, preview: true, tiled: true })]);
+      assert.deepEqual(raw, [0.5, 1]);
       await page.evaluate(async () => {
         const bytes = new Uint8Array(52);
         bytes.set([56, 66, 80, 83, 0, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0, 2, 0, 16, 0, 3]);

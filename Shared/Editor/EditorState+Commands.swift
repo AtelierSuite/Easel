@@ -107,9 +107,10 @@ extension EditorState {
 
     func developRaw(_ layer: Layer, exposure: Float = 0, temperature: Float = 0, reset: Bool = false) {
         guard let source = layer.image.rawSource, !composition.isLocked(layer) else { return }
-        let next = LayerImage.RawSource(data: source.data, exposure: reset ? 0 : min(5, max(-5, source.exposure + exposure)),
-                                       temperature: reset ? nil : (source.temperature ?? 5500) + temperature)
-        enqueue({ ImageImport.develop(next) }, apply: { [weak self] result in
+        var next = source
+        next.exposure = reset ? 0 : min(5, max(-5, source.exposure + exposure))
+        next.temperature = reset ? nil : (source.temperature ?? 5500) + temperature
+        enqueue({ [next] in ImageImport.develop(next) }, apply: { [weak self] result in
             self?.update { composition in
                 guard let current = composition[layer.id], current.image === layer.image, !composition.isLocked(current) else { return }
                 composition[layer.id]?.image = result
