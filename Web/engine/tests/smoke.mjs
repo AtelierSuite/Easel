@@ -1290,6 +1290,42 @@ await test("round brushes blend into native planes and preserve untouched pixels
   }
 });
 
+await test("merge and flatten preserve high-depth gray with a colored PNG", () => {
+  const gray = Buffer.alloc(42);
+  gray.write("8BPS");
+  for (const [offset, value] of [[4, 1], [12, 1], [16, 1], [20, 1], [22, 16], [24, 1], [40, 16385]]) gray.writeUInt16BE(value, offset);
+  const { doc, rows } = call({ op: "open", name: "gray.psd" }, gray).response;
+  const rgb = Buffer.concat([gray.subarray(0, 40), Buffer.from([255, 0, 0])]);
+  rgb[13] = rgb[25] = 3;
+  rgb[23] = 8;
+  const red = call({ op: "open", name: "red.psd" }, rgb).response.doc;
+  const png = call({ op: "export", doc: red, format: "png", snapshot: true }).payload;
+  call({ op: "close", doc: red });
+  const layer = call({ op: "layers", doc, layer: rows[0].id, action: "addImage", name: "red.png" }, png).response.added;
+  call({ op: "update", doc, id: layer, opacity: 0.5 });
+  const read = format => {
+    const bytes = Buffer.from(call({ op: "export", doc, format, snapshot: true }).payload);
+    assert.equal(bytes[23], 16);
+    assert.equal(bytes[25], 3);
+    assert.equal(bytes.readUInt16BE(bytes.length - 8), 40960);
+    assert.equal(bytes.readUInt16BE(bytes.length - 6), 8193);
+  };
+  read("psd");
+  for (const action of ["mergeDown", "flatten"]) {
+    const merged = call({ op: "layers", doc, layer, action }).response;
+    assert.equal(merged.rows.length, 1);
+    assert.equal(merged.rows[0].precision, "RGB · 16 bit");
+    read("psb");
+    call({ op: "undo", doc });
+  }
+  const group = call({ op: "layers", doc, layer: rows[0].id, action: "group" }).response.added;
+  const collapsed = call({ op: "layers", doc, group, action: "mergeGroup" }).response;
+  assert.equal(collapsed.groups.length, 0);
+  assert.equal(collapsed.rows.length, 2);
+  read("psd");
+  call({ op: "close", doc });
+});
+
 await test("pass-through groups retain native blend results and respect folder visibility", () => {
   const input = Buffer.alloc(42);
   input.write("8BPS");

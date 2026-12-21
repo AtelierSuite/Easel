@@ -390,7 +390,7 @@ enum LayerActions {
             return other
         }
         inner.layers.removeAll { layer in !members.contains { $0.id == layer.id } }
-        var merged = Layer(name: group.name, image: LayerImage(CompositionRenderer.render(inner)), canvasSize: composition.size)
+        var merged = Layer(name: group.name, image: inner.mergedImage(), canvasSize: composition.size)
         merged.opacity = group.opacity
         merged.blendMode = group.blendMode ?? .normal
         merged.isVisible = group.isVisible

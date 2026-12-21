@@ -229,8 +229,8 @@ package struct Composition: Equatable, Sendable {
         base.isClipped = false
         var top = upper
         top.isClipped = upper.isClipped && !lower.isClipped
-        let merged = CompositionRenderer.render(layers: [base, top], size: size)
-        var result = Layer(name: lower.name, image: LayerImage(merged), canvasSize: size)
+        let merged = Composition(size: size, layers: [base, top]).mergedImage()
+        var result = Layer(name: lower.name, image: merged, canvasSize: size)
         result.id = lower.id
         result.opacity = lower.opacity
         result.blendMode = lower.blendMode
@@ -241,11 +241,23 @@ package struct Composition: Equatable, Sendable {
         return result.id
     }
 
+    package func mergedImage() -> LayerImage {
+        if let stack = PrecisionStack(self) {
+            let width = Int(size.width.rounded()), height = Int(size.height.rounded())
+            let planes = stack.merged(self, width: width, height: height)
+            let raster = PrecisionRaster(mode: stack.format.mode, depth: stack.format.depth,
+                                         planes: planes.map { Data($0) }, profile: stack.format.profile)
+            if let preview = PSDReader.preview(raster, width: width, height: height) {
+                return LayerImage(preview, precision: raster)
+            }
+        }
+        return LayerImage(CompositionRenderer.render(self))
+    }
+
     /// Draws every visible layer into one.
     package mutating func flatten() -> Layer.ID {
-        let image = CompositionRenderer.render(self)
         let layer = Layer(
-            name: String(localized: "Layer.DefaultName.Background"), image: LayerImage(image), canvasSize: size
+            name: String(localized: "Layer.DefaultName.Background"), image: mergedImage(), canvasSize: size
         )
         layers = [layer]
         groups = []
