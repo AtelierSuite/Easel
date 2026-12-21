@@ -83,52 +83,56 @@ package enum PSDReader {
         losses.formUnion(extras.losses)
         guard reader.seek(to: layerSectionEnd) else { throw Failure.damaged }
 
+        let colours = mode == .cmyk ? 4 : mode == .rgb ? 3 : 1
+        let extra = channelCount - colours
+        let names = channelNames(resources)
+        let named = !names.isEmpty && (names.count == extra - 1 || (names.count == extra && !extras.mergedAlpha))
+        let transparency = named ? names.count < extra : extra > 0
+        let displays = named ? channelDisplays(resources, count: names.count) : nil
+        if named { losses.insert(.extraChannels) }
         var savedChannels: [SavedChannel] = []
-        if layers.isEmpty {
-            guard trustsMergedPicture || recordCount == 0 else { throw Failure.unsupported }
-            // No layers: the merged picture after the layer section.
-            let merged = try readMerged(&reader, width: width, height: height, channels: channelCount,
-                                        format: format, isLarge: isLarge, savedChannels: &savedChannels)
-                ?? fallbackImage(data)
-            guard let merged else { throw Failure.damaged }
-            var composition = Composition(image: merged, name: String(localized: "Layer.DefaultName.Background"))
+        var merged: CGImage?
+        if layers.isEmpty || (named && displays != nil && channelCount <= 56 &&
+                              width <= Bitmap.maximumDimension && height <= Bitmap.maximumDimension &&
+                              width * height <= 64_000_000 / channelCount) {
+            if layers.isEmpty && !trustsMergedPicture && recordCount > 0 { throw Failure.unsupported }
+            do {
+                merged = try readMerged(&reader, width: width, height: height, channels: channelCount, format: format,
+                                        isLarge: isLarge, transparency: transparency, savedChannels: &savedChannels)
+            } catch {
+                if layers.isEmpty { throw error }
+            }
+        }
+        var composition: Composition
+        let flat = layers.isEmpty
+        if flat {
+            guard let image = merged ?? fallbackImage(data) else { throw Failure.damaged }
+            composition = Composition(image: image, name: String(localized: "Layer.DefaultName.Background"))
+            if recordCount > 0 { losses.insert(.layers) }
+        } else {
+            composition = Composition(size: canvas, layers: layers, groups: groups)
+        }
+        if merged != nil, let displays, savedChannels.count == names.count, names.count <= 52 {
+            for index in names.indices {
+                savedChannels[index].name = names[index]
+                savedChannels[index].displayInfo = displays[index]
+                if savedChannels[index].isSpot {
+                    savedChannels[index].samples = Data(savedChannels[index].samples.map { 255 - $0 })
+                }
+            }
+            composition.channels = savedChannels
+            losses.remove(.extraChannels)
+        }
+        let kept = resources.kept.filter { composition.channels.isEmpty || ![1006, 1007, 1045, 1053, 1077].contains($0.id) }
+        if flat {
             composition.resolution = resources.resolution
             composition.guides = resources.guides
-            if recordCount > 0 { losses.insert(.layers) }
             composition.photoshop = PhotoshopDocumentExtras(
-                resources: resources.kept, colorProfile: mode == .rgb ? resources.colorProfile : nil, losses: losses
+                resources: kept, colorProfile: mode == .rgb ? resources.colorProfile : nil, losses: losses
             )
             composition.writeBackLosses = losses
             if !losses.isEmpty { composition.sourcePhotoshop = data }
             return composition
-        }
-        var composition = Composition(size: canvas, layers: layers, groups: groups)
-        if mode == .rgb, depth == 8, extras.mergedAlpha, (5...56).contains(channelCount),
-           let names = resources.kept.first(where: { $0.id == 1045 }),
-           let displays = channelDisplays(resources, count: channelCount - 4),
-           width <= Bitmap.maximumDimension, height <= Bitmap.maximumDimension,
-           width * height <= 64_000_000 / channelCount {
-            var namesReader = BigEndianReader(names.data)
-            var labels: [String] = []
-            while labels.count < channelCount - 4, let count = try? namesReader.uint32(), count <= 65536,
-                  let bytes = try? namesReader.bytes(Int(count) * 2),
-                  let label = String(data: Data(bytes), encoding: .utf16BigEndian) {
-                labels.append(label.trimmingCharacters(in: .controlCharacters))
-            }
-            if labels.count == channelCount - 4, namesReader.remaining == 0,
-               (try? readMerged(&reader, width: width, height: height, channels: channelCount, format: format,
-                                isLarge: isLarge, savedChannels: &savedChannels)) != nil,
-               savedChannels.count == labels.count {
-                for index in labels.indices {
-                    savedChannels[index].name = labels[index]
-                    savedChannels[index].displayInfo = displays[index]
-                    if savedChannels[index].isSpot {
-                        savedChannels[index].samples = Data(savedChannels[index].samples.map { 255 - $0 })
-                    }
-                }
-                composition.channels = savedChannels
-                losses.remove(.extraChannels)
-            }
         }
         composition.patterns = patterns
         composition.resolution = resources.resolution
@@ -148,7 +152,7 @@ package enum PSDReader {
             }
         }
         composition.photoshop = PhotoshopDocumentExtras(
-            resources: resources.kept.filter { composition.channels.isEmpty || ![1006, 1007, 1045, 1053, 1077].contains($0.id) }, blocks: extras.globalBlocks, patternBlocks: extras.patternBlocks,
+            resources: kept, blocks: extras.globalBlocks, patternBlocks: extras.patternBlocks,
             colorProfile: mode == .rgb ? resources.colorProfile : nil, losses: losses, comps: keptComps
         )
         composition.normalizeGroups()
@@ -787,7 +791,32 @@ package enum PSDReader {
         return toBytes(raw, width: width, height: height, format: format)
     }
 
-    /// The merged picture stored after the layers, for files without them.
+    private static func channelNames(_ resources: PSDDocumentInfo.Resources) -> [String] {
+        let unicode = resources.kept.first { $0.id == 1045 }
+        guard let data = (unicode ?? resources.kept.first { $0.id == 1006 })?.data else { return [] }
+        var reader = BigEndianReader(data)
+        var names: [String] = []
+        while reader.remaining > 0 {
+            guard names.count < 56 else { return [] }
+            if unicode != nil {
+                guard let count = try? reader.uint32(), count <= 65536,
+                      let bytes = try? reader.bytes(Int(count) * 2),
+                      let label = String(data: Data(bytes), encoding: .utf16BigEndian) else { return [] }
+                names.append(label.trimmingCharacters(in: .controlCharacters))
+            } else {
+                guard let count = try? reader.uint8(), let bytes = try? reader.bytes(Int(count)) else { return [] }
+                if bytes.allSatisfy({ $0 < 128 }) {
+                    names.append(String(decoding: bytes, as: UTF8.self))
+                } else if let label = String(data: Data(bytes), encoding: .macOSRoman) {
+                    names.append(label)
+                } else {
+                    return []
+                }
+            }
+        }
+        return names
+    }
+
     private static func channelDisplays(_ resources: PSDDocumentInfo.Resources, count: Int) -> [Data?]? {
         guard let data = resources.kept.first(where: { $0.id == 1077 })?.data else {
             return resources.kept.contains(where: { $0.id == 1007 }) ? nil : Array(repeating: nil, count: count)
@@ -804,7 +833,7 @@ package enum PSDReader {
 
     private static func readMerged(
         _ reader: inout BigEndianReader, width: Int, height: Int, channels: Int, format: PixelFormat, isLarge: Bool,
-        savedChannels: inout [SavedChannel]
+        transparency: Bool, savedChannels: inout [SavedChannel]
     ) throws -> CGImage? {
         guard width <= Bitmap.maximumDimension, height <= Bitmap.maximumDimension, reader.remaining >= 2 else { return nil }
         let compression = try reader.uint16()
@@ -833,11 +862,11 @@ package enum PSDReader {
         default:
             return nil
         }
-        // The extra channel after the colours, if any, is transparency.
         let colours = format.mode == .cmyk ? 4 : format.mode == .rgb ? 3 : 1
-        if channels > colours { planes[-1] = planes[colours] }
-        if channels > colours + 1 {
-            savedChannels = ((colours + 1)..<channels).compactMap { index in
+        if transparency { planes[-1] = planes[colours] }
+        let first = colours + (transparency ? 1 : 0)
+        if channels > first {
+            savedChannels = (first..<channels).compactMap { index in
                 planes[index].map { SavedChannel(name: "", samples: Data($0)) }
             }
         }

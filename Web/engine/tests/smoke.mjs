@@ -795,6 +795,25 @@ await test("16-bit Bayer development keeps source samples through ZIP and reset"
   assert.equal(engine.call({ op: "open", name: "broken.dng" }, data.subarray(0, 550)).response.ok, false);
 });
 
+await test("flattened files keep named alpha planes distinct from transparency", () => {
+  for (const [mode, colors] of [[3, 3], [4, 4], [1, 1]]) {
+    for (const depth of [8, 16]) {
+      const header = Buffer.from("8BPS", "ascii");
+      const samples = Buffer.alloc((colors + 1) * 2 * depth / 8, 255);
+      samples.fill(0, colors * 2 * depth / 8, (colors * 2 + 1) * depth / 8);
+      const file = Buffer.concat([header, Buffer.from([0, 1, 0, 0, 0, 0, 0, 0, 0, colors + 1, 0, 0, 0, 1, 0, 0, 0, 2,
+        0, depth, 0, mode, 0, 0, 0, 0, 0, 0, 0, 16]), Buffer.from("8BIM"), Buffer.from([3, 238, 0, 0, 0, 0, 0, 4, 3]),
+        Buffer.from("Sky"), Buffer.alloc(6), samples]);
+      const { doc, channels } = call({ op: "open", name: "alpha.psd" }, file).response;
+      assert.equal(channels.length, 1);
+      assert.equal(channels[0].name, "Sky");
+      const views = call({ op: "channelPreviews", doc }).response.previews;
+      assert.notEqual(views[channels[0].id], views.alpha);
+      call({ op: "close", doc });
+    }
+  }
+});
+
 await test("spot ink and coverage survive Easel, PSD and PSB exchange", () => {
   const { doc } = call({ op: "new", width: 32, height: 24 }).response;
   call({ op: "select", doc, shape: "rectangle", rect: [3, 4, 10, 10] });

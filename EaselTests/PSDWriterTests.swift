@@ -9,6 +9,51 @@ import Testing
 struct PSDWriterTests {
     private let size = CGSize(width: 20, height: 10)
 
+    @Test(arguments: [false, true], [false, true])
+    func flattenedSpotDoesNotReplaceTransparency(large: Bool, hasAlpha: Bool) throws {
+        var file = PSDBinaryWriter(isLarge: large)
+        file.ascii("8BPS")
+        file.uint16(large ? 2 : 1)
+        file.zeros(6)
+        let colors = large ? 1 : 3
+        file.uint16(colors + (hasAlpha ? 2 : 1))
+        file.uint32(1)
+        file.uint32(2)
+        file.uint16(8)
+        file.uint16(colors)
+        file.uint32(0)
+        var resources = PSDBinaryWriter()
+        resources.ascii("8BIM")
+        resources.uint16(1045)
+        resources.uint16(0)
+        resources.uint32(12)
+        resources.unicodeString("Ink")
+        resources.ascii("8BIM")
+        resources.uint16(1077)
+        resources.uint16(0)
+        resources.uint32(17)
+        resources.uint32(1)
+        resources.bytes([0, 0, 255, 255, 0, 0, 0, 0, 0, 0, 0, 100, 2])
+        resources.uint8(0)
+        file.uint32(resources.data.count)
+        file.bytes(resources.data)
+        file.length(0)
+        file.uint16(0)
+        for _ in 0..<colors { file.bytes([255, 255]) }
+        if hasAlpha { file.bytes([128, 255]) }
+        file.bytes([0, 255])
+        let opened = try PSDReader.composition(from: Data(file.data))
+        let ink = try #require(opened.channels.first)
+        #expect(ink.name == "Ink")
+        #expect(ink.isSpot)
+        #expect(ink.samples == Data([255, 0]))
+        #expect(!opened.writeBackLosses.contains(.extraChannels))
+        let image = try #require(Bitmap.pixels(of: opened.layers[0].image.cgImage))
+        #expect(image.bytes[3] == (hasAlpha ? 128 : 255))
+        let reopened = try PSDReader.composition(from: PSDWriter.data(for: opened, large: large))
+        #expect(reopened.channels.first?.samples == ink.samples)
+    }
+
     @Test(arguments: [false, true])
     func spotChannelRoundTrip(large: Bool) throws {
         var canvas = Composition(image: Bitmap.solid(size: size, color: .white), name: "Print")
