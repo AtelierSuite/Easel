@@ -224,11 +224,24 @@ public sealed partial class MainWindow
             Stroke("endArrow", "EndArrow", "none triangle open circle bar");
             Number("Options.LineWidth", 1, 500, lineWidth, x => lineWidth = x);
             Command("Stroke.Style", () => _ = Edit("vector", new JsonObject { ["action"] = "style", ["strokeStyle"] = style, ["color"] = ColorArray(color), ["strokeWidth"] = lineWidth }));
-            var text = new TextBox { Header = Loc.T("Options.PathText") };
+            var pathIndex = pickedNode?.Parent?.Parent is JsonObject selected ? Math.Max(0, paths.IndexOf(selected)) : 0;
+            var existingText = pathIndex < paths.Count ? paths[pathIndex]?["text"] : null;
+            var text = new TextBox { Header = Loc.T("Options.PathText"), Text = existingText?["string"]?.GetValue<string>() ?? "" };
             Add(text);
-            Command("Options.PathText.Apply", () => _ = Edit("vector", new JsonObject { ["action"] = "style", ["path"] = pickedNode?.Parent?.Parent is JsonObject path ? Math.Max(0, paths.IndexOf(path)) : 0,
-                ["text"] = new JsonObject { ["string"] = text.Text, ["color"] = ColorArray(color) } }));
-            Command("Options.PathText.Remove", () => _ = Edit("vector", new JsonObject { ["action"] = "style", ["path"] = pickedNode?.Parent?.Parent is JsonObject path ? Math.Max(0, paths.IndexOf(path)) : 0, ["text"] = null }));
+            var pathSize = existingText?["fontSize"]?.GetValue<double>() ?? 24;
+            var pathStart = existingText?["start"]?.GetValue<double>() ?? 0;
+            var pathBold = existingText?["bold"]?.GetValue<bool>() ?? false;
+            Number("Text.Size", 4, 400, pathSize, x => pathSize = x);
+            Percent("Options.PathText.Start", pathStart, x => pathStart = x);
+            Toggle("Text.Bold", pathBold, x => pathBold = x);
+            Command("Options.PathText.Apply", () =>
+            {
+                if (string.IsNullOrEmpty(text.Text)) return;
+                var settings = new JsonObject { ["string"] = text.Text, ["fontSize"] = pathSize, ["start"] = pathStart, ["bold"] = pathBold };
+                if (existingText == null) settings["color"] = ColorArray(color);
+                _ = Edit("vector", new JsonObject { ["action"] = "style", ["path"] = pathIndex, ["text"] = settings });
+            });
+            Command("Options.PathText.Remove", () => _ = Edit("vector", new JsonObject { ["action"] = "style", ["path"] = pathIndex, ["text"] = null }));
         }
         if (tool is "brush" or "gradient" or "fill" or "select" or "nodes" or "pen" or "text" or "eyedropper" or "shape")
         {
