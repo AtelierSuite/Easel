@@ -60,7 +60,7 @@ public sealed partial class MainWindow
             {
                 var button = new ToggleButton
                 {
-                    Width = 32, Height = 32, Padding = new Thickness(0), CornerRadius = new CornerRadius(16),
+                    Width = 32, Height = 32, Padding = new Thickness(0),
                     Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0),
                     Content = Icons.Element(Icons.Tools[name], 16),
                 };

@@ -106,7 +106,7 @@
 
         <Grid x:Name="CanvasArea" Grid.Row="2" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
             <Border x:Name="CanvasHost" />
-            <Border x:Name="ToolPalette" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="12" Width="44" CornerRadius="22" Padding="0,10,0,10"
+            <Border x:Name="ToolPalette" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="12" Width="44" CornerRadius="{ThemeResource OverlayCornerRadius}" Padding="0,6"
                     Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}" BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}" BorderThickness="1">
                 <ScrollViewer VerticalScrollBarVisibility="Hidden">
                     <StackPanel x:Name="ToolStack" HorizontalAlignment="Center" Spacing="2" />
