@@ -42,8 +42,8 @@ struct CanvasArea: View {
         ) { result in
             guard case .success(let urls) = result else { return }
             Task {
-                let loaded = await ImageImport.load(urls)
-                state.addImageLayers(loaded.images)
+                let loaded = await ImageImport.loadLayers(urls)
+                state.addSourceLayers(loaded.images)
                 if loaded.failed { state.errorMessage = String(localized: "Error.ImportFailed") }
             }
         }

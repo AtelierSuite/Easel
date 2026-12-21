@@ -90,11 +90,28 @@ extension EditorState {
     /// has drawn on yet takes the first picture's size and the picture in
     /// place of its empty background, the way opening it would.
     func addImageLayers(_ images: [(image: CGImage, name: String)]) {
+        addSourceLayers(images.map { (LayerImage($0.image), $0.name) })
+    }
+
+    func developRaw(_ layer: Layer, exposure: Float = 0, temperature: Float = 0, reset: Bool = false) {
+        guard let source = layer.image.rawSource, !composition.isLocked(layer) else { return }
+        let next = LayerImage.RawSource(data: source.data, exposure: reset ? 0 : min(5, max(-5, source.exposure + exposure)),
+                                       temperature: reset ? nil : (source.temperature ?? 5500) + temperature)
+        enqueue({ ImageImport.develop(next) }, apply: { [weak self] result in
+            self?.update { composition in
+                guard let current = composition[layer.id], current.image === layer.image, !composition.isLocked(current) else { return }
+                composition[layer.id]?.image = result
+            }
+        })
+    }
+
+    func addSourceLayers(_ images: [(image: LayerImage, name: String)]) {
         guard !images.isEmpty else { return }
         var remaining = images[...]
         var lastID = activeLayerID
         if read().isUntouchedBlank, let first = remaining.popFirst() {
-            let replaced = Composition(image: first.image, name: first.name)
+            var replaced = Composition(image: first.image.cgImage, name: first.name)
+            replaced.layers[0].image = first.image
             let old = read().size
             let before = (read(), selection)
             write(replaced)
@@ -106,7 +123,8 @@ extension EditorState {
         }
         update { composition in
             for item in remaining {
-                let layer = composition.layer(showing: item.image, named: item.name)
+                var layer = composition.layer(showing: item.image.cgImage, named: item.name)
+                layer.image = item.image
                 composition.insert(layer, above: lastID)
                 lastID = layer.id
             }

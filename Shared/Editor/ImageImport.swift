@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreImage
 import CoreTransferable
 import Paintbrush
 import PhotosUI
@@ -29,6 +30,37 @@ enum ImageImport {
 
     /// Files picked in the document picker, which lie outside the sandbox
     /// until they are asked for.
+    static func loadLayers(_ urls: [URL]) async -> (images: [(image: LayerImage, name: String)], failed: Bool) {
+        var layers: [(LayerImage, String)] = []
+        for url in urls {
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            let image = await Task.detached(priority: .userInitiated) { () -> LayerImage? in
+                guard let data = try? Data(contentsOf: url) else { return nil }
+                if UTType(filenameExtension: url.pathExtension)?.conforms(to: .rawImage) == true,
+                   let developed = develop(.init(data: data)) { return developed }
+                return (try? ImageCodec.decode(data)).map { LayerImage($0) }
+            }.value
+            if let image { layers.append((image, url.deletingPathExtension().lastPathComponent)) }
+        }
+        return (layers, layers.count != urls.count)
+    }
+
+    nonisolated static func develop(_ source: LayerImage.RawSource) -> LayerImage? {
+        guard let raw = CIRAWFilter(imageData: source.data, identifierHint: nil) else { return nil }
+        let size = raw.nativeSize
+        guard size.width > 0, size.height > 0 else { return nil }
+        raw.scaleFactor = Float(min(1, Double(Bitmap.maximumDimension) / max(size.width, size.height)))
+        raw.exposure = min(5, max(-5, source.exposure))
+        if let temperature = source.temperature { raw.neutralTemperature = min(50000, max(2000, temperature)) }
+        guard let output = raw.outputImage, output.extent.width <= Double(Bitmap.maximumDimension),
+              output.extent.height <= Double(Bitmap.maximumDimension),
+              let image = ImageProcessing.context.createCGImage(output, from: output.extent) else { return nil }
+        var settings = source
+        settings.temperature = raw.neutralTemperature
+        return LayerImage(image, rawSource: settings)
+    }
+
     static func load(_ urls: [URL]) async -> (images: [Item], failed: Bool) {
         var images: [Item] = []
         var failed = false

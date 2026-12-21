@@ -7,6 +7,14 @@ import Testing
 
 @Suite("Saving and opening")
 struct ArchiveTests {
+    @Test func rawSourceStaysWithItsRenderedLayer() throws {
+        var document = Composition.blank(size: CGSize(width: 6, height: 5), fill: .white)
+        let source = LayerImage.RawSource(data: Data([1, 2, 3, 4]), exposure: 0.5, temperature: 4200)
+        document.layers[0].image = LayerImage(document.layers[0].image.cgImage, rawSource: source)
+        let reopened = try CompositionArchive.composition(fromZip: CompositionArchive.zipped(document))
+        #expect(reopened.layers[0].image.rawSource == source)
+    }
+
     private func sample() -> Composition {
         let size = CGSize(width: 8, height: 4)
         var text = Layer(

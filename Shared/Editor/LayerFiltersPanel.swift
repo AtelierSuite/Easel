@@ -110,6 +110,21 @@ struct LayerFiltersPanel: View {
 
     @ViewBuilder
     private func filterActions(_ layer: Layer) -> some View {
+        if let raw = layer.image.rawSource {
+            Menu("RAW") {
+                Section("Adjust.Exposure") {
+                    Text(verbatim: String(format: "%+.1f EV", raw.exposure))
+                    Button("−0.5 EV") { state.developRaw(layer, exposure: -0.5) }
+                    Button("+0.5 EV") { state.developRaw(layer, exposure: 0.5) }
+                }
+                Section("Adjust.Temperature") {
+                    Text(verbatim: String(format: "%.0f K", raw.temperature ?? 5500))
+                    Button("−500 K") { state.developRaw(layer, temperature: -500) }
+                    Button("+500 K") { state.developRaw(layer, temperature: 500) }
+                }
+                Button("Adjust.Reset") { state.developRaw(layer, reset: true) }
+            }.disabled(state.composition.isLocked(layer))
+        }
         Button("Filters.AutoNoise") { state.update { $0.runFilters("autoNoise", on: layer.id) } }
             .disabled(state.composition.isLocked(layer))
         Button("Filters.SaveAction") { state.update { $0.runFilters("saveFilters", on: layer.id) } }

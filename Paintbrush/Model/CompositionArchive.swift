@@ -77,6 +77,7 @@ package enum CompositionArchive {
         package var id: UUID
         package var name: String
         package var file: String
+        package var rawFile: String?
         package var text: TextContent?
         package var vector: VectorContent?
         package var filters: [LayerFilter]?
@@ -179,6 +180,7 @@ package enum CompositionArchive {
         for composition: Composition, original: LayerImage?, prefix: String = "", write: (String, Data) throws -> Void
     ) throws -> Manifest {
         var written: [ObjectIdentifier: String] = [:]
+        var rawFiles: [String: String] = [:]
         var records: [LayerRecord] = []
         for layer in composition.layers {
             let file: String
@@ -217,8 +219,13 @@ package enum CompositionArchive {
                 try write(name, try PropertyListEncoder.binary.encode(kept))
                 photoshopFile = name
             }
+            if let source = layer.image.rawSource, file != originalImageMarker, rawFiles[file] == nil {
+                let name = prefix + "\(layer.id.uuidString)-raw.plist"
+                try write(name, try PropertyListEncoder.binary.encode(source))
+                rawFiles[file] = name
+            }
             records.append(LayerRecord(
-                id: layer.id, name: layer.name, file: file, text: layer.text, vector: layer.vector,
+                id: layer.id, name: layer.name, file: file, rawFile: rawFiles[file], text: layer.text, vector: layer.vector,
                 filters: layer.filters.isEmpty ? nil : layer.filters,
                 effects: layer.effects.isEmpty ? nil : layer.effects,
                 adjustment: layer.adjustment,
@@ -288,7 +295,12 @@ package enum CompositionArchive {
             } else {
                 guard let data = read(record.file) else { throw Failure.missingLayer(record.file) }
                 // Kept with its PNG, so saving again does not encode it again.
-                image = LayerImage(try ImageCodec.decode(data), isBlank: record.isBlank ?? false, encoded: data)
+                var source: LayerImage.RawSource?
+                if let file = record.rawFile {
+                    guard let bytes = read(file) else { throw Failure.missingLayer(file) }
+                    source = try PropertyListDecoder().decode(LayerImage.RawSource.self, from: bytes)
+                }
+                image = LayerImage(try ImageCodec.decode(data), isBlank: record.isBlank ?? false, encoded: data, rawSource: source)
                 images[record.file] = image
             }
             var mask: LayerMask?

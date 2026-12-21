@@ -10,6 +10,18 @@ import UniformTypeIdentifiers
 /// so an undo snapshot of a composition costs only the layers that changed,
 /// and two compositions compare equal as soon as they hold the same images.
 package final class LayerImage: Sendable {
+    package struct RawSource: Codable, Sendable, Equatable {
+        package var data: Data
+        package var exposure: Float
+        package var temperature: Float?
+
+        package init(data: Data, exposure: Float = 0, temperature: Float? = nil) {
+            self.data = data
+            self.exposure = exposure
+            self.temperature = temperature
+        }
+    }
+    package let rawSource: RawSource?
     package let cgImage: CGImage
     /// Tells these pixels apart from any others, for caches keyed on them.
     package let id = UUID()
@@ -25,7 +37,8 @@ package final class LayerImage: Sendable {
     /// Small copies made from these pixels, by what they are for and size.
     private let thumbnailCache = Mutex<[String: CGImage]>([:])
 
-    package init(_ cgImage: CGImage, isBlank: Bool = false, encoded: Data? = nil) {
+    package init(_ cgImage: CGImage, isBlank: Bool = false, encoded: Data? = nil, rawSource: RawSource? = nil) {
+        self.rawSource = rawSource
         self.cgImage = cgImage
         self.isBlank = isBlank
         self.encoded = Mutex(encoded)
