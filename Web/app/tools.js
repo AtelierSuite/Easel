@@ -570,6 +570,14 @@ class SelectTool {
     return [
       { label: t("Select.All"), action: () => window.selectArea({ shape: "all" }) },
       { label: t("Select.Subject"), action: () => window.selectArea({ shape: "subject", mode: this.mode }) },
+      { label: t("Slices.Save"), disabled: !has || (window.info?.slices?.length ?? 0) >= 256, action: async () => {
+        const name = await window.ask({ title: t("Slices.Save"), placeholder: t("Slices.DefaultName") });
+        if (name != null) await window.edit("layers", { action: "saveSlice", name });
+      } },
+      ...(window.info?.slices ?? []).flatMap(({ id, name }) => [
+        { label: t("Slices.DefaultName") + " · " + name, action: () => window.selectArea({ shape: "slice", id }) },
+        { label: t("Slices.Delete") + " · " + name, action: () => window.edit("layers", { action: "deleteSlice", id }) },
+      ]),
       { label: t("Channels.Save"), disabled: !has, action: async () => {
         const name = await window.ask({ title: t("Channels.Save"), placeholder: "α" });
         if (name != null) await window.edit("layers", { action: "saveChannel", name });

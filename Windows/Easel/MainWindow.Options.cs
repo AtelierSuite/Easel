@@ -66,6 +66,22 @@ public sealed partial class MainWindow
         {
             Choice("Tool.Select", "Select", "rectangle ellipse lasso magnetic magic object colorRange", selectionKind, x => selectionKind = x);
             Choice("Select.Mode", "Select.Mode", "replace add subtract intersect", selectionMode, x => selectionMode = x);
+            if (Info is { } sliceInfo && sliceInfo.TryGetProperty("slices", out var slices))
+            {
+                Add(new TextBlock { Text = Loc.T("Slices.Title") });
+                if (HasSelection && slices.GetArrayLength() < 256)
+                {
+                    var title = new TextBox { PlaceholderText = Loc.T("Slices.DefaultName") };
+                    Add(title);
+                    Command("Slices.Save", () => _ = Edit("layers", new JsonObject { ["action"] = "saveSlice", ["name"] = title.Text }));
+                }
+                foreach (var slice in slices.EnumerateArray())
+                {
+                    var id = slice.GetProperty("id").GetString();
+                    Add(ActionButton(slice.GetProperty("name").GetString()!, () => { flyout.Hide(); _ = SelectArea(new JsonObject { ["shape"] = "slice", ["id"] = id }); }));
+                    Command("Slices.Delete", () => _ = Edit("layers", new JsonObject { ["action"] = "deleteSlice", ["id"] = id }));
+                }
+            }
             Add(new TextBlock { Text = Loc.T("Channels.Title") });
             foreach (var id in new[] { "red", "green", "blue", "alpha" })
                 Command(id == "alpha" ? "Channels.Alpha" : "Color." + Capital(id), () => _ = SelectArea(new JsonObject { ["shape"] = "channel", ["id"] = id, ["mode"] = selectionMode }));

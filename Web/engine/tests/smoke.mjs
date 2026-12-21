@@ -772,6 +772,24 @@ await test("a native copy retains the original 16-bit grayscale Photoshop bytes"
   call({ op: "close", doc });
 });
 
+await test("export slices can be recalled, resized, removed and restored independently", () => {
+  const { doc } = call({ op: "new", width: 80, height: 60 }).response;
+  call({ op: "select", doc, shape: "rectangle", rect: [4, 8, 32, 20] });
+  const [slice] = call({ op: "layers", doc, action: "saveSlice", name: "Icon" }).response.slices;
+  const file = call({ op: "export", doc, format: "easel" }).payload;
+  const copy = call({ op: "open", name: "artwork.easel" }, file).response;
+  assert.deepEqual(copy.slices, [slice]);
+  assert.deepEqual(copy.boards, []);
+  assert.ok(call({ op: "select", doc: copy.doc, shape: "slice", id: slice.id }).response.selection);
+  call({ op: "resize", doc: copy.doc, width: 160, height: 120 });
+  const input = call({ op: "export", doc: copy.doc, format: "assets", snapshot: true }).payload;
+  const sizes = execFileSync("python3", ["-c", "import sys,io,zipfile,struct,json;z=zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()));print(json.dumps([struct.unpack('>II',z.read(n)[16:24]) for n in z.namelist() if 'Icon' in n]))"], { input });
+  assert.deepEqual(JSON.parse(sizes), [[64,40],[32,20],[16,10]]);
+  assert.deepEqual(call({ op: "layers", doc: copy.doc, action: "deleteSlice", id: slice.id }).response.slices, []);
+  assert.deepEqual(call({ op: "undo", doc: copy.doc }).response.slices, [slice]);
+  for (const id of [doc, copy.doc]) call({ op: "close", doc: id });
+});
+
 await test("artboards export at three sizes with safe distinct filenames", () => {
   const { doc } = call({ op: "new", width: 32, height: 24 }).response;
   call({ op: "select", doc, shape: "rectangle", rect: [2, 2, 16, 12] });

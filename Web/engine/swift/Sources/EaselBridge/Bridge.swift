@@ -398,7 +398,7 @@ final class Bridge {
             let format = request["format"] as? String ?? "png"
             if format == "pxd" {
                 guard let data = pixelmatorSources[try id(request)], !composition.needsCopyBeforeEditing,
-                      composition.channels.isEmpty else { throw PXDReader.Failure.notPixelmator }
+                      composition.channels.isEmpty && composition.slices.isEmpty else { throw PXDReader.Failure.notPixelmator }
                 let original = FileWrapper(regularFileWithContents: data)
                 let file = try PXDWriter.fileWrapper(for: composition, original: original)
                 guard let bytes = file.regularFileContents else { throw PXDReader.Failure.notPixelmator }
@@ -527,7 +527,7 @@ final class Bridge {
         guard let composition = documents[documentID] else { return [:] }
         var result = describe(composition)
         let history = histories[documentID] ?? History()
-        result["canExportPXD"] = pixelmatorSources[documentID] != nil && !composition.needsCopyBeforeEditing && composition.channels.isEmpty
+        result["canExportPXD"] = pixelmatorSources[documentID] != nil && !composition.needsCopyBeforeEditing && composition.channels.isEmpty && composition.slices.isEmpty
         result["checkpoints"] = checkpoints[documentID]?.keys.sorted() ?? []
         result["historyLabels"] = history.labels
         result["historyIndex"] = history.undos.count
@@ -571,6 +571,7 @@ final class Bridge {
             "blendModes": LayerBlendMode.allCases.map { ["id": $0.rawValue, "label": $0.label] },
             "comps": composition.layerComps.map { ["id": $0.id.uuidString, "name": $0.name] },
             "hasSavedFilters": !composition.savedFilters.isEmpty,
+            "slices": composition.slices.map { ["id": $0.id.uuidString, "name": $0.name] },
             "channels": composition.channels.map { ["id": $0.id.uuidString, "name": $0.name] },
             "boards": composition.artboards.map { ["id": $0.id.uuidString, "name": $0.name] },
             "guides": composition.guides.map { ["axis": $0.axis.rawValue, "position": $0.position] },

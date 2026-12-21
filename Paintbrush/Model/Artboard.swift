@@ -45,8 +45,19 @@ extension Composition {
 }
 
 extension Composition {
+    package mutating func saveSlice(_ selection: Selection, name: String = "") {
+        let rect = selection.bounds(in: size).integral.intersection(canvasRect)
+        guard !rect.isEmpty, slices.count < 256 else { return }
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = String(localized: "Slices.DefaultName")
+        var index = slices.count + 1
+        while slices.contains(where: { $0.name == "\(base) \(index)" }) { index += 1 }
+        slices.append(Artboard(name: title.isEmpty ? "\(base) \(index)" : title, rect: rect))
+    }
+
     package func assetArchive() throws -> Data {
-        let boards = artboards.isEmpty ? [Artboard(name: "Canvas", rect: canvasRect)] : artboards
+        var boards = artboards + slices
+        if boards.isEmpty { boards = [Artboard(name: "Canvas", rect: canvasRect)] }
         var entries: [ZipArchive.Entry] = []
         for (index, board) in boards.enumerated() {
             let rect = board.rect.integral

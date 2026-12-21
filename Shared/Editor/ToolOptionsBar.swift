@@ -1294,6 +1294,21 @@ struct SelectionMenuItems: View {
         let hasSelection = state.selection != nil
         Section {
             Button("Select.All", systemImage: "selection.pin.in.out") { state.selectAll() }
+            Menu("Slices.Title", systemImage: "rectangle.dashed") {
+                Button("Slices.Save") {
+                    if let selection = state.selection { state.update { $0.saveSlice(selection) } }
+                }.disabled(!hasSelection || state.composition.slices.count >= 256)
+                ForEach(state.composition.slices) { slice in
+                    Button(slice.name) { state.selection = Selection(shape: .rectangle(slice.rect)) }
+                }
+                if !state.composition.slices.isEmpty {
+                    Menu("Slices.Delete") {
+                        ForEach(state.composition.slices) { slice in
+                            Button(slice.name, role: .destructive) { state.update { $0.slices.removeAll { $0.id == slice.id } } }
+                        }
+                    }
+                }
+            }
             Menu("Channels.Title", systemImage: "square.stack.3d.up") {
                 Button("Channels.Save") {
                     if let selection = state.selection { state.update { $0.saveChannel(selection) } }

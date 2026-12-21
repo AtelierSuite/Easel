@@ -29,6 +29,10 @@ enum LayerActions {
             composition.insert(traced, above: layer.id)
             composition[layer.id]?.isVisible = false
             return traced.id
+        case "saveSlice":
+            if let selection { composition.saveSlice(selection, name: request["name"] as? String ?? "") }
+        case "deleteSlice":
+            composition.slices.removeAll { $0.id.uuidString == request["id"] as? String }
         case "saveChannel":
             if let selection { composition.saveChannel(selection, name: request["name"] as? String ?? "") }
         case "deleteChannel":

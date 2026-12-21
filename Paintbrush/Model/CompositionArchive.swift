@@ -44,6 +44,7 @@ package enum CompositionArchive {
         package var savedFilters: [LayerFilter]?
         package var channels: [SavedChannel]?
         package var artboards: [Artboard]?
+        package var slices: [Artboard]?
         package var sourceFile: String?
         package var resolution: Double?
         /// What the Photoshop file it came from had beyond its layers, kept
@@ -276,6 +277,7 @@ package enum CompositionArchive {
             savedFilters: composition.savedFilters.isEmpty ? nil : composition.savedFilters,
             channels: composition.channels.isEmpty ? nil : composition.channels,
             artboards: composition.artboards.isEmpty ? nil : composition.artboards,
+            slices: composition.slices.isEmpty ? nil : composition.slices,
             sourceFile: sourceFile,
             resolution: composition.resolution,
             photoshopFile: photoshopFile
@@ -367,6 +369,10 @@ package enum CompositionArchive {
         guard composition.channels.allSatisfy({ $0.samples.count == Int(composition.size.width) * Int(composition.size.height) }),
               Set(composition.channels.map(\.id)).count == composition.channels.count else { throw CocoaError(.fileReadCorruptFile) }
         composition.artboards = manifest.artboards ?? []
+        composition.slices = manifest.slices ?? []
+        guard composition.slices.count <= 256, Set(composition.slices.map(\.id)).count == composition.slices.count,
+              composition.slices.allSatisfy({ !$0.rect.isEmpty && composition.canvasRect.contains($0.rect) })
+        else { throw CocoaError(.fileReadCorruptFile) }
         composition.resolution = manifest.resolution
         composition.photoshop = manifest.photoshopFile.flatMap(read).flatMap {
             try? PropertyListDecoder().decode(PhotoshopDocumentExtras.self, from: $0)

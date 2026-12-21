@@ -25,6 +25,7 @@ package struct Composition: Equatable, Sendable {
     package var channels: [SavedChannel] = []
     /// Parts of the canvas exported as pictures of their own.
     package var artboards: [Artboard] = []
+    package var slices: [Artboard] = []
     /// Pixels per inch, when the file it came from said.
     package var resolution: Double?
     /// What its Photoshop file had that Easel does not use, to write back.
@@ -271,11 +272,13 @@ package struct Composition: Equatable, Sendable {
         }
         size = newSize
         guides = guides.compactMap { $0.applying(transform, in: newSize) }
-        artboards = artboards.compactMap { artboard in
+        func movedRegion(_ artboard: Artboard) -> Artboard? {
             var moved = artboard
             moved.rect = artboard.rect.applying(transform).standardized.intersection(CGRect(origin: .zero, size: newSize))
             return moved.rect.width >= 1 && moved.rect.height >= 1 ? moved : nil
         }
+        artboards = artboards.compactMap(movedRegion)
+        slices = slices.compactMap(movedRegion)
         canvasChange.apply(transform, rotation: rotation, flipX: flipX, flipY: flipY)
         func moved(_ placement: LayerTransform) -> LayerTransform {
             var placement = placement
@@ -488,6 +491,15 @@ package struct Composition: Equatable, Sendable {
             } else {
                 channels[index].samples = Data(count: Int(newSize.width * newSize.height))
             }
+        }
+        slices = slices.compactMap { region in
+            let mask = Selection(shape: .rectangle(region.rect)).mask(canvasSize: oldSize)
+            guard let mask, let pixels = Bitmap.pixels(of: flattened(mask.image(inverted: false))) else { return nil }
+            let bytes = stride(from: 0, to: pixels.bytes.count, by: 4).map { pixels.bytes[$0] }
+            guard let area = SelectionMask(bytes: bytes, width: pixels.width, height: pixels.height) else { return nil }
+            var moved = region
+            moved.rect = area.bounds
+            return moved
         }
         size = newSize
         guides = []
