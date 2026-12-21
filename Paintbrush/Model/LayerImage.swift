@@ -15,11 +15,19 @@ package final class LayerImage: Sendable {
         package var exposure: Float
         package var temperature: Float?
         package var usesBayerDNG: Bool?
+        package var asShotTemperature: Float?
 
         package init(data: Data, exposure: Float = 0, temperature: Float? = nil) {
             self.data = data
             self.exposure = exposure
             self.temperature = temperature
+        }
+
+        package var isAdjusted: Bool {
+            guard exposure == 0 else { return true }
+            guard let temperature else { return false }
+            guard let asShotTemperature else { return true }
+            return abs(temperature - asShotTemperature) >= 1
         }
     }
     package let precision: PrecisionRaster?

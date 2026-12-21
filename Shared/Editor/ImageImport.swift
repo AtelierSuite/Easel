@@ -60,11 +60,12 @@ enum ImageImport {
         let size = raw.nativeSize
         guard size.width > 0, size.height > 0 else { return nil }
         raw.scaleFactor = Float(Bitmap.fittingScale(size))
+        var settings = source
+        settings.asShotTemperature = raw.neutralTemperature
         raw.exposure = min(5, max(-5, source.exposure))
         if let temperature = source.temperature { raw.neutralTemperature = min(50000, max(2000, temperature)) }
         guard let output = raw.outputImage, Bitmap.fits(output.extent.size),
               let image = ImageProcessing.context.createCGImage(output, from: output.extent) else { return nil }
-        var settings = source
         settings.temperature = raw.neutralTemperature
         return LayerImage(image, rawSource: settings)
     }
