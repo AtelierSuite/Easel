@@ -11,9 +11,7 @@ package enum PSDVectorMask {
               layer.filters.isEmpty, layer.mask == nil, layer.effects.isEmpty else { return nil }
         let fill: (String, [UInt8])
         if let gradient = path.fillGradient, path.fill != nil {
-            guard path.gradientPlacement == nil, layer.transform.rotation == 0, layer.transform.scaleX > 0,
-                  layer.transform.scaleX == layer.transform.scaleY,
-                  let data = gradientBlock(gradient, angle: path.gradientAngle ?? 0) else { return nil }
+            guard let data = gradientBlock(gradient, path: path, layer: layer) else { return nil }
             fill = ("GdFl", data)
         } else {
             let color = path.fill ?? .black
@@ -132,8 +130,40 @@ package enum PSDVectorMask {
         .linear: "Lnr ", .radial: "Rdl ", .reflected: "Rflc", .angular: "Angl", .diamond: "Dmnd"
     ]
 
-    private static func gradientBlock(_ gradient: PaintGradient, angle: Double) -> [UInt8]? {
-        guard let kind = kinds[gradient.kind], angle.isFinite, gradient.stops.count <= 4097 else { return nil }
+    private static func gradientBlock(_ gradient: PaintGradient, path: VectorPath, layer: Layer) -> [UInt8]? {
+        guard let kind = kinds[gradient.kind], gradient.stops.count <= 4097 else { return nil }
+        let transform = layer.affineTransform
+        let sx = layer.transform.scaleX, sy = layer.transform.scaleY
+        guard sx != 0, sy != 0, abs(sx) == abs(sy) || gradient.kind == .linear || gradient.kind == .reflected,
+              gradient.kind != .angular || sx * sy > 0 else { return nil }
+        var shape = path
+        shape.nodes = path.nodes.map { $0.mapped(transform) }
+        shape.extraContours = path.extraContours?.map { nodes in nodes.map { $0.mapped(transform) } }
+        let box = shape.cgPath.boundingBoxOfPath
+        guard box.width > 0, box.height > 0 else { return nil }
+        let line = path.gradientLine
+        let start = line.start.applying(transform), end = line.end.applying(transform)
+        let linear = gradient.kind == .linear
+        let center = linear ? CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2) : start
+        let x = (center.x - box.midX) * 100 / box.width
+        let y = (center.y - box.midY) * 100 / box.height
+        var dx = end.x - start.x, dy = end.y - start.y
+        if abs(sx) != abs(sy) {
+            // Nonuniform scaling transforms the gradient normal by the inverse transpose.
+            let inverse = transform.inverted()
+            let u = line.end.x - line.start.x, v = line.end.y - line.start.y
+            let nx = inverse.a * u + inverse.b * v, ny = inverse.c * u + inverse.d * v
+            let factor = (u * u + v * v) / (nx * nx + ny * ny)
+            dx = nx * factor
+            dy = ny * factor
+        }
+        let length = hypot(dx, dy)
+        let span = (abs(dx) * box.width + abs(dy) * box.height) / length
+        let scale = length * (linear ? 100 : 200) / span
+        let angle = path.gradientPlacement == nil && layer.transform.rotation == 0 && sx == sy && sx > 0
+            ? path.gradientAngle ?? 0 : atan2(-dy, dx) * 180 / .pi
+        guard angle.isFinite, scale.isFinite, scale > 0, x.isFinite, y.isFinite else { return nil }
+        let offset = PSDDescriptor(classID: "Pnt ", items: [("Hrzn", .unit("#Prc", x)), ("Vrtc", .unit("#Prc", y))])
         var colors: [PSDDescriptor.Value] = [], alphas: [PSDDescriptor.Value] = []
         var previous = -1
         for stop in gradient.sortedStops {
@@ -157,7 +187,7 @@ package enum PSDVectorMask {
         ])
         return PSDDescriptor(classID: "null", items: [
             ("Grad", .descriptor(ramp)), ("Type", .enumerated(type: "GrdT", value: kind)),
-            ("Angl", .unit("#Ang", angle)), ("Scl ", .unit("#Prc", 100)),
+            ("Angl", .unit("#Ang", angle)), ("Scl ", .unit("#Prc", scale)), ("Ofst", .descriptor(offset)),
             ("Algn", .bool(true)), ("Rvrs", .bool(false)), ("Dthr", .bool(false))
         ]).versionedBytes
     }
@@ -165,9 +195,6 @@ package enum PSDVectorMask {
     package static func gradientPath(_ block: [UInt8], mask: [UInt8], canvas: CGSize) -> VectorPath? {
         var reader = BigEndianReader(bytes: block)
         guard (try? reader.uint32()) == 16, let settings = try? PSDDescriptor.read(&reader),
-              settings["Algn"]?.bool != false, (settings["Scl "]?.number ?? 100) == 100,
-              (settings["Ofst"]?.descriptor?["Hrzn"]?.number ?? 0) == 0,
-              (settings["Ofst"]?.descriptor?["Vrtc"]?.number ?? 0) == 0,
               let kind = kinds.first(where: { $0.value == (settings["Type"]?.enumValue ?? "Lnr ") })?.key,
               let ramp = settings["Grad"]?.descriptor, ramp["GrdF"]?.enumValue != "ClNs",
               let colors = ramp["Clrs"]?.list, (2...4097).contains(colors.count) else { return nil }
@@ -175,10 +202,12 @@ package enum PSDVectorMask {
         let alphas = ramp["Trns"]?.list ?? []
         guard angle.isFinite, alphas.count <= 4097 else { return nil }
         var opacity: [Int: Double] = [:]
+        var alphaMidpoints: [Int: Double] = [:], colorMidpoints: [Int: Double] = [:]
         for entry in alphas {
             guard let stop = entry.descriptor, let value = stop["Opct"]?.number, (0...100).contains(value),
                   let position = stop["Lctn"]?.number.flatMap(Int.init(exactly:)), (0...4096).contains(position),
-                  (stop["Mdpn"]?.number ?? 50) == 50, opacity[position] == nil else { return nil }
+                  (0...100).contains(stop["Mdpn"]?.number ?? 50), opacity[position] == nil else { return nil }
+            alphaMidpoints[position] = min(99, max(1, stop["Mdpn"]?.number ?? 50)) / 100
             opacity[position] = value / 100
         }
         var rgb: [Int: RGBAColor] = [:]
@@ -186,27 +215,37 @@ package enum PSDVectorMask {
             guard let stop = entry.descriptor, let color = stop["Clr "]?.color,
                   (stop["Type"]?.enumValue ?? "UsrS") == "UsrS",
                   let position = stop["Lctn"]?.number.flatMap(Int.init(exactly:)), (0...4096).contains(position),
-                  (stop["Mdpn"]?.number ?? 50) == 50, rgb[position] == nil else { return nil }
+                  (0...100).contains(stop["Mdpn"]?.number ?? 50), rgb[position] == nil else { return nil }
+            colorMidpoints[position] = min(99, max(1, stop["Mdpn"]?.number ?? 50)) / 100
             rgb[position] = color
         }
-        let locations = Set(rgb.keys).union(opacity.keys).sorted()
-        guard locations.count <= 4097 else { return nil }
         let reversed = settings["Rvrs"]?.bool == true
         let colorKeys = rgb.keys.sorted(), alphaKeys = opacity.keys.sorted()
+        var positions = Set(rgb.keys).union(opacity.keys)
+        func insertMidpoints(_ keys: [Int], _ midpoints: [Int: Double]) {
+            for (a, b) in zip(keys, keys.dropFirst()) {
+                guard let m = midpoints[a], m != 0.5 else { continue }
+                positions.insert(a + Int((Double(b - a) * m).rounded()))
+            }
+        }
+        insertMidpoints(colorKeys, colorMidpoints)
+        insertMidpoints(alphaKeys, alphaMidpoints)
         var ci = 0, ai = 0
-        func blend(_ keys: [Int], _ i: inout Int, _ x: Int) -> (Int, Int, Double) {
+        func blend(_ keys: [Int], _ midpoints: [Int: Double], _ i: inout Int, _ x: Int) -> (Int, Int, Double) {
             while i + 1 < keys.count, keys[i + 1] <= x { i += 1 }
             let a = keys[i], b = keys[min(i + 1, keys.count - 1)]
-            return (a, b, Double(max(0, x - a)) / Double(max(1, b - a)))
+            let t = Double(max(0, x - a)) / Double(max(1, b - a))
+            let m = midpoints[a] ?? 0.5
+            return (a, b, t < m ? 0.5 * t / m : 0.5 + 0.5 * (t - m) / (1 - m))
         }
         var stops: [PaintGradient.Stop] = []
-        for x in locations {
-            let (a, b, t) = blend(colorKeys, &ci, x)
+        for x in positions.sorted() {
+            let (a, b, t) = blend(colorKeys, colorMidpoints, &ci, x)
             guard let lo = rgb[a], let hi = rgb[b] else { return nil }
             var color = RGBAColor(red: lo.red + t * (hi.red - lo.red), green: lo.green + t * (hi.green - lo.green),
                                   blue: lo.blue + t * (hi.blue - lo.blue))
             if !alphaKeys.isEmpty {
-                let (l, r, u) = blend(alphaKeys, &ai, x)
+                let (l, r, u) = blend(alphaKeys, alphaMidpoints, &ai, x)
                 guard let left = opacity[l], let right = opacity[r] else { return nil }
                 color.alpha = left + u * (right - left)
             }
@@ -216,6 +255,26 @@ package enum PSDVectorMask {
         guard let first = stops.first, var path = solidPath(mask, color: first.color, canvas: canvas) else { return nil }
         path.fillGradient = PaintGradient(kind: kind, stops: stops)
         path.gradientAngle = angle
+        let scale = (settings["Scl "]?.number ?? 100) / 100
+        let x = (settings["Ofst"]?.descriptor?["Hrzn"]?.number ?? 0) / 100
+        let y = (settings["Ofst"]?.descriptor?["Vrtc"]?.number ?? 0) / 100
+        let aligned = settings["Algn"]?.bool ?? true
+        guard scale.isFinite, scale > 0, x.isFinite, y.isFinite else { return nil }
+        if !aligned || abs(scale - 1) > 1e-10 || abs(x) > 1e-10 || abs(y) > 1e-10 {
+            let bounds = path.cgPath.boundingBoxOfPath
+            guard bounds.width > 0, bounds.height > 0 else { return nil }
+            let box = aligned ? bounds : CGRect(origin: .zero, size: canvas)
+            let radians = angle * .pi / 180
+            let dx = cos(radians), dy = -sin(radians)
+            let half = (abs(dx) * box.width + abs(dy) * box.height) * scale / 2
+            func relative(_ t: Double) -> CGPoint {
+                CGPoint(x: (box.midX - bounds.minX + box.width * x + dx * half * t) / bounds.width,
+                        y: (box.midY - bounds.minY + box.height * y + dy * half * t) / bounds.height)
+            }
+            let start = relative(kind == .linear ? -1 : 0), end = relative(1)
+            guard [start.x, start.y, end.x, end.y].allSatisfy({ $0.isFinite }) else { return nil }
+            path.gradientPlacement = .init(start: start, end: end)
+        }
         return path
     }
 

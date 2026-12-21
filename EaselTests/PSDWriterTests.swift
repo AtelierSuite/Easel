@@ -64,6 +64,68 @@ struct PSDWriterTests {
         #expect(updated.layers.first?.vector?.paths.first?.gradientAngle == -12)
     }
 
+    @Test(arguments: PaintGradient.Kind.allCases, [false, true])
+    func positionedGradient(kind: PaintGradient.Kind, large: Bool) throws {
+        let canvas = CGSize(width: 128, height: 128)
+        let nodes = [(32, 40), (96, 40), (96, 88), (32, 88)].map { VectorNode(point: CGPoint(x: $0.0, y: $0.1)) }
+        let gradient = PaintGradient(kind: kind, stops: [.init(location: 0, color: .black), .init(location: 1, color: .white)])
+        var path = VectorPath(nodes: nodes, isClosed: true, fill: .black, fillGradient: gradient, gradientAngle: 0, strokeWidth: 0)
+        path.gradientPlacement = .init(start: CGPoint(x: 0.25, y: 0.375), end: CGPoint(x: 0.625, y: 0.375))
+        var layer = Layer.vector([path], name: "Shifted")
+        layer.transform.rotation = .pi / 2
+        if kind == .linear || kind == .reflected { layer.transform.scaleX = 1.5 }
+        let original = Composition(size: canvas, layers: [layer])
+        let copy = try PSDReader.composition(from: PSDWriter.data(for: original, large: large))
+        let restored = try #require(copy.layers.first?.vector?.paths.first)
+        #expect(restored.fillGradient?.kind == kind)
+        let line = restored.gradientLine
+        let start = line.start.applying(copy.layers[0].affineTransform)
+        let end = line.end.applying(copy.layers[0].affineTransform)
+        #expect(abs(start.x - 70) < 0.001)
+        #expect(abs(start.y - (64 - 16 * layer.transform.scaleX)) < 0.001)
+        #expect(abs(end.x - 70) < 0.001)
+        #expect(abs(end.y - (64 + 8 * layer.transform.scaleX)) < 0.001)
+    }
+
+    @Test func canvasGradientWithIndependentMidpoints() throws {
+        let canvas = CGSize(width: 128, height: 64)
+        let nodes = [(16, 8), (112, 8), (112, 56), (16, 56)].map { VectorNode(point: CGPoint(x: $0.0, y: $0.1)) }
+        let path = VectorPath(nodes: nodes, isClosed: true, fill: .black, strokeWidth: 0)
+        let blocks = try #require(PSDVectorMask.shape(.vector([path], name: "Mask"), canvas: canvas))
+        let mask = try #require(blocks.first { $0.key == "vmsk" }?.data)
+        func stop(_ location: Int32, _ midpoint: Int32, _ key: String, _ value: PSDDescriptor.Value) -> PSDDescriptor.Value {
+            .descriptor(PSDDescriptor(classID: "null", items: [
+                ("Lctn", .integer(location)), ("Mdpn", .integer(midpoint)), (key, value)
+            ]))
+        }
+        let ramp = PSDDescriptor(classID: "Grdn", items: [
+            ("Clrs", .list([stop(0, 25, "Clr ", .rgb(.black)), stop(4096, 50, "Clr ", .rgb(.white))])),
+            ("Trns", .list([stop(0, 75, "Opct", .double(0)), stop(4096, 50, "Opct", .double(100))]))
+        ])
+        let offset = PSDDescriptor(classID: "Pnt ", items: [("Hrzn", .unit("#Prc", 6.25)), ("Vrtc", .unit("#Prc", -12.5))])
+        let block = PSDDescriptor(classID: "null", items: [
+            ("Grad", .descriptor(ramp)), ("Angl", .unit("#Ang", 0)), ("Algn", .bool(false)),
+            ("Scl ", .unit("#Prc", 50)), ("Ofst", .descriptor(offset)), ("Rvrs", .bool(true))
+        ]).versionedBytes
+        let shape = try #require(PSDVectorMask.gradientPath(block, mask: mask, canvas: canvas))
+        #expect(shape.gradientLine.start == CGPoint(x: 40, y: 24))
+        #expect(shape.gradientLine.end == CGPoint(x: 104, y: 24))
+        let stops = try #require(shape.fillGradient?.stops)
+        #expect(stops.map(\.location) == [0, 0.25, 0.75, 1])
+        #expect(stops[1].color.alpha == 0.5)
+        #expect(stops[2].color.red == 0.5)
+        let original = Composition(size: canvas, layers: [.vector([shape], name: "Canvas gradient")])
+        let copy = try PSDReader.composition(from: PSDWriter.data(for: original))
+        let expected = try #require(PSDFills.gradient(block, canvas: canvas, bounds: nil))
+        let actual = CompositionRenderer.render(copy)
+        for x in [37, 44, 52, 68, 85, 93] {
+            let a = TestImages.pixel(expected, x: x, y: 28)
+            let b = TestImages.pixel(actual, x: x, y: 28)
+            #expect(abs(a.alpha - b.alpha) <= 2)
+            #expect(abs(a.red - b.red) <= 4)
+        }
+    }
+
     private let size = CGSize(width: 20, height: 10)
 
     @Test(arguments: [16, 32], [false, true])

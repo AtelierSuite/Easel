@@ -512,12 +512,13 @@ await test("PDF gradient geometry and editable stops survive Illustrator and nat
   };
   for (const [kind, coords] of [[2, "20 50 90 50"], [3, "30 50 0 30 50 60"]]) {
     let file = make(kind, coords);
-    for (const name of ["gradient.ai", "gradient.easel.zip", "gradient.pdf"]) {
+    for (const name of ["gradient.ai", "gradient.easel.zip", "gradient.psd", "gradient.psb", "gradient.pdf"]) {
       const { doc, rows } = call({ op: "open", name }, file).response;
       assert.equal(rows[0].type, "vector");
       const [path] = call({ op: "paths", doc, layer: rows[0].id }).response.paths;
       assert.equal(path.gradient.kind, kind === 2 ? "linear" : "radial");
-      assert.deepEqual(path.gradient.stops.map(s => s.location), [0, 0.4, 1]);
+      assert.equal(path.gradient.stops.length, 3);
+      assert.ok(Math.abs(path.gradient.stops[1].location - 0.4) < 1 / 4096);
       const image = call({ op: "render", doc }).payload;
       near(pixel(image, 120, 3, 50), [0, 0, 0, 0]);
       near(pixel(image, 120, kind === 2 ? 48 : 54, 50), [name.endsWith("ai") ? 0 : 255, 255, 0, 255], 8);
@@ -526,7 +527,7 @@ await test("PDF gradient geometry and editable stops survive Illustrator and nat
           stops: [0, 1, 0, 0, 1, 0.4, 1, 1, 0, 1, 1, 0, 0, 1, 1] });
       }
       near(pixel(image, 120, 99, 50), [0, 0, 255, 255]);
-      const format = name.endsWith("ai") ? "easel" : "pdf";
+      const format = name.endsWith("ai") ? "easel" : name.endsWith("zip") ? "psd" : name.endsWith("psd") ? "psb" : "pdf";
       file = Buffer.from(call({ op: "export", doc, format, snapshot: true }).payload);
       if (format === "pdf") {
         assert.match(file.toString("latin1"), /\/FunctionType 3/);
