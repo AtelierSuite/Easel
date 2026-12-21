@@ -364,6 +364,15 @@ await test("paths take gradients, patterns, stroke styles and text, grow, outlin
   const both = [square(5, 5, 30), square(20, 20, 30)].map((nodes) => ({ nodes, closed: true, fill: [1, 0, 0, 1], stroke: [0, 0, 0, 1], strokeWidth: 2 }));
   const layer = call({ op: "vector", doc, action: "add", paths: both }).response.added;
   const paths = () => call({ op: "paths", doc, layer }).response.paths;
+  const pdf = Buffer.from(call({ op: "export", doc, format: "pdf", snapshot: true }).payload).toString("latin1");
+  assert.match(pdf, /^%PDF-1.4/);
+  assert.match(pdf, /B\*/);
+  assert.match(pdf, /\/SMask/);
+  const xref = Number(pdf.match(/startxref\n(\d+)/)[1]);
+  assert.equal(pdf.slice(xref, xref + 4), "xref");
+  for (const [index, match] of [...pdf.slice(xref).matchAll(/(\d{10}) 00000 n/g)].entries()) {
+    assert.ok(pdf.slice(Number(match[1])).startsWith((index + 1) + " 0 obj"));
+  }
   const paint = (appearance) => call({ op: "vector", doc, layer, action: "style", path: 0, color: [0, 0, 1, 1], appearance, width: 1 });
   paint("fill");
   paint("stroke");

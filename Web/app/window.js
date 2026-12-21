@@ -260,6 +260,7 @@ export class EaselWindow {
       { label: t("Export.PSD"), action: () => this.export("psd") },
       { label: t("Web.Export.PSB"), action: () => this.export("psb") },
       ...(this.info?.canExportPXD ? [{ label: "Pixelmator Pro", action: () => this.export("pxd") }] : []),
+      { label: t("Export.PDF"), action: () => this.export("pdf") },
       { label: t("Export.SVG"), action: () => this.export("svg") },
       ...("showDirectoryPicker" in window ? [{ label: t("Web.Export.Folder"), action: () => this.export("easel", { folder: true }) }] : []),
       { label: t("Export.Easel") + " (.zip)", action: () => this.export("easel") },
@@ -629,7 +630,7 @@ export class EaselWindow {
     if (this.doc === null || this.saving) return;
     const kinds = {
       png: ["png", "image/png"], jpeg: ["jpg", "image/jpeg"], psd: ["psd", "image/vnd.adobe.photoshop"], psb: ["psb", "image/vnd.adobe.photoshop"],
-      assets: ["assets.zip", "application/zip"], pxd: ["pxd", "application/octet-stream"], svg: ["svg", "image/svg+xml"], easel: ["easel.zip", "application/zip"],
+      pdf: ["pdf", "application/pdf"], assets: ["assets.zip", "application/zip"], pxd: ["pxd", "application/octet-stream"], svg: ["svg", "image/svg+xml"], easel: ["easel.zip", "application/zip"],
     };
     const [ext, type] = kinds[format];
     if ((format === "psd" || format === "psb") && this.info.losses.length > 0 && !(await this.showLosses(true))) return;
@@ -638,7 +639,7 @@ export class EaselWindow {
     try {
       const doc = this.doc;
       const parent = options.folder ? await window.showDirectoryPicker({ mode: "readwrite" }) : null;
-      const { payload } = await this.engine.call("export", { doc, format: options.directory ? "package" : format, snapshot: ["assets", "pxd"].includes(format), quality: options.quality });
+      const { payload } = await this.engine.call("export", { doc, format: options.directory ? "package" : format, snapshot: ["assets", "pxd", "pdf"].includes(format), quality: options.quality });
       this.setBusy(null);
       if (options.directory) {
         const manifest = await writePackage(options.handle, payload, options.manifest);
@@ -651,7 +652,7 @@ export class EaselWindow {
         if (this.doc === doc) this.originalTimestamp = (await options.handle.getFile()).lastModified;
       } else if (parent) await savePackage(parent, this.name, payload);
       else if (!(await saveFile(payload, `${this.name}.${ext}`, type))) return;
-      if (this.doc !== doc || format === "pxd" || format === "assets") return;
+      if (this.doc !== doc || ["assets", "pxd", "pdf"].includes(format)) return;
       const { response } = await this.engine.call("saved", { doc });
       if (this.doc === doc) {
         this.info = { ...this.info, ...response };

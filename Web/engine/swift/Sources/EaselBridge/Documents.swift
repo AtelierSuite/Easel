@@ -27,6 +27,7 @@ enum Documents {
 
     static func export(_ composition: Composition, as format: String, quality: Double) throws -> Data {
         switch format {
+        case "pdf": return PortablePDF.data(for: composition)
         case "assets": return try composition.assetArchive()
         case "psd": return try PSDWriter.data(for: composition)
         case "psb": return try PSDWriter.data(for: composition, large: true)
