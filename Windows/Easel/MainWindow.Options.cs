@@ -184,6 +184,11 @@ public sealed partial class MainWindow
         {
             foreach (var op in new[] { "unite", "subtract", "intersect", "exclude" })
                 Command("Vector." + Capital(op), () => _ = Edit("vector", new JsonObject { ["action"] = "combine", ["operation"] = op }));
+            var distance = 6.0;
+            Number("Vector.OffsetPath.Distance", -8192, 8192, distance, x => distance = x);
+            Command("Vector.OffsetPath", () => _ = Edit("vector", new JsonObject { ["action"] = "offset", ["distance"] = distance }));
+            Command("Vector.OutlineStroke", () => _ = Edit("vector", new JsonObject { ["action"] = "outline" }));
+            Command("ShapeBuilder.Title", () => _ = ShapeBuilder());
             var style = new JsonObject();
             void Stroke(string key, string name, string ids) => Choice("Stroke." + name, "Stroke." + (name.EndsWith("Arrow") ? "Arrow" : name),
                 ids, ids.Split(' ')[0], x => style[key] = x);
@@ -198,9 +203,9 @@ public sealed partial class MainWindow
             Command("Stroke.Style", () => _ = Edit("vector", new JsonObject { ["action"] = "style", ["strokeStyle"] = style, ["color"] = ColorArray(color), ["strokeWidth"] = lineWidth }));
             var text = new TextBox { Header = Loc.T("Options.PathText") };
             Add(text);
-            Command("Options.PathText.Apply", () => _ = Edit("vector", new JsonObject { ["action"] = "style", ["path"] = 0,
+            Command("Options.PathText.Apply", () => _ = Edit("vector", new JsonObject { ["action"] = "style", ["path"] = pickedNode?.Parent?.Parent is JsonObject path ? Math.Max(0, paths.IndexOf(path)) : 0,
                 ["text"] = new JsonObject { ["string"] = text.Text, ["color"] = ColorArray(color) } }));
-            Command("Options.PathText.Remove", () => _ = Edit("vector", new JsonObject { ["action"] = "style", ["path"] = 0, ["text"] = null }));
+            Command("Options.PathText.Remove", () => _ = Edit("vector", new JsonObject { ["action"] = "style", ["path"] = pickedNode?.Parent?.Parent is JsonObject path ? Math.Max(0, paths.IndexOf(path)) : 0, ["text"] = null }));
         }
         if (tool is "brush" or "gradient" or "fill" or "select" or "nodes" or "pen" or "text" or "eyedropper" or "shape")
         {

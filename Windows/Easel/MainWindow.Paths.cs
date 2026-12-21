@@ -2,6 +2,8 @@ using System.Numerics;
 using System.Text.Json.Nodes;
 using Easel.Editor;
 using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Geometry;
+using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.UI;
 
@@ -19,6 +21,66 @@ public sealed partial class MainWindow
     bool distort => transformMode != 0;
     bool pendingDistortion, closingPath;
     TextBlock? nodeHint;
+
+    async Task ShapeBuilder()
+    {
+        if (doc is not { } id || Selected is not { } layer) return;
+        var view = new CanvasControl { Width = 320, Height = 280 };
+        var faces = new List<CanvasGeometry>();
+        var chosen = new HashSet<int>();
+        try
+        {
+            var data = await engine.Call("paths", new JsonObject { ["doc"] = id, ["layer"] = layer, ["faces"] = true });
+            if (doc != id || Selected != layer) return;
+            var device = CanvasDevice.GetSharedDevice();
+            foreach (var face in data.Response.GetProperty("faces").EnumerateArray())
+            {
+                if (SvgPath.Geometry(device, face.GetString()!) is not { } geometry) return;
+                faces.Add(geometry);
+            }
+            if (faces.Count == 0) { await Alert(Loc.T("Options.PickVectorLayer")); return; }
+            var bounds = faces.Select(g => g.ComputeBounds()).ToArray();
+            var left = bounds.Min(b => b.Left);
+            var top = bounds.Min(b => b.Top);
+            var width = Math.Max(1, bounds.Max(b => b.Right) - left);
+            var height = Math.Max(1, bounds.Max(b => b.Bottom) - top);
+            float scale = (float)Math.Min(300 / width, 260 / height);
+            var matrix = Matrix3x2.CreateTranslation((float)(-left - width / 2), (float)(-top - height / 2))
+                * Matrix3x2.CreateScale(scale) * Matrix3x2.CreateTranslation(160, 140);
+            if (!Matrix3x2.Invert(matrix, out var inverse)) return;
+            view.Draw += (_, args) =>
+            {
+                var session = args.DrawingSession;
+                session.Transform = matrix;
+                for (int i = 0; i < faces.Count; ++i)
+                {
+                    session.FillGeometry(faces[i], chosen.Contains(i) ? Color.FromArgb(255, 30, 144, 255) : Color.FromArgb(255, 211, 211, 211));
+                    session.DrawGeometry(faces[i], Color.FromArgb(255, 105, 105, 105), 1.5f / scale);
+                }
+            };
+            view.PointerPressed += (_, args) =>
+            {
+                var pos = args.GetCurrentPoint(view).Position;
+                var point = Vector2.Transform(new Vector2((float)pos.X, (float)pos.Y), inverse);
+                int index = faces.FindIndex(g => g.FillContainsPoint(point));
+                if (index >= 0 && !chosen.Add(index)) chosen.Remove(index);
+                view.Invalidate();
+            };
+            var dialog = new ContentDialog { Title = Loc.T("ShapeBuilder.Title"), Content = view, XamlRoot = Root.XamlRoot,
+                PrimaryButtonText = Loc.T("ShapeBuilder.Merge"), SecondaryButtonText = Loc.T("ShapeBuilder.Delete"),
+                CloseButtonText = Loc.T("Common.Cancel") };
+            var result = await dialog.ShowAsync();
+            if (doc != id || Selected != layer || result == ContentDialogResult.None || chosen.Count == 0) return;
+            await Edit("vector", new JsonObject { ["action"] = "build", ["deleting"] = result == ContentDialogResult.Secondary,
+                ["picked"] = new JsonArray(chosen.Select(i => (JsonNode?)i).ToArray()) }, all: true);
+        }
+        catch (Exception error) { await Alert(error.Message); }
+        finally
+        {
+            view.RemoveFromVisualTree();
+            foreach (var face in faces) face.Dispose();
+        }
+    }
 
     void PathOptions()
     {
