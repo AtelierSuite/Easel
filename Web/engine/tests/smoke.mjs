@@ -1,4 +1,4 @@
-import { sensor } from "./dng.mjs";
+import { floatFixtures, sensor } from "./dng.mjs";
 import { compressedPDF, mappedPDF, pdfObjects, typePDF } from "./pdf.mjs";
 // Smoke tests for the engine, in Node: makes, renders, saves and reopens
 // documents. Pass paths to .psd, .pxd, .png or .jpg files to open them too.
@@ -979,6 +979,32 @@ await test("DNG tiles, packed rows, compression and orientation match reference 
     sensor({ compression: 8, tiled: true }).subarray(0, -1), sensor({ compression: 7, jpeg: Buffer.from("ffd8ffc30000", "hex") })]) {
     assert.equal(engine.call({ op: "open", name: "broken.dng" }, data).response.ok, false);
   }
+});
+
+await test("floating and planar DNGs preserve sample order and recover over-range highlights", () => {
+  const open = data => call({ op: "open", name: "sensor.dng" }, data).response;
+  const render = doc => Buffer.from(call({ op: "render", doc }).payload);
+  const fixture = key => Buffer.from(floatFixtures[key], "base64");
+  const reference = open(sensor({ width: 4, height: 4, linear: true, white: 1024,
+    samples: Array.from({ length: 48 }, (_, i) => i * 16) }));
+  const expected = render(reference.doc);
+  call({ op: "close", doc: reference.doc });
+  for (const key of ["half", "single", "triple", "separate", "shuffle", "fx2", "fx4", "uint"]) {
+    const { doc } = open(fixture(key));
+    assert.deepEqual(render(doc), expected, key);
+    call({ op: "close", doc });
+  }
+  const { doc } = open(fixture("bright"));
+  assert.deepEqual([...render(doc).subarray(0, 8)], Array(8).fill(255));
+  const saved = call({ op: "export", doc, format: "easel" }).payload;
+  const copy = call({ op: "open", name: "HDR.easel" }, saved).response;
+  for (let i = 0; i < 2; i++) call({ op: "layers", doc: copy.doc, layer: copy.rows[0].id, action: "rawDarker" });
+  const dark = render(copy.doc);
+  assert.ok(Math.abs(dark[0] - 207) <= 1 && Math.abs(dark[4] - 225) <= 1);
+  for (const id of [doc, copy.doc]) call({ op: "close", doc: id });
+  const bad = fixture("single");
+  bad.writeFloatBE(NaN, 320);
+  assert.equal(engine.call({ op: "open", name: "invalid.dng" }, bad).response.ok, false);
 });
 
 await test("linear DNG samples and calibrated sensor levels survive RAW development", () => {

@@ -55,6 +55,31 @@ struct ArchiveTests {
         #expect(copy[locked.id]?.opacity == 1)
     }
 
+    @Test func floatingDNGRecoversHighlightsAfterReopening() throws {
+        let data = try #require(Data(base64Encoded: """
+            SUkqAAgAAAARAAABBAABAAAABAAAAAEBBAABAAAABAAAAAIBAwADAAAA2gAAAAMBAwABAAAAsoAAAAYBAwABAAAATIgA
+            ABEBBAACAAAA4AAAABUBAwABAAAAAwAAABYBBAABAAAAAgAAABcBAwACAAAAOgAwABoBBQABAAAA6AAAABsBBQABAAAA
+            8AAAABwBAwABAAAAAQAAACgBAwABAAAAAQAAAD0BAwABAAAAAwAAAFMBAwADAAAA+AAAABLGAQAEAAAAAQQAACHGCgAJ
+            AAAA/gAAAAAAAAAgACAAIABQAQAAigEAAAEAAAABAAAAAQAAAAEAAAADAAMAAwBEAQAAZAAAAGb///9kAAAAzv///2QA
+            AACf////ZAAAALwAAABkAAAABAAAAGQAAAAGAAAAZAAAAOz///9kAAAAagAAAGQAAAAAAAAAAAAAAAAAeJyzt7dnYGD4
+            9+8/IyNDUlKSgoICg4JDgIPBhwcXGLABOzs7OJtJSMnAQENBAgQiAjywqgcAPSkMAXics7OzYwABRkZGhsbOiRJgICLA
+            8+fHFwZswN7eHs6+ePUmDwycOXEEq3oAkF4MAQ==
+            """, options: .ignoreUnknownCharacters))
+        let picture = try BayerDNG.develop(.init(data: data))
+        let original = try #require(Bitmap.pixels(of: picture.cgImage)).bytes
+        #expect(original[0] == 255 && original[4] == 255)
+        let layer = Layer(name: "HDR", image: picture, canvasSize: picture.size)
+        let archive = try CompositionArchive.zipped(Composition(size: picture.size, layers: [layer]))
+        let copy = try CompositionArchive.composition(fromZip: archive)
+        var settings = try #require(copy.layers.first?.image.rawSource)
+        #expect(settings.data == data)
+        settings.exposure = -1
+        let dark = try #require(ImageImport.develop(settings))
+        let pixels = try #require(Bitmap.pixels(of: dark.cgImage)).bytes
+        #expect((206...208).contains(pixels[0]))
+        #expect((224...226).contains(pixels[4]))
+    }
+
     @Test func linearDNGKeepsCalibrationThroughArchiveAndReset() throws {
         let data = try #require(Data(base64Encoded: """
             SUkqAAgAAAARAAABBAABAAAABAAAAAEBBAABAAAABAAAAAIBAwADAAAAAAEAAAMBAwABAAAACAAAAAYBAwABAAAATIgA
