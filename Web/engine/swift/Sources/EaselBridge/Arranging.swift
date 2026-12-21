@@ -30,7 +30,14 @@ enum Arranging {
         guard !ids.isEmpty else { return }
         let size = composition.size
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        let action = request["action"] as? String
         func change(_ body: (inout LayerTransform, Layer) -> Void) {
+            if ids.count > 1, let first = composition[ids[0]], action != "set" {
+                composition.transformTogether(ids, fit: action == "fit", reset: action == "reset") {
+                    if action != "fit" { body(&$0, first) }
+                }
+                return
+            }
             for id in ids {
                 guard let layer = composition[id] else { continue }
                 body(&composition[id]!.transform, layer)

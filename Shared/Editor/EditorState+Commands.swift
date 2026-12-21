@@ -164,11 +164,7 @@ extension EditorState {
         guard !isActiveLayerLocked else { return }
         if tool == .move, !movePeers.isEmpty, activeGroupID == nil {
             let ids = arrangedLayerIDs
-            update { composition in
-                for id in ids {
-                    if let index = composition.index(of: id) { change(&composition.layers[index].transform) }
-                }
-            }
+            update { $0.transformTogether(ids, change: change) }
         } else { updateActiveLayer { change(&$0.transform) } }
     }
 
@@ -205,12 +201,22 @@ extension EditorState {
 
     func resetTransform() {
         let center = CGPoint(x: read().size.width / 2, y: read().size.height / 2)
-        updateTransform { $0 = LayerTransform(position: center) }
+        if tool == .move, activeGroupID == nil, arrangedLayerIDs.count > 1 {
+            let ids = arrangedLayerIDs
+            update { $0.transformTogether(ids, reset: true) { $0 = LayerTransform(position: center) } }
+        } else {
+            updateTransform { $0 = LayerTransform(position: center) }
+        }
     }
 
     /// Scales the layer to just fit the canvas, centred.
     func fitLayerToCanvas() {
         guard let layer = activeLayer else { return }
+        if tool == .move, activeGroupID == nil, arrangedLayerIDs.count > 1 {
+            let ids = arrangedLayerIDs
+            update { $0.transformTogether(ids, fit: true) { _ in } }
+            return
+        }
         let size = read().size
         let scale = min(size.width / layer.image.size.width, size.height / layer.image.size.height)
         updateTransform {

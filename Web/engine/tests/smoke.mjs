@@ -1115,6 +1115,22 @@ await test("artboards export at three sizes with safe distinct filenames", () =>
   call({ op: "close", doc });
 });
 
+await test("rotating selected layers preserves spacing around a common center", () => {
+  const { doc } = call({ op: "new", width: 64, height: 64, fill: [0, 0, 0, 0] }).response;
+  const square = x => call({ op: "vector", doc, action: "add", paths: [{
+    closed: true, fill: [1, 0, 0, 1], stroke: null, strokeWidth: 0,
+    nodes: [[x, 28], [x + 8, 28], [x + 8, 36], [x, 36]].map(([x,y]) => ({ x, y, in: null, out: null, smooth: false })),
+  }] }).response.added;
+  const a = square(12), b = square(44);
+  call({ op: "place", doc, action: "rotate", layer: a, peers: [b] });
+  const pixels = call({ op: "render", doc }).payload;
+  for (const y of [16, 48]) near(pixel(pixels, 64, 32, y), [255, 0, 0, 255]);
+  assert.equal(pixel(pixels, 64, 16, 32)[3], 0);
+  call({ op: "undo", doc });
+  near(pixel(call({ op: "render", doc }).payload, 64, 16, 32), [255, 0, 0, 255]);
+  call({ op: "close", doc });
+});
+
 await test("multi-layer placement is one undo step and respects locks", () => {
   const { doc, rows } = call({ op: "new", width: 32, height: 24 }).response;
   const layer = rows[0].id;
