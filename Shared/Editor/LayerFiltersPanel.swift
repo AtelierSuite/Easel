@@ -271,6 +271,10 @@ private struct RawSourceSection: View {
     @State private var exposure = 0.0
     @State private var temperature = 5500.0
 
+    private var temperatures: ClosedRange<Double> {
+        2000...(raw.usesBayerDNG == true ? 10000 : 50000)
+    }
+
     var body: some View {
         let locked = state.composition.isLocked(layer) || state.isBusy
         Section("Filters.RAW") {
@@ -286,8 +290,8 @@ private struct RawSourceSection: View {
             .disabled(locked)
             LabeledSlider(
                 label: "Adjust.Temperature",
-                value: $temperature,
-                range: 2000...10000,
+                value: Binding(get: { log2(temperature) }, set: { temperature = exp2($0) }),
+                range: log2(temperatures.lowerBound)...log2(temperatures.upperBound),
                 valueText: String(format: "%.0f K", temperature)
             )
             .onEditingChanged { editing in

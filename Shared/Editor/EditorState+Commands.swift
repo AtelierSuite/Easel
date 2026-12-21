@@ -144,7 +144,7 @@ extension EditorState {
         guard let source = layer.image.rawSource, !composition.isLocked(layer) else { return }
         var next = source
         if let exposure { next.exposure = min(5, max(-5, exposure)) }
-        if let temperature { next.temperature = min(10000, max(2000, temperature)) }
+        if let temperature { next.temperature = min(50000, max(2000, temperature)) }
         enqueue({ [next] in ImageImport.develop(next) }, apply: { [weak self] result in
             self?.update { composition in
                 guard let current = composition[layer.id], current.image === layer.image, !composition.isLocked(current) else { return }
