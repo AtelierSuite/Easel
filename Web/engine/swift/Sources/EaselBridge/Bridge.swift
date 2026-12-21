@@ -355,10 +355,12 @@ final class Bridge {
             let documentID = try id(request)
             var current = try document(request)
             var history = histories[documentID] ?? History()
+            let size = current.size
             if let target = request["index"] as? Int {
                 while target < history.undos.count, let prior = history.undo(current) { current = prior }
                 while target > history.undos.count, let next = history.redo(current) { current = next }
             }
+            if size != current.size { selections[documentID] = nil }
             documents[documentID] = current
             histories[documentID] = history
             return describe(documentID)
@@ -367,14 +369,41 @@ final class Bridge {
             let documentID = try id(request)
             guard let current = documents[documentID] else { throw Failure(message: "No such document") }
             var history = histories[documentID] ?? History()
-            if let state = op == "undo" ? history.undo(current) : history.redo(current) { documents[documentID] = state }
+            if let state = op == "undo" ? history.undo(current) : history.redo(current) {
+                if current.size != state.size { selections[documentID] = nil }
+                documents[documentID] = state
+            }
             histories[documentID] = history
             return describe(documentID)
 
         case "export":
             let composition = try document(request)
             let format = request["format"] as? String ?? "png"
-            output = try Documents.export(composition, as: format, quality: request["quality"] as? Double ?? 0.92)
+            if let parents = request["parents"] as? [[String: Any]], format == "easel", request["snapshot"] as? Bool == true {
+                var current = composition
+                for parent in parents {
+                    var container = try document(parent)
+                    guard let key = (parent["layer"] as? String).flatMap(UUID.init(uuidString:)), var layer = container[key],
+                          layer.smartObject != nil else { throw Failure(message: "Missing parent layer") }
+                    layer.setSmartObjectContents(current)
+                    container[key] = layer
+                    current = container
+                }
+                output = try CompositionArchive.zipped(current)
+            } else if let scale = request["scale"] as? Double, format == "png" || format == "jpeg" {
+                let background: RGBAColor? = switch request["background"] as? String {
+                case "white": .white
+                case "black": .black
+                default: nil
+                }
+                let original = CompositionRenderer.render(composition, background: background)
+                let side = max(original.width, original.height)
+                let target = max(1, Int((Double(side) * min(1, max(0, scale))).rounded()))
+                let image = target < side ? Bitmap.scaled(original, toFit: target) ?? original : original
+                output = try ImageCodec.encode(image, as: format == "jpeg" ? .jpeg : .png, quality: request["quality"] as? Double ?? 0.92)
+            } else {
+                output = try Documents.export(composition, as: format, quality: request["quality"] as? Double ?? 0.92)
+            }
             if request["snapshot"] as? Bool != true { exported[try id(request)] = composition }
             return [:]
 
@@ -417,6 +446,12 @@ final class Bridge {
         guard var composition = documents[documentID] else { throw Failure(message: "No such document") }
         let before = composition
         if request["filterMask"] as? Bool == true {
+            let operation = request["op"] as? String
+            let action = request["action"] as? String ?? ""
+            guard operation == "stroke" || operation == "gradient" || operation == "fill" ||
+                    (operation == "layers" && ["maskSelection", "deleteMask", "enableMask", "invertMask"].contains(action)) else {
+                throw Failure(message: String(localized: "Error.MaskTool"))
+            }
             guard let id = (request["layer"] as? String).flatMap(UUID.init(uuidString:)), let layer = composition[id],
                   layer.filterMask != nil else { throw Failure(message: String(localized: "Error.MaskTool")) }
             composition[id]?.mask = layer.filterMask
@@ -435,6 +470,18 @@ final class Bridge {
             case "resize", "turnCanvas", "crop": "History.Canvas"
             case "shape", "vector": "History.Shape"
             case "text": "History.Text"
+            case "layers":
+                switch request["action"] as? String {
+                case "capture", "applyComp", "updateComp": "History.Comps"
+                case "board": "History.Artboards"
+                case "guide", "clearGuides": "History.Guides"
+                case "swatch": "History.Swatches"
+                case "textRun": "History.Text"
+                case "style": request["effect"] as? Bool == true ? "History.Effects" : "History.Filters"
+                case "add", "addImage", "duplicate": "History.AddLayer"
+                case "delete": "History.DeleteLayer"
+                default: "History.EditLayers"
+                }
             default: "History.EditLayers"
             }
             histories[documentID, default: History()].record(before, label: label)
@@ -504,6 +551,7 @@ final class Bridge {
             "groups": composition.groups.map { ["id": $0.id.uuidString, "name": $0.name,
                 "layerCount": composition.layers(in: $0.id).count] as [String: Any] },
             "patterns": composition.patterns.map { ["id": $0.id.uuidString, "name": $0.name] },
+            "hasSmartObjects": composition.layers.contains { $0.isSmartObject || $0.missingLink != nil },
             "losses": WriteBackLoss.allCases.filter(composition.writeBackLosses.contains).map(\.label),
         ]
     }

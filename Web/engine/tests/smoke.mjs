@@ -587,6 +587,10 @@ await test("smart object contents stay separate until applied, survive saving an
   const child = open(doc);
   call({ op: "layers", doc: child.doc, layer: child.rows[0].id, action: "add" });
   assert.equal(open(doc).layerCount, 1);
+  const recovery = call({ op: "export", doc: child.doc, format: "easel", snapshot: true, parents: [{ doc, layer }] }).payload;
+  const restored = call({ op: "open", name: "Recovered.easel" }, recovery).response;
+  assert.equal(open(restored.doc).layerCount, 2);
+  assert.equal(open(doc).layerCount, 1);
   call({ op: "updateSmartObject", doc, layer, child: child.doc });
   assert.equal(open(doc).layerCount, 2);
   const saved = call({ op: "export", format: "package", doc }).payload;
@@ -605,6 +609,21 @@ await test("filters can be reordered and baked into a layer", () => {
   assert.deepEqual(call({ op: "styles", doc, layer }).response.filters.map(f => f.kind), ["levels", "gradientMap"]);
   assert.equal(change("rasterize").rows[0].filters, 0);
   assert.equal(call({ op: "undo", doc }).response.rows[0].filters, 2);
+});
+
+await test("cropped clipboard, export sizing and edits during save", () => {
+  const { doc, rows } = call({ op: "new", width: 32, height: 24 }).response;
+  const layer = rows[0].id;
+  call({ op: "select", doc, shape: "rectangle", rect: [2, 4, 7, 9] });
+  const copied = call({ op: "copy", doc, layer }).payload;
+  const clip = call({ op: "open", name: "clip.png" }, copied).response;
+  assert.deepEqual([clip.width, clip.height], [7, 9]);
+  call({ op: "export", doc, format: "easel" });
+  call({ op: "layers", doc, layer, action: "add" });
+  const scaled = call({ op: "export", doc, format: "png", scale: 0.5, background: "white", snapshot: true }).payload;
+  assert.equal(call({ op: "open", name: "small.png" }, scaled).response.width, 16);
+  assert.equal(call({ op: "saved", doc }).response.edited, true);
+  assert.equal(call({ op: "undo", doc }).response.edited, false);
 });
 
 await test("checkpoints, history branches, layer comps and artboards", () => {
