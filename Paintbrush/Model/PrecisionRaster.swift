@@ -202,7 +202,11 @@ struct PrecisionStack {
         }
         var space = Bitmap.colorSpace
         let curve = format.mode == 1 && format.depth <= 16 ? GrayToneCurve(format.profile) : nil
-        if let profile = format.profile, curve == nil {
+        let press = format.mode == 4 ? CMYKProfile(format.profile) : nil
+        if press?.canSeparate == true {
+            guard let srgb = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+            space = srgb
+        } else if let profile = format.profile, curve == nil {
             guard format.mode == 3, let rgb = CGColorSpace(iccData: profile as CFData) else { return nil }
             space = rgb
         }
@@ -222,6 +226,11 @@ struct PrecisionStack {
                 continue
             }
             let rgb = SIMD3(red, green, blue)
+            if let ink = press?.ink(srgb: rgb) {
+                for c in 0..<4 { format.store(1 - ink[c], in: &planes[c], at: i) }
+                format.store(alpha / 255, in: &planes[4], at: i)
+                continue
+            }
             let paper = format.mode == 4 ? max(red, green, blue) : 1
             for channel in 0..<min(3, format.mode) {
                 let value = paper > 0 ? rgb[channel] / paper : 1
@@ -466,10 +475,17 @@ extension PrecisionRaster {
         else { return nil }
         let size = CGSize(width: width, height: height)
         var channels = developed()
+        let press = mode == 4 ? CMYKProfile(profile) : nil
         for stroke in strokes {
             let area = stroke.bounds.integral.intersection(CGRect(origin: .zero, size: size))
             guard !area.isEmpty else { continue }
-            let color = samples(for: stroke.settings.color)
+            let brushColor = stroke.settings.color
+            let color: [Double]
+            if let ink = press?.ink(srgb: SIMD3(brushColor.red, brushColor.green, brushColor.blue)) {
+                color = (0..<4).map { 1 - ink[$0] }
+            } else {
+                color = samples(for: brushColor)
+            }
             var brush = stroke.asMask
             brush.settings.opacity = 1
             let coverage = Bitmap.render(size: area.size) { context in

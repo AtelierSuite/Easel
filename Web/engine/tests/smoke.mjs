@@ -1290,6 +1290,61 @@ await test("round brushes blend into native planes and preserve untouched pixels
   }
 });
 
+await test("CMYK profile preserves ink samples and separates inserted RGB pixels", () => {
+  function table(inputs) {
+    const outputs = 7 - inputs;
+    const bytes = Buffer.alloc(48 + 7 * 256 + outputs * (1 << inputs));
+    bytes.write("mft1");
+    bytes.set([inputs, outputs, 2], 8);
+    for (const i of [12, 28, 44]) bytes.writeUInt32BE(65536, i);
+    const curve = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
+    let offset = 48;
+    for (let i = 0; i < inputs; i++) offset += curve.copy(bytes, offset);
+    for (let i = 0; i < (1 << inputs); i++) {
+      bytes.set(inputs === 4 ? [i & 1 ? 0 : 255, 128, 128] : [0, 0, 0, i & 4 ? 0 : 255], offset);
+      offset += outputs;
+    }
+    for (let i = 0; i < outputs; i++) offset += curve.copy(bytes, offset);
+    return bytes;
+  }
+  const forward = table(4), reverse = table(3);
+  const profile = Buffer.concat([Buffer.alloc(156), forward, reverse]);
+  profile.writeUInt32BE(profile.length);
+  profile.write("CMYKLab ", 16);
+  profile.write("acsp", 36);
+  profile.writeUInt32BE(2, 128);
+  profile.write("A2B0", 132);
+  profile.writeUInt32BE(156, 136);
+  profile.writeUInt32BE(forward.length, 140);
+  profile.write("B2A0", 144);
+  profile.writeUInt32BE(156 + forward.length, 148);
+  profile.writeUInt32BE(reverse.length, 152);
+  const header = Buffer.alloc(46);
+  header.write("8BPS");
+  for (const [offset, value] of [[4, 1], [12, 4], [16, 1], [20, 1], [22, 16], [24, 4], [38, 1039]]) header.writeUInt16BE(value, offset);
+  header.writeUInt32BE(12 + profile.length, 30);
+  header.write("8BIM", 34);
+  header.writeUInt32BE(profile.length, 42);
+  const planes = Buffer.from([32, 3, 140, 1, 80, 2, 128, 1]);
+  const input = Buffer.concat([header, profile, Buffer.alloc(6), planes]);
+  const { doc, rows } = call({ op: "open", name: "press.psd" }, input).response;
+  near(pixel(call({ op: "render", doc }).payload, 1, 0, 0), [119, 119, 119, 255]);
+  const png = call({ op: "export", doc, format: "png", snapshot: true }).payload;
+  call({ op: "layers", doc, action: "addImage", layer: rows[0].id, name: "proof.png" }, png);
+  const saved = Buffer.from(call({ op: "export", doc, format: "psb", snapshot: true }).payload);
+  assert.ok(saved.includes(profile));
+  assert.equal(saved[25], 4);
+  assert.deepEqual([...saved.subarray(-10, -4)], [255, 255, 255, 255, 255, 255]);
+  assert.ok(Math.abs(saved.at(-4) - 128) <= 2);
+  const reopened = call({ op: "open", name: "press.psb" }, saved).response;
+  assert.equal(reopened.rows.length, 2);
+  const proof = reopened.rows.find(row => row.name === "proof");
+  call({ op: "update", doc: reopened.doc, id: proof.id, visible: false });
+  const original = Buffer.from(call({ op: "export", doc: reopened.doc, format: "psd", snapshot: true }).payload);
+  assert.deepEqual(original.subarray(-10, -2), planes);
+  for (const id of [doc, reopened.doc]) call({ op: "close", doc: id });
+});
+
 await test("RGB matrix profiles convert preview and inserted pixels in opposite directions", () => {
   const profile = Buffer.alloc(276);
   profile.writeUInt32BE(profile.length);

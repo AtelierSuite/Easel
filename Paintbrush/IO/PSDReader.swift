@@ -789,8 +789,12 @@ package enum PSDReader {
         var colorSpace: CGColorSpace?
 
         var grayCurve: GrayToneCurve?
+        var press: CMYKProfile?
         var profile: Data? {
-            didSet { grayCurve = mode == .grayscale && depth <= 16 ? GrayToneCurve(profile) : nil }
+            didSet {
+                grayCurve = mode == .grayscale && depth <= 16 ? GrayToneCurve(profile) : nil
+                press = mode == .cmyk ? CMYKProfile(profile) : nil
+            }
         }
         var retainsSamples: Bool { depth > 8 || (depth == 8 && mode != .rgb) }
 
@@ -1075,7 +1079,13 @@ package enum PSDReader {
         bytes.withUnsafeMutableBufferPointer { out in
             for index in 0..<count {
                 var r = Int(first[index]), g = Int(second[index]), b = Int(third[index])
-                if cmyk {
+                if let press = format.press {
+                    let samples = SIMD4(Double(r), Double(g), Double(b), Double(black[index]))
+                    let color = press.srgb(ink: 1 - samples / 255)
+                    r = Int((color.red * 255).rounded())
+                    g = Int((color.green * 255).rounded())
+                    b = Int((color.blue * 255).rounded())
+                } else if cmyk {
                     // Stored inverted: 255 is no ink.
                     let k = Int(black[index])
                     r = r * k / 255; g = g * k / 255; b = b * k / 255

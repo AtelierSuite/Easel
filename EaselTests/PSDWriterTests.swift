@@ -365,6 +365,67 @@ struct PSDWriterTests {
         }
     }
 
+    @Test func printProfileUsesInkAndLabLookupTables() throws {
+        func table(_ inputs: Int) -> [UInt8] {
+            let outputs = 7 - inputs
+            var writer = PSDBinaryWriter()
+            writer.ascii("mft2")
+            writer.zeros(4)
+            writer.bytes([UInt8(inputs), UInt8(outputs), 2, 0])
+            for i in 0..<9 { writer.uint32(i % 4 == 0 ? 65536 : 0) }
+            writer.uint16(2)
+            writer.uint16(2)
+            for _ in 0..<inputs { writer.bytes([0, 0, 255, 255]) }
+            for corner in 0..<(1 << inputs) {
+                if inputs == 4 {
+                    writer.uint16(corner & 1 == 0 ? 0xff00 : 0)
+                    writer.uint16(0x8000)
+                    writer.uint16(0x8000)
+                } else {
+                    writer.zeros(6)
+                    writer.uint16(corner & 4 == 0 ? 65535 : 0)
+                }
+            }
+            for _ in 0..<outputs { writer.bytes([0, 0, 255, 255]) }
+            return writer.data
+        }
+        let forward = table(4), reverse = table(3)
+        var profile = PSDBinaryWriter()
+        profile.uint32(156 + forward.count + reverse.count)
+        profile.zeros(12)
+        profile.ascii("CMYKLab ")
+        profile.zeros(12)
+        profile.ascii("acsp")
+        profile.zeros(88)
+        profile.uint32(2)
+        profile.ascii("A2B1")
+        profile.uint32(156)
+        profile.uint32(forward.count)
+        profile.ascii("B2A1")
+        profile.uint32(156 + forward.count)
+        profile.uint32(reverse.count)
+        profile.bytes(forward + reverse)
+        let data = Data(profile.data)
+        let transform = try #require(CMYKProfile(data))
+        let gray = transform.srgb(ink: SIMD4(0.1, 0.4, 0.8, 0.5))
+        #expect(abs(gray.red - 0.4663) < 0.001)
+        #expect(abs(gray.green - gray.blue) < 0.001)
+        let ink = try #require(transform.ink(srgb: SIMD3(repeating: 1)))
+        #expect(abs(ink.w - 1.0 / 257) < 0.00001)
+        let raster = PrecisionRaster(mode: 4, depth: 16, planes: Array(repeating: Data(count: 800), count: 4), profile: data)
+        let stroke = Stroke(points: [StrokePoint(location: CGPoint(x: 8, y: 10)), StrokePoint(location: CGPoint(x: 16, y: 10))],
+                            settings: BrushSettings(size: 6, opacity: 1, color: .white), kind: .paint)
+        let painted = try #require(raster.painting([stroke], width: 20, height: 20)?.precision)
+        #expect(painted.planes[3][424] == 255)
+        #expect(painted.planes[3][425] == 0)
+        #expect(painted.planes[0][424] == 255)
+        #expect(painted.planes[0][0] == 0)
+        var broken = data
+        broken[166] = 255
+        #expect(CMYKProfile(broken) == nil)
+        #expect(CMYKProfile(Data(data.dropLast())) == nil)
+    }
+
     @Test func portableRGBMatrixMatchesSystemConversion() throws {
         let srgb = try #require(CGColorSpace(name: CGColorSpace.sRGB))
         for name in [CGColorSpace.sRGB, CGColorSpace.linearSRGB, CGColorSpace.displayP3, CGColorSpace.adobeRGB1998] {
