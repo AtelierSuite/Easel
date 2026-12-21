@@ -9,6 +9,37 @@ import UniformTypeIdentifiers
 struct VectorExportTests {
     private let size = CGSize(width: 200, height: 100)
 
+    @Test func editablePDFTypeKeepsBaselinesAndKerning() throws {
+        let commands = #"BT /T 18 Tf 24 TL 20 110 Td (Caf\351 \(A\) \200) Tj T* [(A) 80 <56>] TJ 0 1 -1 0 80 20 Tm (Up) Tj ET"#
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 160] /Resources << /Font << /T 5 0 R >> >> /Contents 4 0 R >>",
+            "<< /Length \(commands.utf8.count) >>\nstream\n\(commands)\nendstream",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-BoldOblique /Encoding /WinAnsiEncoding >>"
+        ]
+        var pdf = "%PDF-1.5\n", table = "xref\n0 6\n0000000000 65535 f \n"
+        for (i, obj) in objects.enumerated() {
+            table += String(format: "%010d 00000 n \n", pdf.utf8.count)
+            pdf += "\(i + 1) 0 obj\n\(obj)\nendobj\n"
+        }
+        pdf += "\(table)trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n\(pdf.utf8.count)\n%%EOF"
+        let picture = try PDFImport.composition(from: Data(pdf.utf8))
+        let copy = try CompositionArchive.composition(fromZip: CompositionArchive.zipped(picture))
+        #expect(copy.layers.compactMap { $0.text?.string } == ["Café (A) €", "AV", "Up"])
+        try #require(copy.layers.count == 3)
+        #expect(copy.layers[1].text?.runs?.first?.style.kerning == -0.08)
+        #expect(copy.layers[0].text?.isItalic == true)
+        #expect(copy.layers[0].text?.isBold == true)
+        for (layer, expected) in zip(copy.layers, [CGPoint(x: 20, y: 50), CGPoint(x: 20, y: 74), CGPoint(x: 80, y: 140)]) {
+            let text = try #require(layer.text)
+            let origin = try #require(TextRenderer.setRuns(for: text).runs.first?.origin)
+            let point = origin.applying(layer.affineTransform)
+            #expect(abs(point.x - expected.x) < 0.01)
+            #expect(abs(point.y - expected.y) < 0.01)
+        }
+    }
+
     private func sample() -> Composition {
         let paper = Layer(name: "Paper", image: LayerImage(TestImages.solid(.white, width: 200, height: 100)), canvasSize: size)
         var box = VectorPath.shape(ShapeSpec(kind: .rectangle, start: CGPoint(x: 20, y: 20), end: CGPoint(x: 80, y: 80),

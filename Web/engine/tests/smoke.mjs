@@ -1,3 +1,4 @@
+import { pdfObjects, typePDF } from "./pdf.mjs";
 // Smoke tests for the engine, in Node: makes, renders, saves and reopens
 // documents. Pass paths to .psd, .pxd, .png or .jpg files to open them too.
 //
@@ -489,6 +490,30 @@ await test("a native-size region has the same pixels as the export", () => {
   for (let y = 0; y < 6; y++) near(pixel(payload, 5, 1, y), pixel(whole, 40, 4, y + 13), 0);
 });
 
+await test("PDF and AI type stays editable with escaped strings, kerning and baseline placement", () => {
+  const input = typePDF("0 0 1 rg 2 2 5 5 re f 1 0 0 rg BT /T 18 Tf 24 TL 20 110 Td (Caf\\351 \\(A\\) \\200) Tj T* [(A) 80 <56>] TJ ET");
+  for (const name of ["words.ai", "words.pdf"]) {
+    const { doc, rows } = call({ op: "open", name }, input).response;
+    assert.deepEqual(rows.map(r => r.type), ["text", "text", "vector"]);
+    assert.equal(rows[1].text.string, "Café (A) €");
+    assert.ok(rows[1].text.bold && rows[1].text.italic);
+    assert.equal(rows[0].text.string, "AV");
+    assert.equal(rows[0].text.runs[0].kerning, -0.08);
+    call({ op: "update", doc, id: rows[1].id, text: { string: "New (copy) €" } });
+    const file = Buffer.from(call({ op: "export", doc, format: "pdf" }).payload);
+    assert.ok(file.includes(Buffer.from("/Helvetica-BoldOblique")));
+    const copy = call({ op: "open", name: "edited.pdf" }, file).response;
+    assert.equal(copy.rows[1].text.string, "New (copy) €");
+    assert.equal(copy.rows[0].text.runs[0].kerning, -0.08);
+    call({ op: "close", doc: copy.doc });
+    call({ op: "close", doc });
+  }
+  for (const file of [typePDF("BT /T 12 Tf <GG> Tj ET"), typePDF("BT /T 12 Tf (abc) Tj ET", "Identity-H"),
+    typePDF("BT /T 12 Tf (abc) Tj"), typePDF("BT /T 12 Tf 1 2 0 1 0 0 Tm (txt) Tj ET")]) {
+    assert.equal(engine.call({ op: "open", name: "invalid.pdf" }, file).response.ok, false);
+  }
+});
+
 await test("PDF and Illustrator pages open as separate clipped artboards", () => {
   const stream = value => `<< /Length ${value.length} >>\nstream\n${value}\nendstream`;
   const objects = [
@@ -500,14 +525,7 @@ await test("PDF and Illustrator pages open as separate clipped artboards", () =>
     stream("0 0 1 rg 10 0 10 16 re f"),
     "<< /Type /Page /Parent 4 0 R /Contents 6 0 R >>",
   ];
-  let pdf = "%PDF-1.5\n";
-  const offsets = objects.map((object, i) => {
-    const offset = pdf.length;
-    pdf += `${i + 1} 0 obj\n${object}\nendobj\n`;
-    return String(offset).padStart(10, "0") + " 00000 n \n";
-  });
-  const xref = pdf.length;
-  pdf += "xref\n0 8\n0000000000 65535 f \n" + offsets.join("") + "trailer\n<< /Root 1 0 R /Size 8 >>\nstartxref\n" + xref + "\n%%EOF";
+  const pdf = pdfObjects(objects);
   for (const name of ["pages.pdf", "pages.ai"]) {
     const { doc, width, height, boards, rows } = call({ op: "open", name }, Buffer.from(pdf)).response;
     assert.deepEqual([width, height], [40, 16]);

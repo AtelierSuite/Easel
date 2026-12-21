@@ -116,12 +116,12 @@ package enum PDFImport {
             try drawing.read(stream, resources: resources, file: &file)
         }
         try drawing.flush()
-        guard drawing.stack.isEmpty else { throw invalid }
+        guard drawing.stack.isEmpty, drawing.textMatrix == nil else { throw invalid }
         return drawing
     }
 
     private enum Object {
-        case name(String), number(Double), array([Object]), dictionary([String: Object]), reference(Int)
+        case bytes([UInt8]), name(String), number(Double), array([Object]), dictionary([String: Object]), reference(Int)
         var name: String? { if case .name(let s) = self { s } else { nil } }
         var number: Double? { if case .number(let n) = self { n } else { nil } }
         var items: [Object] { if case .array(let a) = self { a } else { [] } }
@@ -176,6 +176,55 @@ package enum PDFImport {
             }
             guard index - start <= 512 else { throw invalid }
             return String(decoding: bytes[start..<index], as: UTF8.self)
+        }
+
+        mutating func string() throws -> [UInt8] {
+            let start = index
+            guard try token() == "string", index - start <= 32768 else { throw unsupported }
+            let end = index - 1
+            var i = start + 1, result: [UInt8] = []
+            if bytes[start] == 60 {
+                var high: UInt8?
+                for byte in bytes[i..<end] where byte > 32 {
+                    let nibble: UInt8
+                    switch byte {
+                    case 48...57: nibble = byte - 48
+                    case 65...70: nibble = byte - 55
+                    case 97...102: nibble = byte - 87
+                    default: throw invalid
+                    }
+                    if let first = high {
+                        result.append(first << 4 | nibble)
+                        high = nil
+                    } else { high = nibble }
+                }
+                if let high { result.append(high << 4) }
+                return result
+            }
+            while i < end {
+                let byte = bytes[i]
+                i += 1
+                if byte == 92 {
+                    guard i < end else { throw invalid }
+                    let escaped = bytes[i]
+                    i += 1
+                    switch escaped {
+                    case 10: continue
+                    case 13:
+                        if i < end, bytes[i] == 10 { i += 1 }
+                    case 48...55:
+                        var value = escaped - 48
+                        for _ in 0..<2 where i < end && (48...55).contains(bytes[i]) {
+                            value = value << 3 | (bytes[i] - 48)
+                            i += 1
+                        }
+                        result.append(value)
+                    case 110, 114, 116, 98, 102: throw unsupported
+                    default: result.append(escaped)
+                    }
+                } else { result.append(byte) }
+            }
+            return result
         }
 
         mutating func value(depth: Int = 0) throws -> Object {
@@ -263,7 +312,62 @@ package enum PDFImport {
 }
 
 extension PDFImport {
+    private static let special = Array("€�‚ƒ„…†‡ˆ‰Š‹Œ�Ž��‘’“”•–—˜™š›œ�žŸ".unicodeScalars)
+
+    package static func winAnsi(_ string: String) -> [UInt8]? {
+        var bytes = [UInt8]()
+        for scalar in string.unicodeScalars {
+            if let byte = UInt8(exactly: scalar.value), (32...126).contains(byte) || byte >= 160 { bytes.append(byte) }
+            else if scalar.value != 65533, let index = special.firstIndex(of: scalar) { bytes.append(UInt8(index + 128)) }
+            else { return nil }
+        }
+        return bytes
+    }
+
+    private struct TypeStyle {
+        var family: String?
+        var bold = false
+        var italic = false
+        var winAnsi = false
+        var size = 0.0
+        var leading = 0.0
+        var scale = 1.0
+        var rise = 0.0
+        var spacing = 0.0
+        var wordSpacing = 0.0
+
+        mutating func select(_ font: Object, size: Double, file: File) throws {
+            guard let subtype = font["/Subtype"]?.name, ["/Type1", "/TrueType"].contains(subtype),
+                  let base = font["/BaseFont"]?.name, size > 0 else { throw unsupported }
+            let encoding = try file.resolve(font["/Encoding"] ?? .name("/StandardEncoding"))
+            guard encoding.name == "/WinAnsiEncoding" || encoding.name == "/StandardEncoding" else { throw unsupported }
+            winAnsi = encoding.name == "/WinAnsiEncoding"
+            let name = String(base.dropFirst().split(separator: "+").last ?? "")
+            guard !name.isEmpty, name != "Symbol", name != "ZapfDingbats" else { throw unsupported }
+            bold = name.lowercased().contains("bold")
+            italic = name.lowercased().contains("italic") || name.lowercased().contains("oblique")
+            family = name.hasPrefix("Times-") ? "Times New Roman" : name.components(separatedBy: "-").first
+            self.size = size
+        }
+
+        func decode(_ bytes: [UInt8]) throws -> String {
+            var result = ""
+            for byte in bytes {
+                guard byte >= 32, byte != 127, winAnsi || byte < 127 else { throw unsupported }
+                if (128..<160).contains(byte) {
+                    let scalar = special[Int(byte) - 128]
+                    guard scalar.value != 65533 else { throw unsupported }
+                    result.unicodeScalars.append(scalar)
+                } else if !winAnsi && byte == 39 { result += "’" }
+                else if !winAnsi && byte == 96 { result += "‘" }
+                else { result.unicodeScalars.append(Unicode.Scalar(byte)) }
+            }
+            return result
+        }
+    }
+
     private struct State {
+        var type = TypeStyle()
         var matrix: CGAffineTransform
         var fill = RGBAColor.black
         var stroke = RGBAColor.black
@@ -284,6 +388,62 @@ extension PDFImport {
         var closed = false
         var pixelBudget = 96_000_000.0
         var operations = 100000
+        var textMatrix: CGAffineTransform?
+        var line = CGAffineTransform.identity
+
+        mutating func moveText(_ x: Double, _ y: Double) throws {
+            guard textMatrix != nil else { throw invalid }
+            line = line.translatedBy(x: x, y: y)
+            textMatrix = line
+        }
+
+        mutating func show(_ parts: [Object]) throws {
+            let style = state.type
+            guard var cursor = textMatrix, style.size > 0, style.scale > 0 else { throw invalid }
+            try flush()
+            var string = "", shifts: [Int: Double] = [:], offset = 0.0
+            for part in parts {
+                if let shift = part.number {
+                    guard abs(shift) <= 10000 else { throw unsupported }
+                    if string.isEmpty { offset -= shift / 1000 }
+                    else { shifts[string.utf16.count - 1, default: 0] -= shift / 1000 }
+                } else if case .bytes(let bytes) = part {
+                    guard bytes.count <= operations, string.utf16.count + bytes.count <= 4096 else { throw unsupported }
+                    operations -= bytes.count
+                    string += try style.decode(bytes)
+                } else { throw invalid }
+            }
+            cursor = cursor.translatedBy(x: offset * style.size * style.scale, y: 0)
+            textMatrix = cursor
+            guard !string.isEmpty else { return }
+            if style.wordSpacing != 0 {
+                for (i, code) in string.utf16.enumerated() where code == 32 {
+                    shifts[i, default: 0] += style.wordSpacing / style.size
+                }
+            }
+            let m = cursor.translatedBy(x: 0, y: style.rise).concatenating(state.matrix)
+            let sx = hypot(m.a, m.b), sy = hypot(m.c, m.d)
+            let size = style.size * sy, stretch = sx * style.scale / sy
+            guard (1...2048).contains(size), (0.001...1000).contains(stretch), abs(m.tx) < 1000000, abs(m.ty) < 1000000,
+                  m.a * m.d < m.b * m.c, abs(m.a * m.c + m.b * m.d) < sx * sy * 0.00001,
+                  abs(style.spacing / style.size) <= 10, shifts.count <= 512, shifts.values.allSatisfy({ abs($0) <= 10 }) else { throw unsupported }
+            let runs = shifts.keys.sorted().map { TextRun(location: $0, length: 1, style: .init(kerning: shifts[$0])) }
+            let text = TextContent(string: string, fontName: style.family, isBold: style.bold, isItalic: style.italic,
+                                   fontSize: size, color: state.fill, alignment: .leading,
+                                   tracking: style.spacing == 0 ? nil : style.spacing / style.size,
+                                   usesKerning: false, runs: runs.isEmpty ? nil : runs)
+            let layout = TextRenderer.setRuns(for: text)
+            guard let start = layout.runs.first?.origin, layout.size.width < CGFloat(Bitmap.maximumDimension),
+                  layout.size.height < CGFloat(Bitmap.maximumDimension), layers.count < 512 else { throw unsupported }
+            pixelBudget -= layout.size.width * layout.size.height
+            guard pixelBudget >= 0 else { throw unsupported }
+            let dx = (layout.size.width / 2 - start.x) * stretch, dy = layout.size.height / 2 - start.y
+            let center = CGPoint(x: m.tx + (dx * m.a - dy * m.b) / sx, y: m.ty + (dx * m.b + dy * m.a) / sx)
+            let placement = LayerTransform(position: center, scaleX: stretch, rotation: atan2(m.b, m.a))
+            layers.append(Layer(name: String(string.prefix(64)), image: LayerImage(TextRenderer.render(text)), text: text, transform: placement))
+            let advance = TextRenderer.attributedString(for: text).size().width
+            textMatrix = cursor.translatedBy(x: advance * style.scale / sy, y: 0)
+        }
 
         mutating func flush() throws {
             guard !paths.isEmpty else { return }
@@ -323,7 +483,7 @@ extension PDFImport {
         mutating func place(_ ref: Object, resources: Object, file: inout File, depth: Int) throws {
             let header = try file.resolve(ref)
             if header["/Subtype"]?.name == "/Form" {
-                guard depth < 8, nodes.isEmpty, contours.isEmpty else { throw unsupported }
+                guard textMatrix == nil, depth < 8, nodes.isEmpty, contours.isEmpty else { throw unsupported }
                 let (form, commands) = try file.stream(ref, limit: 8 * 1024 * 1024)
                 let nested = try file.resolve(form["/Resources"] ?? resources)
                 let saved = state, prior = stack
@@ -334,7 +494,7 @@ extension PDFImport {
                     state.matrix = CGAffineTransform(a: v[0], b: v[1], c: v[2], d: v[3], tx: v[4], ty: v[5]).concatenating(saved.matrix)
                 }
                 try read(commands, resources: nested, file: &file, depth: depth + 1)
-                guard stack.isEmpty, nodes.isEmpty, contours.isEmpty else { throw invalid }
+                guard textMatrix == nil, stack.isEmpty, nodes.isEmpty, contours.isEmpty else { throw invalid }
                 state = saved
                 stack = prior
                 return
@@ -371,16 +531,43 @@ extension PDFImport {
         }
 
         mutating func read(_ data: [UInt8], resources: Object, file: inout File, depth: Int = 0) throws {
+            let fonts = try file.resolve(resources["/Font"] ?? .dictionary([:]))
             let images = try file.resolve(resources["/XObject"] ?? .dictionary([:]))
             let spaces = try file.resolve(resources["/ColorSpace"] ?? .dictionary([:]))
             let graphics = try file.resolve(resources["/ExtGState"] ?? .dictionary([:]))
             var scanner = Scanner(bytes: data)
             var args: [Double] = []
             var resource: String?
+            var words: [Object]?
+            var array = false
             while true {
                 scanner.space()
                 guard scanner.index < data.count else { break }
+                if data[scanner.index] == 40 || data[scanner.index] == 60 {
+                    guard textMatrix != nil, words == nil else { throw invalid }
+                    words = [.bytes(try scanner.string())]
+                    continue
+                }
                 let op = try scanner.token()
+                if op == "[" {
+                    guard textMatrix != nil, words == nil else { throw invalid }
+                    var parts: [Object] = []
+                    while true {
+                        scanner.space()
+                        guard scanner.index < data.count, parts.count < 2048 else { throw invalid }
+                        let byte = data[scanner.index]
+                        if byte == 93 { scanner.index += 1; break }
+                        if byte == 40 || byte == 60 { parts.append(.bytes(try scanner.string())) }
+                        else if let n = Double(try scanner.token()) { parts.append(.number(n)) }
+                        else { throw invalid }
+                    }
+                    words = parts
+                    array = true
+                    continue
+                }
+                if words != nil {
+                    guard array ? op == "TJ" : ["Tj", "'", "\""].contains(op) else { throw invalid }
+                }
                 if let n = Double(op) {
                     guard n.isFinite, abs(n) <= 1000000, args.count < 16 else { throw unsupported }
                     args.append(n)
@@ -396,6 +583,37 @@ extension PDFImport {
                     return p
                 }
                 switch (op, args.count) {
+                case ("BT", 0):
+                    guard textMatrix == nil else { throw invalid }
+                    line = .identity
+                    textMatrix = line
+                case ("ET", 0):
+                    guard textMatrix != nil else { throw invalid }
+                    textMatrix = nil
+                case ("Tf", 1):
+                    guard let resource else { throw invalid }
+                    try state.type.select(file.resolve(fonts[resource]), size: args[0], file: file)
+                case ("Tm", 6):
+                    guard textMatrix != nil else { throw invalid }
+                    line = CGAffineTransform(a: args[0], b: args[1], c: args[2], d: args[3], tx: args[4], ty: args[5])
+                    textMatrix = line
+                case ("TD", 2), ("Td", 2):
+                    if op == "TD" { state.type.leading = -args[1] }
+                    try moveText(args[0], args[1])
+                case ("TL", 1): state.type.leading = args[0]
+                case ("T*", 0): try moveText(0, -state.type.leading)
+                case ("Ts", 1): state.type.rise = args[0]
+                case ("Tz", 1): state.type.scale = args[0] / 100
+                case ("Tc", 1): state.type.spacing = args[0]
+                case ("Tw", 1): state.type.wordSpacing = args[0]
+                case ("Tr", 1) where args[0] == 0: break
+                case ("Tj", 0), ("TJ", 0), ("'", 0), ("\"", 2):
+                    guard let parts = words else { throw invalid }
+                    if op == "\"" { state.type.wordSpacing = args[0]; state.type.spacing = args[1] }
+                    if op == "'" || op == "\"" { try moveText(0, -state.type.leading) }
+                    try show(parts)
+                    words = nil
+                    array = false
                 case ("q", 0):
                     guard stack.count < 64 else { throw unsupported }
                     stack.append(state)
@@ -479,7 +697,7 @@ extension PDFImport {
                 args.removeAll(keepingCapacity: true)
                 resource = nil
             }
-            guard args.isEmpty else { throw invalid }
+            guard args.isEmpty, words == nil else { throw invalid }
         }
     }
 }

@@ -1,3 +1,4 @@
+import { typePDF } from "./pdf.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
@@ -53,6 +54,21 @@ try {
       assert.equal(await page.locator('[aria-modal="true"] :focus').count(), 1);
       await page.keyboard.press("Escape");
       await page.locator(".ds-sheet").waitFor({ state: "detached" });
+      const textBounds = await page.evaluate(async bytes => {
+        const { response: { doc } } = await easel.engine.call("open", { name: "words.ai" }, Uint8Array.from(bytes));
+        const { payload } = await easel.engine.call("render", { doc });
+        await easel.engine.call("close", { doc });
+        const xs = [], ys = [];
+        for (let i = 0; i < payload.length; i += 4) {
+          if (payload[i] > 128 && payload[i + 3] > 128) {
+            xs.push(i / 4 % 300);
+            ys.push(Math.floor(i / 1200));
+          }
+        }
+        return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+      }, [...typePDF("1 0 0 rg BT /T 18 Tf 20 110 Td (Easel) Tj ET")]);
+      const [left, top, right, bottom] = textBounds;
+      assert.ok(left >= 17 && left <= 26 && top >= 29 && top <= 42 && right >= 48 && bottom >= 46 && bottom <= 55, textBounds.join(","));
       await page.evaluate(async () => {
         const bytes = new Uint8Array(52);
         bytes.set([56, 66, 80, 83, 0, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0, 2, 0, 16, 0, 3]);

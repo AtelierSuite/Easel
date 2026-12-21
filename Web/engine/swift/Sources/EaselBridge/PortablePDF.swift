@@ -3,6 +3,30 @@ import Foundation
 import Paintbrush
 
 enum PortablePDF {
+    private static func type(_ text: TextContent) -> (font: String, bytes: [UInt8], origin: CGPoint)? {
+        guard text.background == nil, text.outline == nil, text.color.alpha == 1, text.boxWidth == nil,
+              text.fontSize >= 1, text.fontSize <= 2048, !text.string.isEmpty, text.string.utf16.count <= 4096,
+              (text.runs ?? []).count <= 512, (text.runs ?? []).allSatisfy({ run in
+                  var style = run.style
+                  style.kerning = nil
+                  return style.isPlain && run.location >= 0 && run.location <= text.string.utf16.count &&
+                      run.length > 0 && run.length <= text.string.utf16.count - run.location && abs(run.style.kerning ?? 0) <= 10
+              }),
+              let bytes = PDFImport.winAnsi(text.string), let origin = TextRenderer.setRuns(for: text).runs.first?.origin else { return nil }
+        let family: String
+        switch text.fontName {
+        case "Helvetica", "Arial": family = "Helvetica"
+        case "Times", "Times New Roman": family = "Times"
+        case "Courier", "Courier New": family = "Courier"
+        case nil: family = text.design == .monospaced ? "Courier" : text.design == .serif ? "Times" : "Helvetica"
+        default: return nil
+        }
+        var face = text.isBold ? "Bold" : ""
+        if text.isItalic { face += family == "Times" ? "Italic" : "Oblique" }
+        if face.isEmpty, family == "Times" { face = "Roman" }
+        return (face.isEmpty ? family : family + "-" + face, bytes, origin)
+    }
+
     static func data(for composition: Composition) -> Data {
         var objects: [Data] = []
         func add(_ data: Data) -> String {
@@ -19,17 +43,24 @@ enum PortablePDF {
         var commands = "q 1 0 0 -1 0 \(h) cm\n"
         var resources = ""
         var layers = CompositionRenderer.drawnLayers(composition)
-        var vectors: [Layer] = []
+        var editable: [Layer] = []
+        var words: [UUID: (font: String, bytes: [UInt8], origin: CGPoint)] = [:]
         while let layer = layers.last {
             if !layer.isVisible { layers.removeLast(); continue }
             guard layer.blendMode == .normal, !layer.isClipped, layer.opacity == 1, layer.fillOpacity == 1,
-                  !layer.hasActiveFilters, !layer.isStyled, layer.activeMask == nil, let vector = layer.vector,
+                  !layer.hasActiveFilters, !layer.isStyled, layer.activeMask == nil else { break }
+            if let text = layer.text, let line = type(text) {
+                words[layer.id] = line
+                editable.append(layers.removeLast())
+                continue
+            }
+            guard let vector = layer.vector,
                   vector.paths.flatMap(\.appearances).allSatisfy({ path in
                       path.text == nil && path.fillGradient == nil && path.fillPattern == nil &&
                       path.strokeStyleOrDefault == VectorStrokeStyle() &&
                       (path.fill?.alpha ?? 1) == 1 && (path.stroke?.alpha ?? 1) == 1
                   }) else { break }
-            vectors.append(layers.removeLast())
+            editable.append(layers.removeLast())
         }
         if !layers.isEmpty {
             let image = CompositionRenderer.render(layers: layers, size: composition.size)
@@ -54,9 +85,35 @@ enum PortablePDF {
         }
         func color(_ c: RGBAColor) -> String { "\(n(c.red)) \(n(c.green)) \(n(c.blue))" }
         func point(_ p: CGPoint) -> String { "\(n(p.x)) \(n(p.y))" }
-        for layer in vectors.reversed() {
+        let fonts = Set(words.values.map(\.font)).sorted()
+        if !fonts.isEmpty {
+            resources += " /Font << "
+            for font in fonts {
+                let ref = add(Data("<< /Type /Font /Subtype /Type1 /BaseFont /\(font) /Encoding /WinAnsiEncoding >>".utf8))
+                resources += "/\(font) \(ref) "
+            }
+            resources += ">>"
+        }
+        for layer in editable.reversed() {
             let t = layer.affineTransform
             commands += "q " + [t.a, t.b, t.c, t.d, t.tx, t.ty].map(n).joined(separator: " ") + " cm 1 J 1 j\n"
+            if let line = words[layer.id], let text = layer.text {
+                commands += "\(color(text.color)) rg BT /\(line.font) \(n(text.fontSize)) Tf \(n((text.tracking ?? 0) * text.fontSize)) Tc "
+                commands += "1 0 0 -1 \(point(line.origin)) Tm ["
+                var spacing = [Double](repeating: 0, count: line.bytes.count)
+                for run in text.runs ?? [] where run.location >= 0 && run.location < spacing.count {
+                    for i in run.location..<min(spacing.count, run.location + run.length) { spacing[i] = run.style.kerning ?? 0 }
+                }
+                let hex = Array("0123456789ABCDEF")
+                commands += "<"
+                for (i, byte) in line.bytes.enumerated() {
+                    commands.append(hex[Int(byte >> 4)])
+                    commands.append(hex[Int(byte & 15)])
+                    if spacing[i] != 0 { commands += "> \(n(-1000 * spacing[i])) <" }
+                }
+                commands += ">] TJ ET Q\n"
+                continue
+            }
             for path in layer.vector!.paths.flatMap(\.appearances) {
                 let fill = path.isClosed ? path.fill : nil
                 let stroke = path.strokeWidth > 0 ? path.stroke : nil
