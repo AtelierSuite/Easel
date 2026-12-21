@@ -22,7 +22,10 @@ public sealed partial class MainWindow
     int? doc;
     string documentName = "";
     string? documentPath;
-    bool dirty;
+    bool dirty, writing, recovered;
+    string diskStamp = "";
+    double quality = 92, exportScale = 100;
+    string background = "transparent";
     readonly Dictionary<string, ImageSource> thumbnailCache = new();
     byte[]? shownPixels;
     int shownWidth, shownHeight;
@@ -61,7 +64,7 @@ public sealed partial class MainWindow
 
     void Run(string command)
     {
-        if (switchingDocument) return;
+        if (switchingDocument || writing) return;
         switch (command)
         {
             case "new": _ = NewImage(); break;
@@ -69,7 +72,7 @@ public sealed partial class MainWindow
             case "sample": _ = ConfirmDiscard(() => Load(() => engine.Call("sample"), "Easel", null)); break;
             case "save": _ = Save(); break;
             case "saveAs": _ = SaveParentAs(); break;
-            case "revert": if (documentPath != null) _ = Open(documentPath); break;
+            case "revert": if (documentPath != null) _ = Revert(documentPath); break;
             case "import": _ = ImportImage(); break;
             case "exit": Close(); break;
             case "undo": case "redo": _ = Edit(command, new JsonObject(), all: true); break;
@@ -136,14 +139,17 @@ public sealed partial class MainWindow
 
     // MARK: - Loading
 
-    async Task Load(Func<Task<EngineResult>> opening, string name, string? path)
+    async Task Load(Func<Task<EngineResult>> opening, string name, string? path, string stamp = "", bool recovery = false)
     {
         Busy.IsActive = true;
         try
         {
             var result = await opening();
+            diskStamp = stamp;
+            recovered = recovery;
+            ClearRecovery();
             if (doc is { } previous) _ = engine.Call("close", new JsonObject { ["doc"] = previous });
-            await SwitchDocument(result.Response.GetProperty("doc").GetInt32(), name, path, result.Response, null, false);
+            await SwitchDocument(result.Response.GetProperty("doc").GetInt32(), name, path, result.Response, null, recovery);
             BuildAdjustmentMenu();
         }
         catch (Exception error)
@@ -163,8 +169,10 @@ public sealed partial class MainWindow
             name = Path.GetFileNameWithoutExtension(name);
         var isPackage = Directory.Exists(path);
         byte[] bytes;
+        string stamp;
         try
         {
+            stamp = await Task.Run(() => DocumentStore.Stamp(path));
             bytes = isPackage ? ZipFolder(path) : await PictureBytes(path);
         }
         catch (Exception error)
@@ -173,7 +181,8 @@ public sealed partial class MainWindow
             return;
         }
         var keeps = isPackage || DocumentTypes.Contains(Path.GetExtension(path).ToLowerInvariant());
-        await Load(() => engine.Call("open", new JsonObject { ["name"] = Path.GetFileName(path.TrimEnd('\\', '/')), ["package"] = isPackage }, bytes), name, keeps ? path : null);
+        await Load(() => engine.Call("open", new JsonObject { ["name"] = Path.GetFileName(path.TrimEnd('\\', '/')), ["package"] = isPackage }, bytes), name, keeps ? path : null, stamp);
+        Remember(path);
     }
 
     /// The file's bytes; pictures Swift can't decode (HEIC, WebP, TIFF…) are decoded by Windows into PNG first.
@@ -300,9 +309,8 @@ public sealed partial class MainWindow
         var extension = documentPath == null ? "" : Path.GetExtension(documentPath).ToLowerInvariant();
         if (extension is not (".psd" or ".psb" or ".easel")) return await SaveAs();
         if (!await WriteDocument(documentPath!, extension.TrimStart('.'))) return false;
-        dirty = false;
         ShowTitle();
-        return true;
+        return !dirty;
     }
 
     async Task<bool> SaveAs()
@@ -311,48 +319,87 @@ public sealed partial class MainWindow
         var picker = Initialize(new FileSavePicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary, SuggestedFileName = documentName });
         picker.FileTypeChoices.Add(Loc.T("Export.Easel"), [".easel"]);
         picker.FileTypeChoices.Add(Loc.T("Export.PSD"), [".psd"]);
+        picker.FileTypeChoices.Add("PSB", [".psb"]);
         var file = await picker.PickSaveFileAsync();
         if (file == null) return false;
-        var format = Path.GetExtension(file.Path).ToLowerInvariant() == ".psd" ? "psd" : "easel";
+        var format = Path.GetExtension(file.Path).TrimStart('.').ToLowerInvariant();
         if (!await WriteDocument(file.Path, format)) return false;
         documentPath = file.Path;
         documentName = Path.GetFileNameWithoutExtension(file.Path);
-        dirty = false;
         ShowTitle();
-        return true;
+        return !dirty;
     }
 
     async Task Export(string format)
     {
         if (doc == null) return;
+        if (format is "jpeg" or "png")
+        {
+            var options = new StackPanel { Spacing = 10, Width = 300 };
+            var scale = new NumberBox { Header = Loc.T("Options.Scale") + " (%)", Minimum = 1, Maximum = 100, Value = exportScale };
+            var slider = new Slider { Header = Loc.T("ExportPreset.Quality") + " (%)", Minimum = 1, Maximum = 100, Value = quality };
+            var matte = format == "jpeg" && background == "transparent" ? "white" : background;
+            options.Children.Add(scale);
+            options.Children.Add(Choices("Web.New.Background", format == "png" ? "transparent white black" : "white black", matte,
+                x => matte = x, x => Loc.T(x == "transparent" ? "LayerFilters.Transparent" : "Color." + Capital(x))));
+            if (format == "jpeg") options.Children.Add(slider);
+            if (!await Confirm(Loc.T("Menu.Export"), options, Loc.T("Common.OK")) || !double.IsFinite(scale.Value)) return;
+            quality = slider.Value;
+            exportScale = scale.Value;
+            background = matte;
+        }
         var extension = format switch { "jpeg" => ".jpg", _ => "." + format };
         var key = ExportFormats.First(f => f.Format == format).Key;
         var picker = Initialize(new FileSavePicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary, SuggestedFileName = documentName });
         picker.FileTypeChoices.Add(Loc.T(key), [extension]);
         var file = await picker.PickSaveFileAsync();
-        if (file != null) await WriteDocument(file.Path, format);
+        if (file != null) await WriteDocument(file.Path, format, false);
     }
 
-    /// The picture in a format, written to `path`: an Easel image as the package folder the Apple apps keep.
-    async Task<bool> WriteDocument(string path, string format)
+    async Task<bool> Confirm(string title, object message, string accept)
     {
+        var dialog = new ContentDialog { Title = title, Content = message, PrimaryButtonText = accept,
+            CloseButtonText = Loc.T("Common.Cancel"), XamlRoot = Root.XamlRoot };
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+    }
+
+    async Task Revert(string path)
+    {
+        if (!dirty || await Confirm(Loc.T("Menu.RevertToSaved"), Loc.T("Windows.Unsaved.Message %@", documentName),
+            Loc.T("Windows.Unsaved.DontSave"))) await Open(path);
+    }
+
+    async Task<bool> WriteDocument(string path, string format, bool saving = true)
+    {
+        if (writing || doc is not int id || Info is not { } info) return false;
+        writing = true;
         Busy.IsActive = true;
         try
         {
-            var result = await engine.Call("export", new JsonObject { ["doc"] = doc, ["format"] = format, ["quality"] = 0.92 });
-            var bytes = result.Payload ?? [];
-            if (format == "easel")
+            bool original = string.Equals(path, documentPath, StringComparison.OrdinalIgnoreCase);
+            var losses = info.GetProperty("losses").EnumerateArray().Select(x => x.GetString()).ToList();
+            if (info.GetProperty("hasSmartObjects").GetBoolean()) losses.Add(Loc.T("SmartObject.Badge"));
+            if (format is "psd" or "psb" && losses.Count > 0)
             {
-                if (File.Exists(path)) File.Delete(path);
-                var scratch = path + ".saving";
-                if (Directory.Exists(scratch)) Directory.Delete(scratch, true);
-                using (var zip = new ZipArchive(new MemoryStream(bytes))) zip.ExtractToDirectory(scratch);
-                if (Directory.Exists(path)) Directory.Delete(path, true);
-                Directory.Move(scratch, path);
+                if (original) { await Alert(Loc.T("Web.Losses.Message") + "\n" + string.Join("\n", losses)); return false; }
+                if (!await Confirm(Loc.T("Web.Losses.Title"), Loc.T("Web.Losses.Message") + "\n" + string.Join("\n", losses),
+                    Loc.T("Web.Losses.Export"))) return false;
             }
-            else
+            var stamp = original ? diskStamp : await Task.Run(() => DocumentStore.Stamp(path));
+            bool folder = Directory.Exists(path);
+            var result = await engine.Call("export", new JsonObject { ["doc"] = id, ["format"] = folder && format == "easel" ? "package" : format,
+                ["snapshot"] = !saving, ["scale"] = exportScale / 100, ["background"] = background, ["quality"] = quality / 100 });
+            await Task.Run(() => DocumentStore.Write(path, result.Payload ?? [], format == "easel" && (folder || !original), stamp));
+            if (doc != id) return false;
+            if (original || saving) diskStamp = await Task.Run(() => DocumentStore.Stamp(path));
+            if (saving)
             {
-                await File.WriteAllBytesAsync(path, bytes);
+                var saved = await engine.Call("saved", new JsonObject { ["doc"] = id });
+                if (doc != id) return false;
+                recovered = false;
+                dirty = saved.Response.GetProperty("edited").GetBoolean();
+                if (!dirty) ClearRecovery();
+                Remember(path);
             }
             return true;
         }
@@ -363,6 +410,7 @@ public sealed partial class MainWindow
         }
         finally
         {
+            writing = false;
             Busy.IsActive = false;
         }
     }
@@ -370,7 +418,7 @@ public sealed partial class MainWindow
     async Task<byte[]?> PNG()
     {
         if (doc == null) return null;
-        var result = await engine.Call("export", new JsonObject { ["doc"] = doc, ["format"] = "png" });
+        var result = await engine.Call("export", new JsonObject { ["doc"] = doc, ["format"] = "png", ["snapshot"] = true });
         return result.Payload;
     }
 
@@ -394,15 +442,26 @@ public sealed partial class MainWindow
 
     async Task CopyPicture(bool cut)
     {
-        var png = await PNG();
-        if (png == null) return;
-        var stream = new InMemoryRandomAccessStream();
-        await stream.WriteAsync(png.AsBuffer());
-        stream.Seek(0);
-        var package = new DataPackage();
-        package.SetBitmap(RandomAccessStreamReference.CreateFromStream(stream));
-        Clipboard.SetContent(package);
-        if (cut && HasSelection) await Edit("clear", new JsonObject());
+        if (doc == null || SelectedRow is not { IsGroup: false } row) return;
+        if (EditingMask) { await Alert(Loc.T("Error.MaskTool")); return; }
+        var snapshot = Info;
+        try
+        {
+            var png = (await engine.Call("copy", new JsonObject { ["doc"] = doc, ["layer"] = row.Id })).Payload;
+            if (png == null) return;
+            var stream = new InMemoryRandomAccessStream();
+            await stream.WriteAsync(png.AsBuffer());
+            stream.Seek(0);
+            var package = new DataPackage();
+            package.SetBitmap(RandomAccessStreamReference.CreateFromStream(stream));
+            Clipboard.SetContent(package);
+            if (cut && Selected == row.Id && !EditingMask && Nullable.Equals(snapshot, Info))
+            {
+                if (!HasSelection) await SelectArea(new JsonObject { ["shape"] = "all" });
+                if (HasSelection && Selected == row.Id && !EditingMask) await Edit("clear", new JsonObject());
+            }
+        }
+        catch (Exception error) { await Alert(error.Message); }
     }
 
     async Task Paste()
@@ -517,6 +576,7 @@ public sealed partial class MainWindow
             if (maskTarget != Selected || SelectedRow?.Masked != true) maskTarget = null;
             canvas.SetSelection(info.TryGetProperty("selection", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() : null);
         }
+        if (!dirty && parents.Count == 0) ClearRecovery();
         ShowTitle();
         ShowUndo();
         RefreshHandles();
@@ -547,8 +607,8 @@ public sealed partial class MainWindow
     /// A change the engine makes to the picked layer's pixels, or Undo or Redo (`all`, as any layer may change).
     public async Task<bool> Edit(string op, JsonObject parameters, bool all = false, byte[]? payload = null)
     {
-        if (doc == null) return false;
-        parameters["doc"] = doc;
+        if (doc is not int id) return false;
+        parameters["doc"] = id;
         if (EditingMask)
         {
             if (op is "stroke" or "fill" or "gradient") parameters["mask"] = true;
@@ -559,6 +619,7 @@ public sealed partial class MainWindow
         try
         {
             var result = await engine.Call(op, parameters, payload);
+            if (doc != id) return false;
             var response = result.Response;
             if (response.TryGetProperty("rows", out _)) Info = response;
             if (response.TryGetProperty("added", out var added) && added.ValueKind == JsonValueKind.String) Selected = added.GetString();
@@ -568,7 +629,7 @@ public sealed partial class MainWindow
                 thumbnailCache.Remove(Selected);
                 thumbnailCache.Remove("mask:" + Selected);
             }
-            dirty = true;
+            dirty = (parents.Count == 0 && recovered) || response.GetProperty("edited").GetBoolean();
             ShowInfo();
             await Render();
             return true;
@@ -602,15 +663,17 @@ public sealed partial class MainWindow
     public async void Update(JsonObject changes, string? id = null, bool render = true)
     {
         if (doc == null || (id ?? Selected) is not { } target) return;
-        changes["doc"] = doc;
+        var document = doc;
+        changes["doc"] = document;
         changes["id"] = target;
         try
         {
             var result = await engine.Call("update", changes);
+            if (document != doc) return;
             if (result.Response.TryGetProperty("rows", out _)) Info = result.Response;
             if (changes.ContainsKey("text") || changes.ContainsKey("amount") || changes.ContainsKey("field") || changes.ContainsKey("parameter"))
                 thumbnailCache.Remove(target);
-            if (!changes.ContainsKey("expanded")) dirty = true;
+            dirty = (parents.Count == 0 && recovered) || result.Response.GetProperty("edited").GetBoolean();
             ShowInfo();
             if (render) await Render();
         }
@@ -622,11 +685,12 @@ public sealed partial class MainWindow
 
     async Task SelectArea(JsonObject parameters)
     {
-        if (doc == null) return;
-        parameters["doc"] = doc;
+        if (doc is not int id) return;
+        parameters["doc"] = id;
         try
         {
             var result = await engine.Call("select", parameters);
+            if (doc != id) return;
             if (result.Response.TryGetProperty("rows", out _)) Info = result.Response;
             ShowInfo();
         }

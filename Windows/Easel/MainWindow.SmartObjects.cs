@@ -20,7 +20,7 @@ public sealed partial class MainWindow
 
     internal async Task OpenContents()
     {
-        if (switchingDocument || doc is not int id || SelectedRow is not { Type: "smart", GroupLocked: false } row) return;
+        if (writing || switchingDocument || doc is not int id || SelectedRow is not { Type: "smart", GroupLocked: false } row) return;
         switchingDocument = true;
         try
         {

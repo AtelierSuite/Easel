@@ -58,13 +58,20 @@ public sealed partial class MainWindow : Window
         };
         AppWindow.Closing += (sender, e) =>
         {
+            if (writing) { e.Cancel = true; return; }
             if (closeConfirmed || (!dirty && parents.Count == 0 && !switchingDocument)) return;
             e.Cancel = true;
             if (!switchingDocument) _ = ConfirmClose();
         };
+        Closed += (_, _) => ClearRecovery();
         ShowTitle();
         ShowUndo();
-        _ = Start(openPath);
+        Root.Loaded += StartWhenReady;
+        void StartWhenReady(object sender, RoutedEventArgs args)
+        {
+            Root.Loaded -= StartWhenReady;
+            DispatcherQueue.TryEnqueue(() => _ = Start(openPath));
+        }
     }
 
     async Task Start(string? openPath)
@@ -72,8 +79,9 @@ public sealed partial class MainWindow : Window
         var strings = new JsonObject();
         foreach (var (key, value) in Loc.Table) strings[key] = value;
         await engine.Call("strings", new JsonObject { ["table"] = strings });
+        EnableRecovery();
         if (openPath != null && (File.Exists(openPath) || Directory.Exists(openPath))) await Open(openPath);
-        else await Load(() => engine.Call("sample"), "Easel", null);
+        else if (!await Recover()) await Load(() => engine.Call("sample"), "Easel", null);
     }
 
     // MARK: - Menus
@@ -130,7 +138,7 @@ public sealed partial class MainWindow : Window
 
         var file = Bar("Menu.File",
             Command("Launch.NewImage", "new", "Ctrl+N", Ctrl, VirtualKey.N), Command("Menu.Open", "open", "Ctrl+O", Ctrl, VirtualKey.O),
-            Item(Loc.T("Web.Menu.OpenPackage"), () => _ = OpenPackage()), Item(Loc.T("Web.Menu.OpenSample"), () => Run("sample")), Line(),
+            RecentMenu(), Item(Loc.T("Web.Menu.OpenPackage"), () => _ = OpenPackage()), Item(Loc.T("Web.Menu.OpenSample"), () => Run("sample")), Line(),
             Command("Menu.Save", "save", "Ctrl+S", Ctrl, VirtualKey.S), Command("Windows.Menu.SaveAs", "saveAs", "Ctrl+Shift+S", Ctrl | Shift, VirtualKey.S),
             Command("Menu.RevertToSaved", "revert"), Line(),
             Command("Menu.ImportImage", "import", "Ctrl+Alt+I", Ctrl | Alt, VirtualKey.I),
@@ -219,7 +227,7 @@ public sealed partial class MainWindow : Window
     }
 
     static readonly (string Key, string Format)[] ExportFormats =
-        [("Export.PNG", "png"), ("Export.JPEG", "jpeg"), ("Export.PSD", "psd"), ("Export.SVG", "svg"), ("Export.Easel", "easel")];
+        [("Export.PNG", "png"), ("Export.JPEG", "jpeg"), ("Export.PSD", "psd"), ("PSB", "psb"), ("Export.SVG", "svg"), ("Export.Easel", "easel")];
 
     void BuildToolbar()
     {
