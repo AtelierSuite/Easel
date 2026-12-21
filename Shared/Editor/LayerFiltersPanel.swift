@@ -226,6 +226,10 @@ private struct PrecisionSourceSection: View {
                 range: -8...8,
                 valueText: String(format: "%+.1f EV", exposure)
             )
+            .typed(LabeledSlider.Entry(
+                value: Binding(get: { exposure }, set: { exposure = $0; commitExposure() }),
+                range: -8...8, step: 0.1, fractionDigits: 1
+            ))
             .onEditingChanged { editing in
                 if !editing { commitExposure() }
             }
@@ -240,6 +244,13 @@ private struct PrecisionSourceSection: View {
                     range: -8...8,
                     valueText: String(format: "%+.1f", gains.indices.contains(index) ? gains[index] : 0)
                 )
+                .typed(LabeledSlider.Entry(
+                    value: Binding(
+                        get: { gains.indices.contains(index) ? gains[index] : 0 },
+                        set: { if gains.indices.contains(index) { gains[index] = $0; commitGain(index) } }
+                    ),
+                    range: -8...8, step: 0.1, fractionDigits: 1
+                ))
                 .onEditingChanged { editing in
                     if !editing { commitGain(index) }
                 }
@@ -295,6 +306,10 @@ private struct RawSourceSection: View {
                 range: -5...5,
                 valueText: String(format: "%+.1f EV", exposure)
             )
+            .typed(LabeledSlider.Entry(
+                value: Binding(get: { exposure }, set: { exposure = $0; commitExposure() }),
+                range: -5...5, step: 0.1, fractionDigits: 1
+            ))
             .onEditingChanged { editing in
                 if !editing { commitExposure() }
             }
@@ -305,6 +320,10 @@ private struct RawSourceSection: View {
                 range: log2(temperatures.lowerBound)...log2(temperatures.upperBound),
                 valueText: String(format: "%.0f K", temperature)
             )
+            .typed(LabeledSlider.Entry(
+                value: Binding(get: { temperature }, set: { temperature = $0; commitTemperature() }),
+                range: temperatures, step: 100, suffix: "K"
+            ))
             .onEditingChanged { editing in
                 if !editing { commitTemperature() }
             }
