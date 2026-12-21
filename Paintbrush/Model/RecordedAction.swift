@@ -11,6 +11,92 @@ package struct RecordedAction: Equatable, Codable, Sendable {
         case rotate(Double)
         case filters([LayerFilter])
         case effects([LayerEffect])
+        case typography(Typography)
+        case maskEnabled(Bool)
+        case filterMaskEnabled(Bool)
+    }
+
+    private struct Typography: Equatable, Codable, Sendable {
+        struct Span: Equatable, Codable, Sendable {
+            var start: Int
+            var end: Int
+            var before: TextRun.Style
+            var after: TextRun.Style
+        }
+
+        var before: TextContent
+        var after: TextContent
+        var spans: [Span] = []
+        var characterCount: Int
+
+        init(_ old: TextContent, _ new: TextContent) {
+            before = old
+            after = new
+            before.string = ""
+            after.string = ""
+            before.runs = nil
+            after.runs = nil
+            characterCount = old.string.count
+            guard old.runs != new.runs else { return }
+            let left = old.unitStyles, right = new.unitStyles
+            var offset = 0
+            for (index, character) in old.string.enumerated() {
+                defer { offset += character.utf16.count }
+                let a = left[offset], b = right[offset]
+                guard a != b else { continue }
+                if let last = spans.last, last.end == index, last.before == a, last.after == b {
+                    spans[spans.count - 1].end += 1
+                } else {
+                    spans.append(Span(start: index, end: index + 1, before: a, after: b))
+                }
+            }
+        }
+
+        func apply(to text: inout TextContent) {
+            func copy<Value: Equatable>(_ key: WritableKeyPath<TextContent, Value>) {
+                if before[keyPath: key] != after[keyPath: key] { text[keyPath: key] = after[keyPath: key] }
+            }
+            copy(\.design)
+            copy(\.fontName)
+            copy(\.isBold)
+            copy(\.isItalic)
+            copy(\.fontSize)
+            copy(\.color)
+            copy(\.alignment)
+            copy(\.tracking)
+            copy(\.lineSpacing)
+            copy(\.usesKerning)
+            copy(\.boxWidth)
+            copy(\.outline)
+            copy(\.background)
+            guard !spans.isEmpty else { return }
+            var styles = text.unitStyles
+            var index = 0, offset = 0
+            for (position, character) in text.string.enumerated() {
+                defer { offset += character.utf16.count }
+                while index < spans.count && spans[index].end <= position {
+                    if spans[index].start == 0 && spans[index].end == characterCount { break }
+                    index += 1
+                }
+                guard index < spans.count else { break }
+                let span = spans[index]
+                guard position >= span.start else { continue }
+                var style = styles[offset]
+                func transfer<Value: Equatable>(_ key: WritableKeyPath<TextRun.Style, Value>) {
+                    if span.before[keyPath: key] != span.after[keyPath: key] { style[keyPath: key] = span.after[keyPath: key] }
+                }
+                transfer(\.color)
+                transfer(\.fontName)
+                transfer(\.sizeScale)
+                transfer(\.isBold)
+                transfer(\.isItalic)
+                transfer(\.isUnderlined)
+                transfer(\.kerning)
+                transfer(\.baselineShift)
+                for unit in offset..<(offset + character.utf16.count) { styles[unit] = style }
+            }
+            text.runs = TextContent.runs(from: styles)
+        }
     }
 
     private var steps: [Step] = []
@@ -18,7 +104,16 @@ package struct RecordedAction: Equatable, Codable, Sendable {
     package init() {}
 
     package mutating func record(from old: Layer, to new: Layer) {
-        guard old.id == new.id, !old.isAdjustment, old.image === new.image else { return }
+        guard old.id == new.id, !old.isAdjustment else { return }
+        if let before = old.text, let after = new.text, before != after, before.string.utf16.elementsEqual(after.string.utf16) {
+            append(.typography(Typography(before, after)))
+        }
+        if let before = old.mask, let after = new.mask, before.isEnabled != after.isEnabled {
+            append(.maskEnabled(after.isEnabled))
+        }
+        if let before = old.filterMask, let after = new.filterMask, before.isEnabled != after.isEnabled {
+            append(.filterMaskEnabled(after.isEnabled))
+        }
         if old.opacity != new.opacity { append(.opacity(new.opacity)) }
         if old.fillOpacity != new.fillOpacity { append(.fill(new.fillOpacity)) }
         if old.blendMode != new.blendMode { append(.blend(new.blendMode)) }
@@ -55,8 +150,17 @@ package struct RecordedAction: Equatable, Codable, Sendable {
     package func apply(to layer: inout Layer) {
         guard !layer.isLocked, !layer.isAdjustment else { return }
         var result = layer
+        var changedType = false
         for step in steps {
             switch step {
+            case .typography(let change):
+                if var text = result.text {
+                    change.apply(to: &text)
+                    result.text = text
+                    changedType = true
+                }
+            case .maskEnabled(let enabled): result.mask?.isEnabled = enabled
+            case .filterMaskEnabled(let enabled): result.filterMask?.isEnabled = enabled
             case .opacity(let value): result.opacity = min(1, max(0, value))
             case .fill(let value): result.fillOpacity = min(1, max(0, value))
             case .blend(let value): result.blendMode = value
@@ -76,6 +180,9 @@ package struct RecordedAction: Equatable, Codable, Sendable {
         let t = result.transform
         guard t.rotation.isFinite, abs(t.position.x) <= 1000000, abs(t.position.y) <= 1000000,
               (0.00001...10000).contains(abs(t.scaleX)), (0.00001...10000).contains(abs(t.scaleY)) else { return }
+        if changedType, let text = result.text, text != layer.text {
+            result.image = LayerImage(TextRenderer.render(text))
+        }
         layer = result
     }
 }

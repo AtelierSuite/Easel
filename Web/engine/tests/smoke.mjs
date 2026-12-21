@@ -950,6 +950,33 @@ await test("2x super resolution preserves opacity and stays undoable", () => {
   call({ op: "close", doc: large.doc });
 });
 
+await test("type actions replay changed fields on whole characters and keep the destination text", () => {
+  const { doc, rows } = call({ op: "new", width: 320, height: 120 }).response;
+  const type = string => call({ op: "text", doc, layer: rows[0].id, x: 100, y: 50, string, color: [0, 0, 0, 1] }).response.rows.find(r => r.text?.string === string).id;
+  const source = type("H2O"), target = type("A🎨B");
+  const step = (action, layer, extra = {}) => call({ op: "layers", doc, layer, action, ...extra }).response;
+  step("textRun", target, { start: 1, length: 2, italic: true });
+  step("recordAction", source);
+  step("textRun", source, { start: 1, length: 1, script: "sub", fontName: "Georgia" });
+  call({ op: "update", doc, id: source, text: { tracking: 0.05 } });
+  assert.equal(step("stopAction", source).actionSteps, 2);
+  const archive = call({ op: "export", doc, format: "easel" }).payload;
+  const copy = call({ op: "open", name: "type.easel.zip" }, archive).response;
+  const result = call({ op: "layers", doc: copy.doc, layer: target, action: "playAction" }).response.rows.find(r => r.id === target).text;
+  assert.equal(result.string, "A🎨B");
+  assert.equal(result.tracking, 0.05);
+  assert.deepEqual(result.runs, [{ start: 1, length: 2, fontName: "Georgia", italic: true, size: 0.65, baseline: -0.2 }]);
+  assert.equal(call({ op: "undo", doc: copy.doc }).response.rows.find(r => r.id === target).text.runs[0].fontName, undefined);
+  step("addMask", source);
+  step("addMask", target);
+  step("recordAction", source);
+  step("enableMask", source, { enabled: false });
+  assert.equal(step("stopAction", source).actionSteps, 1);
+  assert.equal(step("batchAction", source).rows.find(r => r.id === target).maskEnabled, false);
+  call({ op: "close", doc: copy.doc });
+  call({ op: "close", doc });
+});
+
 await test("recorded moves and opacity replay after reopening and on a separate image", () => {
   const { doc, rows } = call({ op: "new", width: 16, height: 16 }).response;
   const layer = rows[0].id;

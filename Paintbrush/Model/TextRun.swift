@@ -40,7 +40,7 @@ package struct TextRun: Codable, Hashable, Sendable {
 
 extension TextContent {
     /// The style each UTF-16 unit of the string has, one entry a unit.
-    private var unitStyles: [TextRun.Style] {
+    var unitStyles: [TextRun.Style] {
         var styles = [TextRun.Style](repeating: TextRun.Style(), count: string.utf16.count)
         for run in runs ?? [] {
             let start = max(0, run.location), end = min(styles.count, run.location + run.length)
@@ -52,7 +52,7 @@ extension TextContent {
 
     /// Runs again from a style a unit, joining neighbours alike and leaving
     /// plain stretches out.
-    private static func runs(from styles: [TextRun.Style]) -> [TextRun]? {
+    static func runs(from styles: [TextRun.Style]) -> [TextRun]? {
         var runs: [TextRun] = []
         var index = 0
         while index < styles.count {

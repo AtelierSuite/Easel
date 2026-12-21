@@ -7,6 +7,41 @@ import Testing
 
 @Suite("Saving and opening")
 struct ArchiveTests {
+    @Test func actionReplaysCharacterChangesWithoutCopyingWords() throws {
+        var document = Composition.blank(size: CGSize(width: 240, height: 120), fill: .white)
+        func typeLayer(_ text: TextContent) -> Layer {
+            var layer = Layer(name: "Type", image: LayerImage(TextRenderer.render(text)), canvasSize: document.size)
+            layer.text = text
+            return layer
+        }
+        var source = TextContent(string: "H2O", fontSize: 24, color: .black)
+        let before = typeLayer(source)
+        source.tracking = 0.025
+        source.restyle(NSRange(location: 1, length: 1)) {
+            $0.fontName = "Georgia"
+            $0.setScript("sub")
+        }
+        var after = typeLayer(source)
+        after.id = before.id
+        var action = RecordedAction()
+        action.record(from: before, to: after)
+        var target = TextContent(string: "A🎨BC", fontSize: 32, color: .white)
+        target.restyle(NSRange(location: 1, length: 2)) { $0.isItalic = true }
+        let type = typeLayer(target)
+        document.layers.append(type)
+        document.recordedAction = action
+        var restored = try CompositionArchive.composition(fromZip: CompositionArchive.zipped(document))
+        restored.playAction(on: type.id, batch: false)
+        let result = try #require(restored[type.id]?.text)
+        #expect(result.string == target.string)
+        #expect(result.fontSize == 32 && result.color == .white)
+        #expect(result.tracking == source.tracking)
+        let style = result.style(in: NSRange(location: 1, length: 2))
+        #expect(style.fontName == "Georgia" && style.isItalic == true)
+        #expect(style.baselineShift == -0.2 && style.sizeScale == 0.65)
+        #expect(result.style(in: NSRange(location: 3, length: 1)).isPlain)
+    }
+
     @Test func actionKeepsRelativeMovesAndStylesAcrossSaves() throws {
         var document = Composition.blank(size: CGSize(width: 24, height: 12), fill: .white)
         let layer = document.layers[0]
