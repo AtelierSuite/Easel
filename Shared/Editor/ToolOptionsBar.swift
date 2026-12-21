@@ -1277,17 +1277,99 @@ struct LabeledSlider: View {
 
 /// What can be done with the selection.
 struct SelectionMenu: View {
+    @State private var showsChannels = false
     @Bindable var state: EditorState
 
     var body: some View {
         GlassMenuButton(symbol: "ellipsis", label: "Options.SelectionActions") {
-            SelectionMenuItems(state: state)
+            SelectionMenuItems(showsChannels: $showsChannels, state: state)
         }
         .accessibilityIdentifier("selectionMenu")
+        .sheet(isPresented: $showsChannels) { ChannelPanel(state: state) }
+    }
+}
+
+private struct ChannelPanel: View {
+    @Bindable var state: EditorState
+    @Environment(\.dismiss) private var dismiss
+    @State private var previews: [String: CGImage] = [:]
+    @State private var name = ""
+    @State private var editing: SavedChannel?
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Text("Channels.Title").font(.headline)
+                Spacer()
+                Button("Common.Done") { dismiss() }
+            }
+            ScrollView {
+                VStack(spacing: 8) {
+                    ForEach(["red", "green", "blue", "alpha"], id: \.self) { key in
+                        row(key, Text(LocalizedStringKey(key == "alpha" ? "Channels.Alpha" : "Color." + key.capitalized)))
+                    }
+                    ForEach(state.composition.channels) { channel in
+                        HStack {
+                            row(channel.id.uuidString, Text(verbatim: channel.name))
+                            Button("Layers.Rename.Confirm", systemImage: "pencil") {
+                                editing = channel
+                                name = channel.name
+                            }
+                            Button("Channels.Delete", systemImage: "trash", role: .destructive) {
+                                state.update { $0.channels.removeAll { $0.id == channel.id } }
+                                if editing?.id == channel.id { editing = nil; name = "" }
+                            }
+                        }.labelStyle(.iconOnly)
+                    }
+                }
+            }
+            HStack {
+                TextField("α", text: $name).textFieldStyle(.roundedBorder)
+                if let editing {
+                    Button("Common.Cancel") { self.editing = nil; name = "" }
+                    Button("Layers.Rename.Confirm") {
+                        state.update { $0.renameChannel(editing.id.uuidString, to: name) }
+                        self.editing = nil
+                        name = ""
+                    }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                } else {
+                    Button("Channels.Save") {
+                        if let selection = state.selection { state.update { $0.saveChannel(selection, name: name) } }
+                        name = ""
+                    }.disabled(state.selection == nil)
+                }
+            }
+        }
+        .padding()
+        #if os(macOS)
+        .frame(width: 410, height: 490)
+        #endif
+        .task(id: state.composition.channels.map(\.id)) {
+            let snapshot = state.composition
+            let images = await Task.detached { snapshot.channelPreviews() }.value
+            if !Task.isCancelled { previews = images }
+        }
+    }
+
+    private func row(_ id: String, _ title: Text) -> some View {
+        Button {
+            if let selection = state.composition.channelSelection(id) { state.select(selection) }
+            else if state.selectionMode == .replace { state.deselect() }
+            dismiss()
+        } label: {
+            HStack {
+                if let image = previews[id] {
+                    Image(decorative: image, scale: 1).resizable().scaledToFit().frame(width: 64, height: 48)
+                }
+                title
+                Spacer()
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 }
 
 struct SelectionMenuItems: View {
+    @Binding var showsChannels: Bool
     @Bindable var state: EditorState
 
     var body: some View {
@@ -1309,26 +1391,7 @@ struct SelectionMenuItems: View {
                     }
                 }
             }
-            Menu("Channels.Title", systemImage: "square.stack.3d.up") {
-                Button("Channels.Save") {
-                    if let selection = state.selection { state.update { $0.saveChannel(selection) } }
-                }.disabled(!hasSelection)
-                ForEach(["red", "green", "blue", "alpha"], id: \.self) { key in
-                    Button(LocalizedStringKey(key == "alpha" ? "Channels.Alpha" : "Color." + key.capitalized)) {
-                        state.selection = state.composition.channelSelection(key)
-                    }
-                }
-                ForEach(state.composition.channels) { channel in
-                    Button(channel.name) { state.selection = channel.selection(in: state.composition.size) }
-                }
-                if !state.composition.channels.isEmpty {
-                    Menu("Channels.Delete") {
-                        ForEach(state.composition.channels) { channel in
-                            Button(channel.name, role: .destructive) { state.update { $0.channels.removeAll { $0.id == channel.id } } }
-                        }
-                    }
-                }
-            }
+            Button("Channels.Title", systemImage: "square.stack.3d.up") { showsChannels = true }
             Button("Select.Subject", systemImage: "person.and.background.dotted") { state.selectObject(at: nil) }
             Button("Select.ColorRange", systemImage: "eyedropper.halffull") { state.selectColorRange(state.color) }
             Button("Select.Deselect", systemImage: "xmark.square") { state.deselect() }

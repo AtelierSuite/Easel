@@ -578,16 +578,7 @@ class SelectTool {
         { label: t("Slices.DefaultName") + " · " + name, action: () => window.selectArea({ shape: "slice", id }) },
         { label: t("Slices.Delete") + " · " + name, action: () => window.edit("layers", { action: "deleteSlice", id }) },
       ]),
-      { label: t("Channels.Save"), disabled: !has, action: async () => {
-        const name = await window.ask({ title: t("Channels.Save"), placeholder: "α" });
-        if (name != null) await window.edit("layers", { action: "saveChannel", name });
-      } },
-      ...["red", "green", "blue", "alpha"].map((id, i) => ({ label: t(["Color.Red", "Color.Green", "Color.Blue", "Channels.Alpha"][i]),
-        action: () => window.selectArea({ shape: "channel", id, mode: this.mode }) })),
-      ...(window.info?.channels ?? []).flatMap(({ id, name }) => [
-        { label: name, action: () => window.selectArea({ shape: "channel", id, mode: this.mode }) },
-        { label: t("Channels.Delete") + " · " + name, action: () => window.edit("layers", { action: "deleteChannel", id }) },
-      ]),
+      { label: t("Channels.Title"), action: () => window.channelPanel(this.mode) },
       { label: t("Select.ColorRange"), action: () => window.selectArea({ shape: "colorRange", color: hexToColor(this.tools.color), tolerance: this.tolerance, mode: this.mode }) },
       { label: t("Select.Deselect"), disabled: !has, action: () => window.selectArea({ shape: "none" }) },
       { label: t("Select.Invert"), disabled: !has, action: () => window.selectArea({ shape: "invert" }) },

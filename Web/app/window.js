@@ -1121,6 +1121,61 @@ export class EaselWindow {
     });
   }
 
+  async channelPanel(mode = "replace") {
+    const doc = this.doc;
+    if (doc === null) return;
+    try {
+      const { response } = await this.engine.call("channelPreviews", { doc });
+      if (doc !== this.doc) return;
+      const rows = ["red", "green", "blue", "alpha"].map((id, i) => ({
+        id, name: t(["Color.Red", "Color.Green", "Color.Blue", "Channels.Alpha"][i]),
+      })).concat(this.info.channels);
+      const backdrop = this.sheet(`
+        <div class="ds-sheet" role="dialog" aria-labelledby="channels-title">
+          <div class="ds-sheet__body">
+            <h2 class="ds-sheet__title" id="channels-title">${escapeHTML(t("Channels.Title"))}</h2>
+            <div class="app__channels">${rows.map(({ name }, i) => `
+              <div>
+                <button class="ds-button" data-load><img width="56" height="42" alt=""><span>${escapeHTML(name)}</span></button>
+                ${i < 4 ? "" : `<button class="ds-button" data-rename>${escapeHTML(t("Layers.Rename.Confirm"))}</button>
+                <button class="ds-button" data-delete>${escapeHTML(t("Channels.Delete"))}</button>`}
+              </div>`).join("")}</div>
+          </div>
+          <div class="ds-sheet__buttons">
+            <button class="ds-button" data-cancel>${escapeHTML(t("Common.Done"))}</button>
+            <button class="ds-button ds-button--primary" data-save ${this.info.selection ? "" : "disabled"}>${escapeHTML(t("Channels.Save"))}</button>
+          </div>
+        </div>`);
+      backdrop.querySelectorAll(".app__channels > div").forEach((row, i) => {
+        const { id, name } = rows[i];
+        row.querySelector("img").src = "data:image/png;base64," + response.previews[id];
+        row.querySelector("[data-load]").onclick = () => {
+          dismissSheet(backdrop);
+          if (this.doc === doc) this.selectArea({ shape: "channel", id, mode });
+        };
+        if (i < 4) return;
+        row.querySelector("[data-rename]").onclick = async () => {
+          const title = await this.askName(name);
+          if (!title?.trim() || this.doc !== doc) return;
+          dismissSheet(backdrop);
+          await this.edit("layers", { action: "renameChannel", id, name: title });
+        };
+        row.querySelector("[data-delete]").onclick = () => {
+          dismissSheet(backdrop);
+          if (this.doc === doc) this.edit("layers", { action: "deleteChannel", id });
+        };
+      });
+      backdrop.querySelector("[data-save]").onclick = async () => {
+        const name = await this.ask({ title: t("Channels.Save"), placeholder: "α" });
+        if (name === null || this.doc !== doc) return;
+        dismissSheet(backdrop);
+        await this.edit("layers", { action: "saveChannel", name });
+      };
+    } catch (error) {
+      this.alert(error.message);
+    }
+  }
+
   /** Asks for a layer's or group's new name; resolves to it, or null if cancelled. */
   askName(initial = "") {
     return this.ask({ title: t("Layers.Rename.Title"), placeholder: t("Layers.Rename.Placeholder"), confirm: t("Layers.Rename.Confirm"), value: initial });

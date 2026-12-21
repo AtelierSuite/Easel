@@ -750,3 +750,33 @@ body {
   max-height: 55vh;
   overflow: auto;
 }
+
+.app__channels {
+  overflow: auto;
+  max-height: 55dvh;
+}
+
+.app__channels > div {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-spacing-02);
+  margin-block: var(--ds-spacing-02);
+  flex-wrap: wrap;
+}
+
+.app__channels [data-load] {
+  flex: 1 1 140px;
+  min-width: 0;
+  height: auto;
+  justify-content: start;
+}
+
+.app__channels img {
+  object-fit: contain;
+}
+
+.app__channels span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

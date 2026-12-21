@@ -831,6 +831,84 @@ public sealed partial class MainWindow
         }
     }
 
+    async Task ChannelPanel()
+    {
+        if (doc is not int current || Info is not { } info) return;
+        try
+        {
+            var result = await engine.Call("channelPreviews", new JsonObject { ["doc"] = current });
+            if (doc != current) return;
+            var previews = result.Response.GetProperty("previews");
+            var list = new StackPanel { Spacing = 8, Width = 360 };
+            var dialog = new ContentDialog { Title = Loc.T("Channels.Title"), Content = new ScrollViewer { Content = list, MaxHeight = 420 },
+                CloseButtonText = Loc.T("Common.Done"), XamlRoot = Root.XamlRoot };
+            Func<Task>? next = null;
+            Button ActionItem(string label, Func<Task> action) => ActionButton(label, () => { next = action; dialog.Hide(); });
+            async Task Row(string key, string title, bool saved)
+            {
+                var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                var button = ActionItem(title, () => SelectArea(new JsonObject { ["shape"] = "channel", ["id"] = key, ["mode"] = selectionMode }));
+                var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                if (previews.TryGetProperty(key, out var data))
+                {
+                    using var stream = new MemoryStream(Convert.FromBase64String(data.GetString()!)).AsRandomAccessStream();
+                    var image = new BitmapImage();
+                    await image.SetSourceAsync(stream);
+                    content.Children.Add(new Image { Source = image, Width = 56, Height = 40 });
+                }
+                content.Children.Add(new TextBlock { Text = title, MaxWidth = 110, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+                button.Content = content;
+                line.Children.Add(button);
+                list.Children.Add(line);
+                if (!saved) return;
+                var input = new TextBox { Text = title, Visibility = Visibility.Collapsed };
+                list.Children.Add(input);
+                var rename = new Button { Content = new FontIcon { Glyph = "\uE70F", FontSize = 16 } };
+                void Label(Button control, string key)
+                {
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(control, Loc.T(key));
+                    ToolTipService.SetToolTip(control, Loc.T(key));
+                }
+                Label(rename, "Layers.Rename.Confirm");
+                rename.Click += (_, _) =>
+                {
+                    if (input.Visibility == Visibility.Collapsed)
+                    {
+                        input.Visibility = Visibility.Visible;
+                        input.Focus(FocusState.Programmatic);
+                        input.SelectAll();
+                        rename.Content = new FontIcon { Glyph = "\uE73E", FontSize = 16 };
+                        Label(rename, "Common.OK");
+                    }
+                    else if (!string.IsNullOrWhiteSpace(input.Text))
+                    {
+                        next = () => Edit("layers", new JsonObject { ["action"] = "renameChannel", ["id"] = key, ["name"] = input.Text });
+                        dialog.Hide();
+                    }
+                };
+                line.Children.Add(rename);
+                var remove = ActionItem(Loc.T("Channels.Delete"), () => Edit("layers", new JsonObject { ["action"] = "deleteChannel", ["id"] = key }));
+                remove.Content = new FontIcon { Glyph = "\uE74D", FontSize = 16 };
+                Label(remove, "Channels.Delete");
+                line.Children.Add(remove);
+            }
+            foreach (var key in new[] { "red", "green", "blue", "alpha" })
+                await Row(key, Loc.T(key == "alpha" ? "Channels.Alpha" : "Color." + Capital(key)), false);
+            foreach (var channel in info.GetProperty("channels").EnumerateArray())
+                await Row(channel.GetProperty("id").GetString()!, channel.GetProperty("name").GetString()!, true);
+            if (HasSelection)
+            {
+                var name = new TextBox { PlaceholderText = "α" };
+                list.Children.Add(name);
+                list.Children.Add(ActionItem(Loc.T("Channels.Save"), () => Edit("layers", new JsonObject { ["action"] = "saveChannel", ["name"] = name.Text })));
+            }
+            if (doc != current) return;
+            await dialog.ShowAsync();
+            if (next != null && doc == current) await next();
+        }
+        catch (Exception error) { await Alert(error.Message); }
+    }
+
     public async Task<ImageSource?> Thumbnail(string id, bool mask = false)
     {
         var key = mask ? "mask:" + id : id;

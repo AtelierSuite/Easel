@@ -86,6 +86,33 @@ try {
         await easel.perform("undo");
       });
       await page.waitForFunction(() => easel.info.rows[0].opacity === 1 && !easel.info.actionSteps);
+      await page.evaluate(async () => {
+        await easel.selectArea({ shape: "rectangle", rect: [2, 3, 10, 8] });
+        await easel.channelPanel();
+      });
+      await page.locator(".ds-sheet [data-save]").click();
+      const title = page.locator("form.ds-sheet input");
+      await title.fill("Mask");
+      await title.press("Enter");
+      await page.waitForFunction(() => easel.info.channels[0]?.name === "Mask");
+      await page.evaluate(() => easel.channelPanel());
+      await page.locator(".app__channels [data-rename]").click();
+      await title.fill("Roof");
+      await title.press("Enter");
+      await page.waitForFunction(() => easel.info.channels[0]?.name === "Roof");
+      await page.evaluate(async () => {
+        await easel.selectArea({ shape: "none" });
+        await easel.channelPanel();
+      });
+      await page.waitForFunction(() => [...document.querySelectorAll(".app__channels img")].filter(i => i.naturalWidth).length === 5);
+      await page.locator(".app__channels [data-load]").last().click();
+      await page.waitForFunction(() => !!easel.info.selection);
+      await page.evaluate(async () => {
+        await easel.selectArea({ shape: "none" });
+        await easel.perform("undo");
+        await easel.perform("undo");
+      });
+      await page.waitForFunction(() => !easel.info.channels.length);
       if (type === chromium) await page.evaluate(async () => {
         const { savePackage, choosePackage, writePackage } = await import("/app/files.js");
         const root = await navigator.storage.getDirectory();

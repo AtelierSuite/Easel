@@ -200,6 +200,10 @@ final class Bridge {
             output = try ImageCodec.encode(image, as: .png)
             return [:]
 
+        case "channelPreviews":
+            let previews = try document(request).channelPreviews()
+            return ["previews": try previews.mapValues { try ImageCodec.encode($0, as: .png).base64EncodedString() }]
+
         case "thumbnail":
             let composition = try document(request)
             let size = request["size"] as? Int ?? 96

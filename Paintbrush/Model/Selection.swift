@@ -296,6 +296,40 @@ extension Composition {
             samples: Data(selection.coverage(width: Int(size.width), height: Int(size.height)))))
     }
 
+    package mutating func renameChannel(_ id: String, to name: String) {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, let index = channels.firstIndex(where: { $0.id.uuidString == id }) else { return }
+        channels[index].name = title
+    }
+
+    package func channelPreviews() -> [String: CGImage] {
+        let image = CompositionRenderer.thumbnail(self, maxPixelSize: 112)
+        guard let pixels = Bitmap.pixels(of: image) else { return [:] }
+        let width = pixels.width, height = pixels.height
+        var result: [String: CGImage] = [:]
+        func preview(_ key: String, sample: (Int) -> UInt8) {
+            var buffer = pixels
+            for index in 0..<(width * height) {
+                let value = sample(index)
+                for component in 0..<3 { buffer.bytes[index * 4 + component] = value }
+                buffer.bytes[index * 4 + 3] = 255
+            }
+            result[key] = buffer.makeImage()
+        }
+        for (component, key) in ["red", "green", "blue", "alpha"].enumerated() {
+            preview(key) { pixels.bytes[4 * $0 + component] }
+        }
+        let w = Int(size.width), h = Int(size.height)
+        for channel in channels where channel.samples.count == w * h {
+            preview(channel.id.uuidString) { index in
+                let x = (2 * (index % width) + 1) * w / (2 * width)
+                let y = (2 * (index / width) + 1) * h / (2 * height)
+                return channel.samples[channel.samples.startIndex + y * w + x]
+            }
+        }
+        return result
+    }
+
     package func channelSelection(_ key: String) -> Selection? {
         if let channel = channels.first(where: { $0.id.uuidString == key }) { return channel.selection(in: size) }
         guard let component = ["red", "green", "blue", "alpha"].firstIndex(of: key),

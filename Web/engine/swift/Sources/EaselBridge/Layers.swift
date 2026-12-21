@@ -37,6 +37,10 @@ enum LayerActions {
             composition.slices.removeAll { $0.id.uuidString == request["id"] as? String }
         case "saveChannel":
             if let selection { composition.saveChannel(selection, name: request["name"] as? String ?? "") }
+        case "renameChannel":
+            if let key = request["id"] as? String, let name = request["name"] as? String {
+                composition.renameChannel(key, to: name)
+            }
         case "deleteChannel":
             composition.channels.removeAll { $0.id.uuidString == request["id"] as? String }
         case "manage":
