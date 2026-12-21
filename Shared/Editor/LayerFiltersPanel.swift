@@ -109,56 +109,14 @@ struct LayerFiltersPanel: View {
                 .allowsHitTesting(false)
             }
         }
-        // At the top, where a half-height sheet still shows them.
-        .safeAreaInset(edge: .top, spacing: 0) {
-            addBar(layer)
-        }
-    }
-
-    @Environment(\.panelPlacement) private var placement
-
-    @ViewBuilder
-    private func addBar(_ layer: Layer) -> some View {
-        #if os(macOS)
-        if placement == .inspector {
-            InspectorAddBar {
-                AddFilterMenu(state: state) {
-                    Label("LayerFilters.Add", systemImage: "plus")
-                }
-                .accessibilityIdentifier("addFilter")
-            } moreItems: {
-                filterActions(layer)
-            }
-        } else {
-            standardAddBar(layer)
-        }
-        #else
-        standardAddBar(layer)
-        #endif
-    }
-
-    private func standardAddBar(_ layer: Layer) -> some View {
-        HStack(spacing: 10) {
+        .panelMenus(moreIdentifier: "filtersMore") {
             AddFilterMenu(state: state) {
                 Label("LayerFilters.Add", systemImage: "plus")
-                    .font(.system(size: 15, weight: .medium))
-                    .padding(.horizontal, 14)
-                    .frame(height: 40)
-                    .contentShape(.capsule)
             }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .capsule)
             .accessibilityIdentifier("addFilter")
-            Spacer()
-            GlassGroup {
-                GlassMenuButton(symbol: "ellipsis", label: "Layers.More") {
-                    filterActions(layer)
-                }
-                .accessibilityIdentifier("filtersMore")
-            }
+        } more: {
+            filterActions(layer)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 4)
     }
 
     @ViewBuilder

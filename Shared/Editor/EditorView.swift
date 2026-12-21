@@ -92,10 +92,15 @@ struct EditorView<Actions: View>: View {
             .animation(.snappy(duration: 0.3), value: state.missingLinkNames + state.missingMapNames)
             .modifier(InspectorPresentation(isEnabled: !isCompact, isPresented: $state.isInspectorPresented) {
                 let panel = state.presentedPanel ?? .layers
-                EditorPanelContent(panel: panel, state: state, history: history)
-                    .environment(\.panelPlacement, .inspector)
-                    .environment(\.panelTitle, panel.title)
-                    .inspectorColumnWidth(min: 300, ideal: 340, max: 420)
+                InspectorNavigation(
+                    content: EditorPanelContent(panel: panel, state: state, history: history)
+                        .navigationTitle(panel.title)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .environment(\.panelPlacement, .inspector)
+                )
+                .id(panel)
+                .ignoresSafeArea()
+                .inspectorColumnWidth(min: 300, ideal: 340, max: 420)
             })
             .sheet(item: Binding(
                 get: { isCompact ? state.presentedPanel : nil },
@@ -365,6 +370,24 @@ private struct ScreenshotFocus: ViewModifier {
     }
 }
 #endif
+
+/// A navigation bar for the inspector alone: a `NavigationStack` there takes
+/// the document's toolbar away.
+private struct InspectorNavigation<Content: View>: UIViewControllerRepresentable {
+    let content: Content
+
+    func makeUIViewController(context: Context) -> UINavigationController {
+        let host = UIHostingController(rootView: content)
+        host.view.backgroundColor = .clear
+        let navigation = UINavigationController(rootViewController: host)
+        navigation.view.backgroundColor = .clear
+        return navigation
+    }
+
+    func updateUIViewController(_ navigation: UINavigationController, context: Context) {
+        (navigation.viewControllers.first as? UIHostingController<Content>)?.rootView = content
+    }
+}
 
 /// The inspector beside the canvas, only where there is room for one. On
 /// iPhone the panels are sheets, and an inspector there — even a closed one —
