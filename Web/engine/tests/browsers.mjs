@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { chromium, firefox, webkit } from "playwright";
@@ -100,12 +100,14 @@ try {
       const image = await page.evaluate(async () => {
         const { payload } = await easel.engine.call("export", { doc: easel.doc, format: "png", snapshot: true });
         await easel.edit("layers", { action: "recordAction" });
+        await easel.edit("stroke", { kind: "paint", points: [20, 10, 1, 20, 60, 1], symmetry: "vertical",
+          size: 12, color: [1, 0, 0, 1] });
         await easel.edit("update", { id: easel.selected, opacity: 0.5 });
         await easel.edit("layers", { action: "stopAction" });
         delete window.batchBytes;
         return [...new Uint8Array(payload)];
       });
-      assert.equal(await page.evaluate(() => easel.info.actionSteps), 1);
+      assert.equal(await page.evaluate(() => easel.info.actionSteps), 2);
       const chooser = page.waitForEvent("filechooser", { timeout: 10000 });
       await page.evaluate(() => easel.actionFiles());
       await (await chooser).setFiles(["One.png", "Two.png"].map(name => ({ name, mimeType: "image/png", buffer: Buffer.from(image) })));
@@ -115,7 +117,26 @@ try {
         delete window.showSaveFilePicker;
         return ["1-One.png", "2-Two.png"].map(name => text.includes(name));
       }), [true, true]);
+      const batch = Buffer.from(await page.evaluate(() => [...window.batchBytes]));
+      for (const name of ["1-One.png", "2-Two.png"]) {
+        const png = execFileSync("python3", ["-c",
+          "import io,sys,zipfile;sys.stdout.buffer.write(zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())).read(sys.argv[1]))",
+          name], { input: batch });
+        const pixels = await page.evaluate(async bytes => {
+          const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: "image/png" }));
+          const canvas = document.createElement("canvas");
+          canvas.width = bitmap.width;
+          canvas.height = bitmap.height;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(bitmap, 0, 0);
+          bitmap.close();
+          return [20, 80, 140].map(x => [...ctx.getImageData(x, 30, 1, 1).data]);
+        }, [...png]);
+        assert.deepEqual(pixels.map(p => p.slice(0, 3)), [[255, 0, 0], [255, 255, 255], [255, 0, 0]]);
+        assert.ok(pixels.every(p => Math.abs(p[3] - 128) <= 1));
+      }
       await page.evaluate(async () => {
+        await easel.perform("undo");
         await easel.perform("undo");
         await easel.perform("undo");
       });
