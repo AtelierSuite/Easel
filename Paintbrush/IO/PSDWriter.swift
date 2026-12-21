@@ -5,10 +5,7 @@ import Foundation
 /// with its name, opacity, blend mode, clipping, visibility and mask, groups
 /// as layer folders, and the flattened picture for apps that read only that.
 ///
-/// Adjustments Photoshop has, layer styles and smart objects are written as
-/// Photoshop's own, beside the pixels they show. Text, vectors and filters
-/// are written as those pixels only, so the file looks the same in
-/// Photoshop; they are not editable there.
+/// Supported adjustments, solid paths, effects and smart filters keep their editable records.
 package enum PSDWriter {
     /// `large` writes a `.psb`, whose lengths and row counts run longer.
     package static func data(for composition: Composition, large: Bool = false) throws -> Data {
@@ -264,6 +261,7 @@ package enum PSDWriter {
             : original?.adjustmentBlocks(for: layer).map { (blocks: raw($0), opacity: 1.0) }
             ?? layer.adjustment.flatMap(PSDAdjustments.blocks(for:))
         var blocks = adjustment?.blocks ?? []
+        if let shape = PSDVectorMask.shape(layer, canvas: canvasSize) { blocks += shape }
         // Styles go as Photoshop's own effects, so the pixels go without them.
         // Photoshop keeps one of a kind, as Easel does when it draws.
         let tile = layer.effects.first { $0.kind == .patternOverlay }.flatMap { PSDPatterns.tile(for: $0, swatches: swatches) }
@@ -289,6 +287,14 @@ package enum PSDWriter {
             : PSDSmartFilters.style(for: layer.filters, placement: .init(layer.transform, size: layer.image.size),
                                     maskEnabled: layer.filterMask?.isEnabled ?? false)
         var linkedFile: [UInt8]?
+        var contentsToEmbed = layer.smartObject?.contents
+        if contentsToEmbed == nil, smartFilters != nil, adjustment == nil, layer.missingLink == nil {
+            let size = layer.image.size
+            var base = Layer(name: layer.name, image: layer.image, canvasSize: size)
+            base.vector = layer.vector
+            base.text = layer.text
+            contentsToEmbed = Composition(size: size, layers: [base])
+        }
         if adjustment == nil, let kept = original?.smartObjectBlocks(for: layer) {
             blocks += raw(kept.blocks)
             if let entry = kept.entry.map({ [UInt8]($0) }) {
@@ -299,8 +305,8 @@ package enum PSDWriter {
                 // Files kept in the document, or only linked to.
                 if entry.starts(with: Array("liFE".utf8)) { linkedFile = file.data } else { embeddedFile = file.data }
             }
-        } else if adjustment == nil, let smart = layer.smartObject, layer.filters.isEmpty || smartFilters != nil,
-           let contents = try? data(for: smart.contents) {
+        } else if adjustment == nil, let embedded = contentsToEmbed, layer.filters.isEmpty || smartFilters != nil,
+           let contents = try? data(for: embedded) {
             let id = layer.id.uuidString.lowercased()
             blocks += PSDSmartObjects.blocks(for: layer, id: id, filters: smartFilters)
             embeddedFile = PSDSmartObjects.embeddedFile(id: id, name: "\(layer.name).psd", data: [UInt8](contents))

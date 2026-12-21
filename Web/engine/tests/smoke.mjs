@@ -761,6 +761,22 @@ await test("multi-layer placement is one undo step and respects locks", () => {
   call({ op: "close", doc });
 });
 
+await test("Photoshop exports solid shape nodes and converts supported filters to smart filters", () => {
+  const { doc, rows } = call({ op: "new", width: 40, height: 40 }).response;
+  const path = { closed: true, fill: [1, 0, 0, 1], stroke: null, strokeWidth: 0,
+    nodes: [[5,5],[32,5],[32,32],[5,32]].map(([x,y]) => ({ x, y, in: null, out: null, smooth: false })) };
+  call({ op: "vector", doc, action: "add", paths: [path] });
+  call({ op: "layers", doc, layer: rows[0].id, action: "style", kind: "blur" });
+  const file = call({ op: "export", doc, format: "psd" }).payload;
+  for (const key of ["SoCo", "vmsk", "SoLd"]) assert.ok(Buffer.from(file).includes(Buffer.from(key)), key);
+  const copy = call({ op: "open", name: "shape.psd" }, file).response;
+  const shape = copy.rows.find(r => r.type === "vector");
+  assert.equal(call({ op: "paths", doc: copy.doc, layer: shape.id }).response.paths[0].nodes.length, 4);
+  assert.ok(copy.rows.some(r => r.type === "smart"));
+  near(pixel(call({ op: "render", doc: copy.doc }).payload, 40, 20, 20), [255,0,0,255]);
+  for (const id of [doc, copy.doc]) call({ op: "close", doc: id });
+});
+
 for (const path of process.argv.slice(2)) {
   await test(`opens ${basename(path)}`, async () => {
     const bytes = new Uint8Array(await readFile(path));

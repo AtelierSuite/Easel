@@ -428,7 +428,17 @@ package enum PSDReader {
                 blendMode: blendMode(record.blendKey),
                 isVisible: !record.isHidden
             )
-            layer.mask = userMask(record, planes: planes, frame: record, canvas: canvas)
+            if format.depth == 8, format.mode == .rgb, record.mask == nil, record.realMask == nil,
+               record.blocks["SoLd"] == nil, record.blocks["SoLE"] == nil,
+               let color = record.blocks["SoCo"].flatMap(solidColor), let mask = record.blocks["vmsk"],
+               let path = PSDVectorMask.solidPath(mask, color: color, canvas: canvas) {
+                let shape = Layer.vector([path], name: layer.name)
+                layer.vector = shape.vector
+                layer.image = shape.image
+                layer.transform = shape.transform
+            } else {
+                layer.mask = userMask(record, planes: planes, frame: record, canvas: canvas)
+            }
             layer.groupID = open.last
             layer.isClipped = record.isClipped
             layer.fillOpacity = Double(record.fillOpacity) / 255
