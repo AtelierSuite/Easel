@@ -365,7 +365,7 @@ public sealed partial class MainWindow
             exportScale = scale.Value;
             background = matte;
         }
-        var extension = format switch { "jpeg" => ".jpg", _ => "." + format };
+        var extension = format switch { "assets" => ".zip", "jpeg" => ".jpg", _ => "." + format };
         var key = ExportFormats.First(f => f.Format == format).Key;
         var picker = Initialize(new FileSavePicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary, SuggestedFileName = documentName });
         picker.FileTypeChoices.Add(Loc.T(key), [extension]);
@@ -394,7 +394,7 @@ public sealed partial class MainWindow
         try
         {
             bool original = string.Equals(path, documentPath, StringComparison.OrdinalIgnoreCase);
-            if (format == "pxd" && original) { await Alert(Loc.T("Web.Losses.Message")); return false; }
+            if (format is "pxd" or "assets" && original) { await Alert(Loc.T("Web.Losses.Message")); return false; }
             var losses = info.GetProperty("losses").EnumerateArray().Select(x => x.GetString()).ToList();
             if (info.GetProperty("hasSmartObjects").GetBoolean()) losses.Add(Loc.T("SmartObject.Badge"));
             if (format is "psd" or "psb" && losses.Count > 0)

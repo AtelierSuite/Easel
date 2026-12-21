@@ -43,3 +43,26 @@ extension Composition {
         }
     }
 }
+
+extension Composition {
+    package func assetArchive() throws -> Data {
+        let boards = artboards.isEmpty ? [Artboard(name: "Canvas", rect: canvasRect)] : artboards
+        var entries: [ZipArchive.Entry] = []
+        for (index, board) in boards.enumerated() {
+            let rect = board.rect.integral
+            guard !rect.isEmpty, canvasRect.contains(rect), rect.width <= Double(Bitmap.maximumDimension),
+                  rect.height <= Double(Bitmap.maximumDimension) else { throw ImageCodec.Failure.unwritable }
+            let clean = board.name.components(separatedBy: CharacterSet(charactersIn: "/:\\?%*|\"<>").union(.controlCharacters)).joined(separator: "-")
+            let stem = "\(index + 1)-" + String(clean.unicodeScalars.prefix(48))
+            let image = render(board)
+            let side = max(image.width, image.height)
+            for percent in [100, 50, 25] {
+                let target = max(1, (side * percent + 50) / 100)
+                let scaled = target < side ? Bitmap.scaled(image, toFit: target) : image
+                guard let scaled else { throw ImageCodec.Failure.unwritable }
+                entries.append(.init(name: "\(stem)@\(percent)%.png", contents: try ImageCodec.encode(scaled, as: .png)))
+            }
+        }
+        return ZipArchive.archive(entries)
+    }
+}

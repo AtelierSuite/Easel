@@ -727,6 +727,19 @@ await test("a native copy retains the original 16-bit grayscale Photoshop bytes"
   call({ op: "close", doc });
 });
 
+await test("artboards export at three sizes with safe distinct filenames", () => {
+  const { doc } = call({ op: "new", width: 32, height: 24 }).response;
+  call({ op: "select", doc, shape: "rectangle", rect: [2, 2, 16, 12] });
+  for (let i = 0; i < 2; ++i) {
+    const board = call({ op: "layers", doc, action: "board" }).response.boards.at(-1);
+    call({ op: "layers", doc, action: "manage", id: board.id, name: "../a:b" });
+  }
+  const input = call({ op: "export", doc, format: "assets", snapshot: true }).payload;
+  const sizes = execFileSync("python3", ["-c", "import sys,io,zipfile,struct,json;z=zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()));assert len(set(z.namelist()))==6 and all('/' not in n for n in z.namelist());print(json.dumps([struct.unpack('>II',z.read(n)[16:24]) for n in z.namelist()]))"], { input });
+  assert.deepEqual(JSON.parse(sizes), [[16,12],[8,6],[4,3],[16,12],[8,6],[4,3]]);
+  call({ op: "close", doc });
+});
+
 for (const path of process.argv.slice(2)) {
   await test(`opens ${basename(path)}`, async () => {
     const bytes = new Uint8Array(await readFile(path));

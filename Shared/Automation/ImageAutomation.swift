@@ -74,6 +74,8 @@ enum ImageAutomation {
         switch format {
         case .png, .jpeg, .heic:
             return try ImageCodec.encode(image, as: format.contentType, quality: quality)
+        case .assets:
+            return try Composition(image: image, name: String(localized: "Layer.DefaultName.Background")).assetArchive()
         case .psd, .easel:
             return try PSDWriter.data(for: Composition(image: image, name: String(localized: "Layer.DefaultName.Background")))
         case .svg:
