@@ -297,7 +297,9 @@ package enum PSDWriter {
             : original?.adjustmentBlocks(for: layer).map { (blocks: raw($0), opacity: 1.0) }
             ?? layer.adjustment.flatMap(PSDAdjustments.blocks(for:))
         var blocks = adjustment?.blocks ?? []
-        if let shape = PSDVectorMask.shape(layer, canvas: canvasSize) { blocks += shape }
+        let preserved = original?.blocks(for: layer) ?? []
+        if !preserved.contains(where: { $0.key == "vmsk" || $0.key == "vsms" }),
+           let shape = PSDVectorMask.shape(layer, canvas: canvasSize) { blocks += shape }
         // Styles go as Photoshop's own effects, so the pixels go without them.
         // Photoshop keeps one of a kind, as Easel does when it draws.
         let tile = layer.effects.first { $0.kind == .patternOverlay }.flatMap { PSDPatterns.tile(for: $0, swatches: swatches) }
@@ -432,7 +434,6 @@ package enum PSDWriter {
 
         if layer.isLocked { blocks.append(("lspf", PSDDocumentInfo.lockBlock)) }
         blocks += extraBlocks
-        let preserved = original?.blocks(for: layer) ?? []
         if !preserved.contains(where: { $0.key == "TySh" }), let type = PSDText.block(for: layer) {
             blocks.append(("TySh", type))
         }

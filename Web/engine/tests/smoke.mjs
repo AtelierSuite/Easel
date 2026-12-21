@@ -1504,6 +1504,34 @@ await test("multi-layer placement is one undo step and respects locks", () => {
   call({ op: "close", doc });
 });
 
+await test("Photoshop gradient layers keep editable paths and transparency after a second save", () => {
+  const { doc } = call({ op: "new", width: 48, height: 48, fill: [0, 0, 0, 0] }).response;
+  const path = { closed: true, fill: [1, 0, 0, 1], stroke: null, strokeWidth: 0,
+    nodes: [[5,5],[43,5],[43,43],[5,43]].map(([x,y]) => ({ x, y, in: null, out: null, smooth: false })) };
+  const layer = call({ op: "vector", doc, action: "add", paths: [path] }).response.added;
+  function roundTrip(id, format, gradient, angle) {
+    const file = call({ op: "export", doc: id, format, snapshot: true }).payload;
+    assert.ok(Buffer.from(file).includes(Buffer.from("GdFl")));
+    const copy = call({ op: "open", name: "shape." + format }, file).response;
+    const shape = copy.rows.find(r => r.type === "vector");
+    const restored = call({ op: "paths", doc: copy.doc, layer: shape.id }).response.paths[0];
+    assert.equal(restored.nodes.length, 4);
+    assert.equal(restored.gradient.kind, gradient);
+    assert.equal(restored.gradient.angle, angle);
+    assert.deepEqual(restored.gradient.stops[1], { location: 0.25, color: [0, 1, 0, 0.5] });
+    return { doc: copy.doc, layer: shape.id };
+  }
+  for (const gradient of ["linear", "angular", "reflected", "radial", "diamond"]) {
+    const stops = [0, 1, 0, 0, 1, 0.25, 0, 1, 0, 0.5, 1, 0, 0, 1, 1];
+    call({ op: "vector", doc, action: "style", layer, gradient, angle: -30, stops });
+    const first = roundTrip(doc, "psd", gradient, -30);
+    call({ op: "vector", ...first, action: "style", angle: 15 });
+    const second = roundTrip(first.doc, "psb", gradient, 15);
+    for (const id of [first.doc, second.doc]) call({ op: "close", doc: id });
+  }
+  call({ op: "close", doc });
+});
+
 await test("Photoshop exports solid shape nodes and converts supported filters to smart filters", () => {
   const { doc, rows } = call({ op: "new", width: 40, height: 40 }).response;
   const path = { closed: true, fill: [1, 0, 0, 1], stroke: null, strokeWidth: 0,

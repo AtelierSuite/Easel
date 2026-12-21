@@ -6,10 +6,19 @@ import Foundation
 package enum PSDVectorMask {
     package static func shape(_ layer: Layer, canvas: CGSize) -> [(key: String, data: [UInt8])]? {
         guard let paths = layer.vector?.paths, paths.count == 1, let path = paths.first,
-              path.isClosed, path.nodes.count >= 3, path.nodes.count <= 65535,
-              path.extraContours == nil, path.stroke == nil, path.fillGradient == nil, path.fillPattern == nil,
-              path.paints == nil, path.text == nil, let color = path.fill, color.alpha == 1,
+              path.isClosed, path.stroke == nil, path.fillPattern == nil,
+              path.paints == nil, path.text == nil, let color = path.fill,
               layer.filters.isEmpty, layer.mask == nil, layer.effects.isEmpty else { return nil }
+        let fill: (String, [UInt8])
+        if let gradient = path.fillGradient {
+            guard layer.transform.rotation == 0, layer.transform.scaleX > 0,
+                  layer.transform.scaleX == layer.transform.scaleY,
+                  let data = gradientBlock(gradient, angle: path.gradientAngle ?? 0) else { return nil }
+            fill = ("GdFl", data)
+        } else {
+            guard color.alpha == 1 else { return nil }
+            fill = ("SoCo", PSDDescriptor(classID: "null", items: [("Clr ", .rgb(color))]).versionedBytes)
+        }
         var mask = PSDBinaryWriter()
         mask.uint32(3)
         mask.uint32(0)
@@ -17,23 +26,118 @@ package enum PSDVectorMask {
         mask.zeros(24)
         mask.uint16(8)
         mask.zeros(24)
-        mask.uint16(0)
-        mask.uint16(path.nodes.count)
-        mask.uint16(1)
-        mask.zeros(20)
         let transform = layer.affineTransform
-        for node in path.nodes {
-            mask.uint16(node.isSmooth ? 1 : 2)
-            for point in [node.controlIn ?? node.point, node.point, node.controlOut ?? node.point] {
-                let p = point.applying(transform)
-                for value in [p.y / canvas.height, p.x / canvas.width] {
-                    guard value.isFinite, abs(value) < 127 else { return nil }
-                    mask.int32(Int((value * 16_777_216).rounded()))
+        let contours = [path.nodes] + (path.extraContours ?? [])
+        guard contours.count <= 1024 else { return nil }
+        for (index, nodes) in contours.enumerated() {
+            guard (3...65535).contains(nodes.count) else { return nil }
+            mask.uint16(0)
+            mask.uint16(nodes.count)
+            mask.uint16(index == 0 ? 1 : 0)
+            mask.zeros(20)
+            for node in nodes {
+                mask.uint16(node.isSmooth ? 1 : 2)
+                for point in [node.controlIn ?? node.point, node.point, node.controlOut ?? node.point] {
+                    let p = point.applying(transform)
+                    for value in [p.y / canvas.height, p.x / canvas.width] {
+                        guard value.isFinite, abs(value) < 127 else { return nil }
+                        mask.int32(Int((value * 16_777_216).rounded()))
+                    }
                 }
             }
         }
-        let fill = PSDDescriptor(classID: "null", items: [("Clr ", .rgb(color))])
-        return [("SoCo", fill.versionedBytes), ("vmsk", mask.data)]
+        return [fill, ("vmsk", mask.data)]
+    }
+
+    private static let kinds: [PaintGradient.Kind: String] = [
+        .linear: "Lnr ", .radial: "Rdl ", .reflected: "Rflc", .angular: "Angl", .diamond: "Dmnd"
+    ]
+
+    private static func gradientBlock(_ gradient: PaintGradient, angle: Double) -> [UInt8]? {
+        guard let kind = kinds[gradient.kind], angle.isFinite, gradient.stops.count <= 4097 else { return nil }
+        var colors: [PSDDescriptor.Value] = [], alphas: [PSDDescriptor.Value] = []
+        var previous = -1
+        for stop in gradient.sortedStops {
+            guard (0...1).contains(stop.location), (0...1).contains(stop.color.alpha) else { return nil }
+            let location = Int((stop.location * 4096).rounded())
+            guard location > previous else { return nil }
+            previous = location
+            let position: [(key: String, value: PSDDescriptor.Value)] = [
+                ("Lctn", .integer(Int32(location))), ("Mdpn", .integer(50))
+            ]
+            colors.append(.descriptor(PSDDescriptor(classID: "Clrt", items: position + [
+                ("Clr ", .rgb(stop.color)), ("Type", .enumerated(type: "Clry", value: "UsrS"))
+            ])))
+            alphas.append(.descriptor(PSDDescriptor(classID: "TrnS", items: position + [
+                ("Opct", .unit("#Prc", stop.color.alpha * 100))
+            ])))
+        }
+        let ramp = PSDDescriptor(classID: "Grdn", name: "Gradient", items: [
+            ("Nm  ", .text("Easel")), ("GrdF", .enumerated(type: "GrdF", value: "CstS")),
+            ("Intr", .double(4096)), ("Clrs", .list(colors)), ("Trns", .list(alphas))
+        ])
+        return PSDDescriptor(classID: "null", items: [
+            ("Grad", .descriptor(ramp)), ("Type", .enumerated(type: "GrdT", value: kind)),
+            ("Angl", .unit("#Ang", angle)), ("Scl ", .unit("#Prc", 100)),
+            ("Algn", .bool(true)), ("Rvrs", .bool(false)), ("Dthr", .bool(false))
+        ]).versionedBytes
+    }
+
+    package static func gradientPath(_ block: [UInt8], mask: [UInt8], canvas: CGSize) -> VectorPath? {
+        var reader = BigEndianReader(bytes: block)
+        guard (try? reader.uint32()) == 16, let settings = try? PSDDescriptor.read(&reader),
+              settings["Algn"]?.bool != false, (settings["Scl "]?.number ?? 100) == 100,
+              (settings["Ofst"]?.descriptor?["Hrzn"]?.number ?? 0) == 0,
+              (settings["Ofst"]?.descriptor?["Vrtc"]?.number ?? 0) == 0,
+              let kind = kinds.first(where: { $0.value == (settings["Type"]?.enumValue ?? "Lnr ") })?.key,
+              let ramp = settings["Grad"]?.descriptor, ramp["GrdF"]?.enumValue != "ClNs",
+              let colors = ramp["Clrs"]?.list, (2...4097).contains(colors.count) else { return nil }
+        let angle = settings["Angl"]?.number ?? 90
+        let alphas = ramp["Trns"]?.list ?? []
+        guard angle.isFinite, alphas.count <= 4097 else { return nil }
+        var opacity: [Int: Double] = [:]
+        for entry in alphas {
+            guard let stop = entry.descriptor, let value = stop["Opct"]?.number, (0...100).contains(value),
+                  let position = stop["Lctn"]?.number.flatMap(Int.init(exactly:)), (0...4096).contains(position),
+                  (stop["Mdpn"]?.number ?? 50) == 50, opacity[position] == nil else { return nil }
+            opacity[position] = value / 100
+        }
+        var rgb: [Int: RGBAColor] = [:]
+        for entry in colors {
+            guard let stop = entry.descriptor, let color = stop["Clr "]?.color,
+                  (stop["Type"]?.enumValue ?? "UsrS") == "UsrS",
+                  let position = stop["Lctn"]?.number.flatMap(Int.init(exactly:)), (0...4096).contains(position),
+                  (stop["Mdpn"]?.number ?? 50) == 50, rgb[position] == nil else { return nil }
+            rgb[position] = color
+        }
+        let locations = Set(rgb.keys).union(opacity.keys).sorted()
+        guard locations.count <= 4097 else { return nil }
+        let reversed = settings["Rvrs"]?.bool == true
+        let colorKeys = rgb.keys.sorted(), alphaKeys = opacity.keys.sorted()
+        var ci = 0, ai = 0
+        func blend(_ keys: [Int], _ i: inout Int, _ x: Int) -> (Int, Int, Double) {
+            while i + 1 < keys.count, keys[i + 1] <= x { i += 1 }
+            let a = keys[i], b = keys[min(i + 1, keys.count - 1)]
+            return (a, b, Double(max(0, x - a)) / Double(max(1, b - a)))
+        }
+        var stops: [PaintGradient.Stop] = []
+        for x in locations {
+            let (a, b, t) = blend(colorKeys, &ci, x)
+            guard let lo = rgb[a], let hi = rgb[b] else { return nil }
+            var color = RGBAColor(red: lo.red + t * (hi.red - lo.red), green: lo.green + t * (hi.green - lo.green),
+                                  blue: lo.blue + t * (hi.blue - lo.blue))
+            if !alphaKeys.isEmpty {
+                let (l, r, u) = blend(alphaKeys, &ai, x)
+                guard let left = opacity[l], let right = opacity[r] else { return nil }
+                color.alpha = left + u * (right - left)
+            }
+            stops.append(.init(location: Double(reversed ? 4096 - x : x) / 4096, color: color))
+        }
+        if reversed { stops.reverse() }
+        guard let first = stops.first, var path = solidPath(mask, color: first.color, canvas: canvas) else { return nil }
+        path.fillGradient = PaintGradient(kind: kind, stops: stops)
+        path.gradientAngle = angle
+        return path
     }
 
     package static func solidPath(_ block: [UInt8], color: RGBAColor, canvas: CGSize) -> VectorPath? {
@@ -41,6 +145,7 @@ package enum PSDVectorMask {
         guard (try? reader.uint32()) == 3, (try? reader.uint32()) == 0 else { return nil }
         var count = 0
         var nodes: [VectorNode] = []
+        var contours: [[VectorNode]] = []
         func point() throws -> CGPoint {
             let y = Double(try reader.int32()) * canvas.height / 16_777_216
             let x = Double(try reader.int32()) * canvas.width / 16_777_216
@@ -54,8 +159,10 @@ package enum PSDVectorMask {
                 guard (try? reader.uint16()) == 0 else { return nil }
                 try? reader.skip(22)
             case 0:
-                guard count == 0, let length = try? reader.uint16(), length >= 3,
-                      (try? reader.uint16()) == 1 else { return nil }
+                guard count == nodes.count, contours.count < 1023, let length = try? reader.uint16(), length >= 3,
+                      let operation = try? reader.int16(), count == 0 ? operation == 1 : (operation == 0 || operation == -1)
+                else { return nil }
+                if count > 0 { contours.append(nodes); nodes = [] }
                 count = Int(length)
                 try? reader.skip(20)
             case 1, 2:
@@ -66,7 +173,9 @@ package enum PSDVectorMask {
             }
         }
         guard count >= 3, nodes.count == count, reader.remaining == 0 else { return nil }
-        let path = VectorPath(nodes: nodes, isClosed: true, fill: color, strokeWidth: 0)
+        contours.append(nodes)
+        let path = VectorPath(nodes: contours[0], isClosed: true,
+                              extraContours: contours.count > 1 ? Array(contours.dropFirst()) : nil, fill: color, strokeWidth: 0)
         guard path.bounds.width <= Double(Bitmap.maximumDimension), path.bounds.height <= Double(Bitmap.maximumDimension) else { return nil }
         return path
     }

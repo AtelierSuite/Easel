@@ -7,6 +7,34 @@ import Testing
 
 @Suite("Saving Photoshop documents")
 struct PSDWriterTests {
+    @Test(arguments: PaintGradient.Kind.allCases, [false, true])
+    func editableCompoundGradient(kind: PaintGradient.Kind, large: Bool) throws {
+        func square(_ min: Double, _ max: Double) -> [VectorNode] {
+            [(min, min), (max, min), (max, max), (min, max)].map { VectorNode(point: CGPoint(x: $0.0, y: $0.1)) }
+        }
+        let middle = RGBAColor(red: 1, green: 0, blue: 0, alpha: 0.5)
+        let gradient = PaintGradient(kind: kind, stops: [
+            .init(location: 0, color: .black), .init(location: 0.25, color: middle), .init(location: 1, color: .white)
+        ])
+        let path = VectorPath(nodes: square(4, 60), isClosed: true, extraContours: [square(20, 44)], fill: .black,
+                              fillGradient: gradient, gradientAngle: 32, strokeWidth: 0)
+        let original = Composition(size: CGSize(width: 64, height: 64), layers: [.vector([path], name: "Ring")])
+        let file = try PSDWriter.data(for: original, large: large)
+        let copy = try PSDReader.composition(from: file)
+        var shape = try #require(copy.layers.first?.vector)
+        #expect(shape.paths.first?.extraContours?.first?.count == 4)
+        #expect(shape.paths.first?.fillGradient == gradient)
+        #expect(shape.paths.first?.gradientAngle == 32)
+        let bytes = try #require(Bitmap.pixels(of: CompositionRenderer.render(copy))).bytes
+        #expect(bytes[(32 * 64 + 32) * 4 + 3] == 0)
+        #expect(bytes[(8 * 64 + 8) * 4 + 3] > 100)
+        shape.paths[0].gradientAngle = -12
+        var changed = copy
+        changed.layers[0].setVector(shape)
+        let updated = try PSDReader.composition(from: PSDWriter.data(for: changed, large: large))
+        #expect(updated.layers.first?.vector?.paths.first?.gradientAngle == -12)
+    }
+
     private let size = CGSize(width: 20, height: 10)
 
     @Test(arguments: [16, 32], [false, true])

@@ -448,10 +448,18 @@ package enum PSDReader {
                 blendMode: blendMode(record.blendKey),
                 isVisible: !record.isHidden
             )
-            if format.depth == 8, format.mode == .rgb, record.mask == nil, record.realMask == nil,
-               record.blocks["SoLd"] == nil, record.blocks["SoLE"] == nil,
-               let color = record.blocks["SoCo"].flatMap(solidColor), let mask = record.blocks["vmsk"],
-               let path = PSDVectorMask.solidPath(mask, color: color, canvas: canvas) {
+            func editableShape() -> VectorPath? {
+                guard format.depth == 8, format.mode == .rgb, record.mask == nil, record.realMask == nil,
+                      record.blocks["SoLd"] == nil, record.blocks["SoLE"] == nil,
+                      !record.extras.blocks.contains(where: { $0.key == "vstk" || $0.key == "vscg" }),
+                      let mask = record.blocks["vmsk"] ?? record.blocks["vsms"] else { return nil }
+                if let gradient = record.blocks["GdFl"] {
+                    return PSDVectorMask.gradientPath(gradient, mask: mask, canvas: canvas)
+                }
+                guard let color = record.blocks["SoCo"].flatMap(solidColor) else { return nil }
+                return PSDVectorMask.solidPath(mask, color: color, canvas: canvas)
+            }
+            if let path = editableShape() {
                 let shape = Layer.vector([path], name: layer.name)
                 layer.vector = shape.vector
                 layer.image = shape.image
