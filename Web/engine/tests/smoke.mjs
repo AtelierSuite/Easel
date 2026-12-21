@@ -617,6 +617,34 @@ await test("Pixelmator single-style text stays editable", () => {
   assert.equal(copy.rows.find(item => item.type === "text").text.string, "東京 🌸");
 });
 
+await test("Pixelmator text retains mixed styles through a second edit and a longer UTF-16 range", () => {
+  const database = execFileSync("python3", [web + "engine/tests/pxd.py", "--text", "--styled"]);
+  const input = zip([{ path: "metadata.info", bytes: database }]);
+  const open = bytes => call({ op: "open", name: "title.pxd" }, bytes).response;
+  const title = picture => picture.rows.find(row => row.type === "text");
+  const save = doc => call({ op: "export", doc, format: "pxd", snapshot: true }).payload;
+  const first = open(input);
+  const id = title(first).id;
+  assert.equal(title(first).text.fontSize, 18);
+  const string = "A".repeat(130) + "🌸Z";
+  call({ op: "update", doc: first.doc, id, text: { string, fontSize: 23, bold: true, color: [1, 0.25, 0, 1] } });
+  call({ op: "layers", action: "textRun", doc: first.doc, layer: id, start: 130, length: 2,
+    size: 1.5, italic: true, color: [0, 1, 0, 0.75] });
+  const second = open(save(first.doc));
+  const text = title(second).text;
+  assert.equal(text.string, string);
+  assert.equal(text.bold, true);
+  assert.equal(text.fontSize, 23);
+  assert.deepEqual(text.color, [1, 0.25, 0, 1]);
+  assert.deepEqual(text.runs, [{ start: 130, length: 2, size: 1.5, italic: true, color: [0, 1, 0, 0.75] }]);
+  const revised = "東京" + string;
+  call({ op: "update", doc: second.doc, id: title(second).id, text: { string: revised } });
+  const third = open(save(second.doc));
+  assert.equal(title(third).text.string, revised);
+  assert.deepEqual(title(third).text.runs, [{ ...text.runs[0], start: 132 }]);
+  for (const { doc } of [first, second, third]) call({ op: "close", doc });
+});
+
 await test("Pixelmator paths stay editable after recolouring and moving a node", () => {
   const database = execFileSync("python3", [web + "engine/tests/pxd.py", "--shape"]);
   const bytes = zip([{ path: "metadata.info", bytes: database }]);

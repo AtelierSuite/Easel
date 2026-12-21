@@ -29,11 +29,19 @@ with tempfile.NamedTemporaryFile() as file:
     ])
     if "--text" in sys.argv:
         uid = plistlib.UID
+        objects = ["$null", {"NSString": uid(2), "$class": uid(3)},
+                   {"NS.string": "Caption", "$class": uid(4)},
+                   {"$classname": "NSMutableAttributedString"}, {"$classname": "NSMutableString"}]
+        if "--styled" in sys.argv:
+            objects[1]["NSAttributes"] = uid(5)
+            objects.extend([
+                {"NS.keys": [uid(6), uid(7), uid(8)], "NS.objects": [uid(9), uid(10), uid(11)], "$class": uid(12)},
+                "NSFont", "NSColor", "Other", {"NSSize": 18.0, "NSName": uid(13), "$class": uid(14)},
+                {"NSRGB": b"0.1 0.4 0.9\x00", "NSComponents": b"0.1 0.4 0.9 1", "$class": uid(15)},
+                "Caption", {"$classname": "NSDictionary"}, "Helvetica", {"$classname": "NSFont"}, {"$classname": "NSColor"},
+            ])
         archive = plistlib.dumps({
-            "$archiver": "NSKeyedArchiver", "$version": 100000, "$top": {"root": uid(1)},
-            "$objects": ["$null", {"NSString": uid(2), "$class": uid(3)},
-                         {"NS.string": "Caption", "$class": uid(4)},
-                         {"$classname": "NSMutableAttributedString"}, {"$classname": "NSMutableString"}],
+            "$archiver": "NSKeyedArchiver", "$version": 100000, "$top": {"root": uid(1)}, "$objects": objects,
         }, fmt=plistlib.FMT_BINARY)
         fields = {"stringNSCodingData": base64.b64encode(archive).decode()}
         db.execute("INSERT INTO document_layers VALUES (2, 'caption', NULL, 1, 2)")

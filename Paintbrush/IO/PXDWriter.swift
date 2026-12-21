@@ -676,7 +676,7 @@ private struct Patch {
         // else as a PNG picture.
         let image = plan.image.cgImage
         if let original = structure.texts[plan.identifier], let text = layer.text {
-            if let bytes = try original.updated(text.string, info: info) {
+            if let bytes = try original.updated(text, info: info) {
                 set(PXDText.key, bytes, rowID: rowID, old: info[PXDText.key])
             }
         } else if plan.isShape, let path = layer.vector?.paths.first {

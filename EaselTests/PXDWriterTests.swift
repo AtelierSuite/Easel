@@ -78,6 +78,53 @@ struct PXDWriterTests {
         let archive = try #require(Data(base64Encoded: fields["stringNSCodingData"] ?? ""))
         let decoded = try NSKeyedUnarchiver.unarchivedObject(ofClass: NSAttributedString.self, from: archive)
         #expect(decoded?.string == edited.string)
+        #expect(archive.range(of: Data("First".utf8)) == nil)
+        #expect(archive.range(of: Data("First".utf16.flatMap { [0, UInt8($0)] })) == nil)
+    }
+
+    @Test func attributedRunsKeepUnknownAttributesWhenTypingBeforeEmoji() throws {
+        let prefix = String(repeating: "A", count: 130)
+        let text = NSMutableAttributedString(string: prefix + "🌸Z")
+        let key = NSAttributedString.Key("Unrecognized")
+        text.addAttribute(key, value: "Keep", range: NSRange(location: 130, length: 2))
+        let data = try NSKeyedArchiver.archivedData(withRootObject: text, requiringSecureCoding: true)
+        let json = try JSONSerialization.data(withJSONObject: [
+            "version": 1, "versionSpecifiContainer": ["stringNSCodingData": data.base64EncodedString()],
+        ] as [String: Any])
+        let info = PXDFormat.Info(values: [PXDText.key: Array(json)])
+        let original = try #require(PXDText(info))
+        var edited = original.content
+        edited.setString("東京" + text.string)
+        let bytes = try #require(try original.updated(edited, info: info))
+        let root = try #require(try JSONSerialization.jsonObject(with: Data(bytes)) as? [String: Any])
+        let fields = try #require(root["versionSpecifiContainer"] as? [String: String])
+        let archive = try #require(Data(base64Encoded: fields["stringNSCodingData"] ?? ""))
+        let decoded = try #require(try NSKeyedUnarchiver.unarchivedObject(ofClass: NSAttributedString.self, from: archive))
+        #expect(decoded.string == edited.string)
+        var range = NSRange()
+        #expect(decoded.attribute(key, at: 132, effectiveRange: &range) as? String == "Keep")
+        #expect(range == NSRange(location: 132, length: 2))
+        #expect(decoded.attribute(key, at: 134, effectiveRange: nil) == nil)
+        edited.setString("")
+        let cleared = try #require(try original.updated(edited, info: info))
+        let reopened = try #require(PXDText(PXDFormat.Info(values: [PXDText.key: cleared])))
+        #expect(reopened.content.string.isEmpty)
+        #expect(reopened.content.runs == nil)
+    }
+
+    @Test func promotedAttributeArrayOpensInFoundation() throws {
+        let text = NSMutableAttributedString(string: "12345678", attributes: [NSAttributedString.Key("Label"): "Sample"])
+        let data = try NSKeyedArchiver.archivedData(withRootObject: text, requiringSecureCoding: true)
+        var graph = try #require(PXDKeyedArchive(data))
+        let id = try #require(graph.reference(1, "NSAttributes"))
+        let duplicate = try graph.copy(id)
+        let array = try graph.array([id, duplicate])
+        let range = try graph.copy(id)
+        try graph.data(Data([4, 0, 4, 1]), at: range, key: nil)
+        try graph.link(array, at: 1, key: "NSAttributes")
+        try graph.link(range, at: 1, key: "NSAttributeInfo")
+        let decoded = try #require(try NSKeyedUnarchiver.unarchivedObject(ofClass: NSAttributedString.self, from: graph.encoded()))
+        #expect(decoded.isEqual(to: text))
     }
 
     @Test func newShapeStaysEditableAndPreservesOtherRows() throws {

@@ -6,145 +6,277 @@ package struct PXDText {
     private static let container = "versionSpecifiContainer"
     private static let stringData = "stringNSCodingData"
     let content: TextContent
+    private let styles: [Style]
+    private let slots: [Int]
+    private let backing: Double
 
     private struct Archive {
         var root: Object
         var fields: Object
-        let binary: Data
-        var objects: [Any]
-        var index: Int
+        var graph: PXDKeyedArchive
+        let stringID: Int
+        let string: String
+        let attributes: Int?
+        let ranges: Int?
 
         init?(_ info: PXDFormat.Info) {
-            // Read only property-list values. Never instantiate classes named in a document.
             guard let bytes = info[key], bytes.count <= 4_000_000,
                   let root = try? JSONSerialization.jsonObject(with: Data(bytes)) as? Object,
                   root["version"] as? Int == 1, let fields = root[container] as? Object,
                   let encoded = fields[stringData] as? String, let data = Data(base64Encoded: encoded),
-                  data.starts(with: "bplist00".utf8),
-                  let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? Object,
-                  plist["$archiver"] as? String == "NSKeyedArchiver",
-                  let objects = plist["$objects"] as? [Any], (3...4096).contains(objects.count),
-                  let attributed = objects[1] as? Object, attributed["NSString"] != nil,
-                  attributed["NSAttributeInfo"] == nil else { return nil }
-            let indexes = objects.indices.filter { (objects[$0] as? Object)?["NS.string"] is String }
-            guard indexes.count == 1 else { return nil }
+                  let graph = PXDKeyedArchive(data), let id = graph.reference(1, "NSString"),
+                  let text = (graph.objects[id] as? Object)?["NS.string"] as? String ?? graph.objects[id] as? String,
+                  text.utf16.count <= 32768 else { return nil }
             self.root = root
             self.fields = fields
-            binary = data
-            self.objects = objects
-            index = indexes[0]
+            self.graph = graph
+            stringID = id
+            string = text
+            attributes = graph.reference(1, "NSAttributes")
+            ranges = graph.reference(1, "NSAttributeInfo")
         }
 
-        // Portable Foundation reads archived UIDs but cannot serialize them again.
-        private static func replacingString(_ original: String, with text: String, in bytes: [UInt8]) -> Data? {
-            let trailer = bytes.count - 32
-            guard trailer > 8 else { return nil }
-            func number(_ start: Int, _ width: Int) -> Int? {
-                guard start >= 0, (1...8).contains(width), start <= bytes.count - width else { return nil }
-                let n = bytes[start..<(start + width)].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
-                return Int(exactly: n)
+        func readStyles(backing: Double) -> ([Style], [Int])? {
+            let count = string.utf16.count
+            guard let ranges else {
+                guard let style = Style(graph, attributes, backing) else { return nil }
+                return ([style], Array(repeating: 0, count: count))
             }
-            let width = Int(bytes[trailer + 6])
-            guard (1...8).contains(width), let count = number(trailer + 8, 8), (1...65536).contains(count),
-                  let table = number(trailer + 24, 8), table == trailer - count * width, table > 8 else { return nil }
-            var offsets: [Int] = []
-            var match: Range<Int>?
-            let utf16: [UInt8] = original.utf16.flatMap { [UInt8($0 >> 8), UInt8(truncatingIfNeeded: $0)] }
-            let utf8 = Array(original.utf8)
-            for i in 0..<count {
-                guard let offset = number(table + width * i, width), (8..<table).contains(offset) else { return nil }
-                offsets.append(offset)
-                let type = bytes[offset] >> 4
-                guard type == 5 || type == 6 else { continue }
-                var length = Int(bytes[offset] & 15), start = offset + 1
-                if length == 15 {
-                    guard start < table, (0x10...0x13).contains(bytes[start]) else { return nil }
-                    let size = 1 << Int(bytes[start] & 15)
-                    guard let n = number(start + 1, size) else { return nil }
-                    length = n
-                    start += 1 + size
+            guard let attributes, let ids = graph.references(attributes, "NS.objects"),
+                  (1...512).contains(ids.count),
+                  let data = (graph.objects[ranges] as? Object)?["NS.data"] as? Data ?? graph.objects[ranges] as? Data,
+                  data.count <= 65536 else { return nil }
+            let styles = ids.compactMap { Style(graph, $0, backing) }
+            guard styles.count == ids.count else { return nil }
+            var position = data.startIndex
+            func next() -> Int? {
+                var value = 0
+                for shift in [0, 7, 14] {
+                    guard position < data.endIndex else { return nil }
+                    let byte = data[position]
+                    position += 1
+                    value |= Int(byte & 127) << shift
+                    if byte < 128 { return value }
                 }
-                let expected = type == 5 ? utf8 : utf16
-                guard length == (type == 5 ? utf8.count : utf16.count / 2), start <= table - expected.count,
-                      bytes[start..<(start + expected.count)].elementsEqual(expected) else { continue }
-                guard match == nil else { return nil }
-                match = offset..<(start + expected.count)
+                return nil
             }
-            guard let match else { return nil }
-            func big(_ n: Int, _ width: Int) -> [UInt8] {
-                (0..<width).reversed().map { UInt8(truncatingIfNeeded: UInt64(n) >> ($0 * 8)) }
+            var slots: [Int] = []
+            let units = Array(string.utf16)
+            while position < data.endIndex {
+                guard let length = next(), length > 0, length <= count - slots.count,
+                      let slot = next(), styles.indices.contains(slot) else { return nil }
+                slots += repeatElement(slot, count: length)
+                if slots.count < count, (0xdc00...0xdfff).contains(units[slots.count]) { return nil }
             }
-            let encoded: [UInt8] = text.utf16.flatMap { [UInt8($0 >> 8), UInt8(truncatingIfNeeded: $0)] }
-            let replacement = [UInt8(0x6f), 0x12] + big(encoded.count / 2, 4) + encoded
-            let delta = replacement.count - match.count
-            var output = Data(bytes[..<match.lowerBound])
-            output.append(contentsOf: replacement)
-            output.append(contentsOf: bytes[match.upperBound..<table])
-            let newTable = output.count
-            for offset in offsets {
-                guard !match.contains(offset) || offset == match.lowerBound else { return nil }
-                output.append(contentsOf: big(offset >= match.upperBound ? offset + delta : offset, 4))
-            }
-            output.append(contentsOf: bytes[trailer..<(trailer + 6)])
-            output.append(4)
-            output.append(contentsOf: bytes[(trailer + 7)..<(trailer + 24)])
-            output.append(contentsOf: big(newTable, 8))
-            return output
+            guard slots.count == count else { return nil }
+            return (styles, slots)
         }
 
-        mutating func updated(_ string: String) throws -> [UInt8] {
-            guard let original = (objects[index] as? Object)?["NS.string"] as? String,
-                  let bytes = Self.replacingString(original, with: string, in: Array(binary)) else {
-                throw PXDWriter.Failure.notPixelmator
-            }
-            fields[stringData] = bytes.base64EncodedString()
+        mutating func encoded() throws -> [UInt8] {
+            fields[stringData] = try graph.encoded().base64EncodedString()
             root[container] = fields
-            return Array(try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys]))
+            let data = try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys])
+            guard data.count <= 4_000_000 else { throw PXDWriter.Failure.notPixelmator }
+            return Array(data)
+        }
+    }
+
+    private struct Face: Hashable {
+        var family: String?
+        var bold = false
+        var italic = false
+        var size = 16.0
+        var color = RGBAColor.black
+
+        var name: String? {
+            guard let family, !family.isEmpty else { return nil }
+            let base = family == "Times New Roman" ? "TimesNewRomanPS" : family.replacingOccurrences(of: " ", with: "")
+            var style = bold ? "Bold" : ""
+            if italic { style += ["Helvetica", "Courier"].contains(base) ? "Oblique" : "Italic" }
+            if base == "Arial" || base == "TimesNewRomanPS" { return base + (style.isEmpty ? "" : "-" + style) + "MT" }
+            return style.isEmpty ? base : base + "-" + style
+        }
+
+        func difference(from base: Face) -> TextRun.Style {
+            var style = TextRun.Style()
+            if family != base.family { style.fontName = family }
+            if bold != base.bold { style.isBold = bold }
+            if italic != base.italic { style.isItalic = italic }
+            if size != base.size { style.sizeScale = size / base.size }
+            if color != base.color { style.color = color }
+            return style
+        }
+    }
+
+    private struct Style {
+        let id: Int?
+        var face = Face()
+        var values: [Int] = []
+        var fontIndex: Int?
+        var colorIndex: Int?
+        var nameID: Int?
+
+        init?(_ graph: PXDKeyedArchive, _ id: Int?, _ backing: Double) {
+            self.id = id
+            face.size *= backing
+            guard let id else { return }
+            guard let keys = graph.references(id, "NS.keys"), let ids = graph.references(id, "NS.objects"),
+                  keys.count == ids.count, ids.count <= 128 else { return nil }
+            values = ids
+            for i in keys.indices {
+                let entry = graph.objects[ids[i]] as? Object
+                switch graph.objects[keys[i]] as? String {
+                case "NSFont":
+                    guard let size = entry?["NSSize"] as? Double, (1...2048).contains(size * backing),
+                          let ref = graph.reference(ids[i], "NSName"), let font = graph.objects[ref] as? String,
+                          !font.isEmpty, font.utf8.count <= 512 else { return nil }
+                    fontIndex = i
+                    nameID = ref
+                    let family = font.components(separatedBy: "-").first
+                    if family == "ArialMT" { face.family = "Arial" }
+                    else if family == "TimesNewRomanPS" || family == "TimesNewRomanPSMT" { face.family = "Times New Roman" }
+                    else { face.family = family }
+                    face.bold = font.lowercased().contains("bold")
+                    face.italic = font.lowercased().contains("italic") || font.lowercased().contains("oblique")
+                    face.size = size * backing
+                case "NSColor":
+                    guard let rgb = entry?["NSRGB"] as? Data else { continue }
+                    let bytes = entry?["NSComponents"] as? Data ?? rgb
+                    let parts = String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self).split(separator: " ").compactMap { Double($0) }
+                    guard (3...4).contains(parts.count), parts.allSatisfy({ abs($0) <= 16 }) else { return nil }
+                    colorIndex = i
+                    face.color = RGBAColor(red: parts[0], green: parts[1], blue: parts[2], alpha: parts.count == 4 ? parts[3] : 1)
+                default: break
+                }
+            }
+        }
+
+        func writing(_ new: Face, to graph: inout PXDKeyedArchive, backing: Double) throws -> Int {
+            guard let id else { throw PXDWriter.Failure.notPixelmator }
+            if new == face { return id }
+            let result = try graph.copy(id)
+            var refs = values
+            if let i = fontIndex, new.size != face.size || new.name != face.name {
+                let font = try graph.copy(values[i])
+                if new.size != face.size { try graph.real(new.size / backing, at: font, key: "NSSize") }
+                if new.name != face.name, let nameID, let name = new.name {
+                    let copy = try graph.copy(nameID)
+                    try graph.string(name, at: copy)
+                    try graph.link(copy, at: font, key: "NSName")
+                }
+                refs[i] = font
+            }
+            if let i = colorIndex, face.color != new.color {
+                let color = try graph.copy(values[i])
+                let c = new.color
+                let bytes = Data([c.red, c.green, c.blue, c.alpha].map { String($0) }.joined(separator: " ").utf8)
+                try graph.data(bytes + Data([0]), at: color, key: "NSRGB")
+                if (graph.objects[values[i]] as? Object)?["NSComponents"] != nil {
+                    try graph.data(bytes, at: color, key: "NSComponents")
+                }
+                refs[i] = color
+            }
+            try graph.links(refs, at: result, key: "NS.objects")
+            return result
         }
     }
 
     init?(_ info: PXDFormat.Info) {
         guard info["text-pathData"] == nil, (info["text-layerType"].flatMap(PXDFormat.Value.percent) ?? 0) == 0,
-              let archive = Archive(info),
-              let string = (archive.objects[archive.index] as? Object)?["NS.string"] as? String,
-              string.utf16.count <= 32768 else { return nil }
-        let objects = archive.objects
-        let fonts = objects.indices.filter { (objects[$0] as? Object)?["NSSize"] is Double }
-        guard fonts.count <= 1 else { return nil }
-        var font: String?
-        var size = 16.0
-        if let i = fonts.first, let data = objects[i] as? Object, let points = data["NSSize"] as? Double {
-            size = points
-            if data["NSName"] != nil, i + 1 < objects.count { font = objects[i + 1] as? String }
+              let archive = Archive(info), let (styles, slots) = archive.readStyles(backing: info.backingScale) else { return nil }
+        let base = styles[slots.first ?? 0].face
+        guard (1...2048).contains(base.size) else { return nil }
+        let differences = styles.map { $0.face.difference(from: base) }
+        let runs = TextContent.runs(from: slots.map { differences[$0] })
+        guard (runs?.count ?? 0) <= 1024 else { return nil }
+        self.styles = styles
+        self.slots = slots
+        backing = info.backingScale
+        content = TextContent(string: archive.string, fontName: base.family, isBold: base.bold, isItalic: base.italic,
+                              fontSize: base.size, color: base.color, alignment: .leading, runs: runs)
+    }
+
+    private struct Span: Hashable {
+        let slot: Int
+        let face: Face
+    }
+
+    private func spans(_ text: TextContent) -> [(Span, Int)]? {
+        guard text.string.utf16.count <= 32768, text.alignment == .leading, text.design == .standard,
+              text.tracking == nil, text.lineSpacing == nil, text.usesKerning == nil, text.boxWidth == nil,
+              text.outline == nil, text.background == nil, (text.runs?.count ?? 0) <= 1024 else { return nil }
+        let old = Array(content.string.utf16), new = Array(text.string.utf16)
+        var prefix = 0, suffix = 0
+        while prefix < min(old.count, new.count), old[prefix] == new[prefix] { prefix += 1 }
+        while suffix < min(old.count, new.count) - prefix, old[old.count - suffix - 1] == new[new.count - suffix - 1] { suffix += 1 }
+        let carried = prefix > 0 ? slots[prefix - 1] : slots.first ?? 0
+        let edited = Array(slots.prefix(prefix)) + Array(repeating: carried, count: new.count - prefix - suffix) + Array(slots.suffix(suffix))
+        let units = text.unitStyles
+        var result: [(Span, Int)] = []
+        for i in 0..<max(1, new.count) {
+            let slot = edited.isEmpty ? carried : edited[i]
+            let style = units.isEmpty ? TextRun.Style() : units[i]
+            guard style.kerning == nil, style.baselineShift == nil, style.isUnderlined == nil else { return nil }
+            let face = Face(family: style.fontName ?? text.fontName, bold: style.isBold ?? text.isBold,
+                            italic: style.isItalic ?? text.isItalic, size: text.fontSize * (style.sizeScale ?? 1),
+                            color: style.color ?? text.color)
+            let span = Span(slot: slot, face: face)
+            if result.last?.0 == span { result[result.count - 1].1 += 1; continue }
+            let original = styles[slot]
+            guard result.count < 1024, i == 0 || !(0xdc00...0xdfff).contains(new[i]), (1...2048).contains(face.size),
+                  face.color == original.face.color || original.colorIndex != nil,
+                  face.size == original.face.size || original.fontIndex != nil,
+                  (face.family == original.face.family && face.bold == original.face.bold && face.italic == original.face.italic)
+                    || (original.nameID != nil && face.name != nil && (face.name?.utf8.count ?? 0) <= 512) else { return nil }
+            result.append((span, new.isEmpty ? 0 : 1))
         }
-        size *= info.backingScale
-        guard (1...2048).contains(size) else { return nil }
-        var color = RGBAColor.black
-        for case let entry as Object in objects {
-            guard let rgb = entry["NSRGB"] as? Data else { continue }
-            let bytes = entry["NSComponents"] as? Data ?? rgb
-            let parts = String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self).split(separator: " ").compactMap { Double($0) }
-            if (3...4).contains(parts.count), parts.allSatisfy({ abs($0) <= 16 }) {
-                color = RGBAColor(red: parts[0], green: parts[1], blue: parts[2], alpha: parts.count == 4 ? parts[3] : 1)
-            }
-            break
-        }
-        let face = font?.lowercased() ?? ""
-        content = TextContent(string: string, fontName: font?.components(separatedBy: "-").first,
-                              isBold: face.contains("bold"), isItalic: face.contains("italic") || face.contains("oblique"),
-                              fontSize: size, color: color, alignment: .leading)
+        guard Set(result.map { $0.0 }).count <= 512 else { return nil }
+        return result
     }
 
     func supports(_ layer: Layer) -> Bool {
-        guard var text = layer.text, text.string.utf16.count <= 32768, !layer.hasActiveFilters, !layer.isStyled,
+        guard let text = layer.text, !layer.hasActiveFilters, !layer.isStyled,
               layer.transform.scaleX > 0, layer.transform.scaleY > 0 else { return false }
-        text.string = content.string
-        return text == content
+        return spans(text) != nil
     }
 
-    func updated(_ string: String, info: PXDFormat.Info) throws -> [UInt8]? {
-        guard string != content.string else { return nil }
-        guard var archive = Archive(info) else { throw PXDWriter.Failure.notPixelmator }
-        return try archive.updated(string)
+    func updated(_ text: TextContent, info: PXDFormat.Info) throws -> [UInt8]? {
+        guard text != content else { return nil }
+        guard var archive = Archive(info), let spans = spans(text) else { throw PXDWriter.Failure.notPixelmator }
+        if text.string != archive.string {
+            let key = archive.graph.objects[archive.stringID] is String ? nil : "NS.string"
+            try archive.graph.string(text.string, at: archive.stringID, key: key)
+        }
+        if archive.attributes != nil {
+            var ids: [Int] = [], ranges = Data(), indices: [Span: Int] = [:]
+            func write(_ value: Int) {
+                var n = value
+                while n >= 128 { ranges.append(UInt8(n & 127) | 128); n >>= 7 }
+                ranges.append(UInt8(n))
+            }
+            for (span, length) in spans {
+                if indices[span] == nil {
+                    indices[span] = ids.count
+                    ids.append(try styles[span.slot].writing(span.face, to: &archive.graph, backing: backing))
+                }
+                if length > 0 {
+                    write(length)
+                    write(indices[span]!)
+                }
+            }
+            if let rangesID = archive.ranges, let array = archive.attributes {
+                try archive.graph.links(ids, at: array, key: "NS.objects")
+                try archive.graph.data(ranges, at: rangesID, key: archive.graph.objects[rangesID] is Data ? nil : "NS.data")
+            } else if ids.count == 1 {
+                if ids[0] != archive.attributes { try archive.graph.link(ids[0], at: 1, key: "NSAttributes") }
+            } else {
+                let array = try archive.graph.array(ids)
+                let data = try archive.graph.copy(archive.stringID)
+                try archive.graph.data(ranges, at: data, key: nil)
+                try archive.graph.link(array, at: 1, key: "NSAttributes")
+                try archive.graph.link(data, at: 1, key: "NSAttributeInfo")
+            }
+        }
+        return try archive.encoded()
     }
 }
