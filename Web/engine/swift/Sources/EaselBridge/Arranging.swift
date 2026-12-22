@@ -24,12 +24,20 @@ enum Arranging {
                 throw Bridge.Failure(message: String(localized: "Error.NoLayer"))
             }
             if composition.isLocked(layer) { throw Bridge.Failure(message: String(localized: "Error.LayerLocked")) }
-            ids = [id]
+            let peers = Set((request["peers"] as? [String] ?? []).compactMap(UUID.init(uuidString:)))
+            ids = [id] + composition.layers.filter { $0.id != id && peers.contains($0.id) && !composition.isLocked($0) }.map(\.id)
         }
         guard !ids.isEmpty else { return }
         let size = composition.size
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        let action = request["action"] as? String
         func change(_ body: (inout LayerTransform, Layer) -> Void) {
+            if ids.count > 1, let first = composition[ids[0]], action != "set" {
+                composition.transformTogether(ids, fit: action == "fit", reset: action == "reset") {
+                    if action != "fit" { body(&$0, first) }
+                }
+                return
+            }
             for id in ids {
                 guard let layer = composition[id] else { continue }
                 body(&composition[id]!.transform, layer)
@@ -42,6 +50,11 @@ enum Arranging {
         case "scale":
             let value = max(0.01, request["value"] as? Double ?? 1)
             change { t, _ in t.uniformScale = value }
+        case "translate":
+            change { t, _ in
+                t.position.x += request["dx"] as? Double ?? 0
+                t.position.y += request["dy"] as? Double ?? 0
+            }
         case "rotation":
             let value = (request["value"] as? Double ?? 0) * .pi / 180
             change { t, _ in t.rotation = normalized(value) }
@@ -126,7 +139,7 @@ enum Arranging {
                 composition.layers.removeAll { $0.id == id }
                 return nil
             }
-            text.string = string
+            text.setString(string)
             if let color = request["color"] { text.color = Painting.color(color) }
             layer.text = text
             layer.image = LayerImage(TextRenderer.render(text))
@@ -181,6 +194,10 @@ enum Arranging {
         let size = composition.size
         let made: Selection?
         switch request["shape"] as? String {
+        case "slice":
+            guard let slice = composition.slices.first(where: { $0.id.uuidString == request["id"] as? String }) else { return current }
+            made = Selection(shape: .rectangle(slice.rect))
+        case "channel": made = composition.channelSelection(request["id"] as? String ?? "")
         case "all": return Selection(shape: .rectangle(composition.canvasRect))
         case "none": return nil
         case "invert":
@@ -228,7 +245,9 @@ enum Arranging {
             return current.modified(modification, radius: max(0.5, request["radius"] as? Double ?? 2), canvasSize: size)
         case "refine":
             guard let current else { return nil }
-            return current.refined(along: CompositionRenderer.render(composition), radius: max(1, request["radius"] as? Double ?? 4))
+            return current.refined(along: CompositionRenderer.render(composition), radius: min(250, max(1, request["radius"] as? Double ?? 4)),
+                                   feather: request["feather"] as? Double ?? 0, contrast: request["contrast"] as? Double ?? 0,
+                                   shift: request["shift"] as? Double ?? 0, brushes: request["brushes"] as? [[[Double]]] ?? [])
         default:
             return current
         }

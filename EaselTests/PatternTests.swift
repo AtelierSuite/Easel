@@ -95,9 +95,31 @@ struct VectorPatternTests {
         }
     }
 
-    @Test func svgDrawsPatternedShapesAsPixels() throws {
-        let composition = Composition(size: CGSize(width: 48, height: 48), layers: [square(PatternChoice(preset: .dots))])
+    @Test(arguments: PatternChoice.Preset.allCases)
+    func svgKeepsPresetTilesEditable(_ preset: PatternChoice.Preset) throws {
+        let pattern = PatternChoice(preset: preset, scale: 1.5)
+        var layer = square(pattern)
+        var content = try #require(layer.vector)
+        content.patternOrigin = CGPoint(x: -3, y: 5)
+        content.paths.append(content.paths[0])
+        content.paths[1].text = PathText(string: "A & <B>", fontSize: 11, color: .black, isBold: false, start: 0.25)
+        layer.vector = content
+        let composition = Composition(size: CGSize(width: 48, height: 48), layers: [layer])
         let svg = try #require(String(data: SVGWriter.data(for: composition), encoding: .utf8))
+        #expect(svg.components(separatedBy: "<pattern ").count == 2)
+        #expect(svg.contains(#"x="-3" y="5" width="36" height="36""#))
+        #expect(svg.components(separatedBy: "url(#pattern0)").count == 3)
+        #expect(svg.contains(#"startOffset="25%">A &amp; &lt;B&gt;</textPath>"#))
+        #expect(!svg.contains("<image"))
+    }
+
+    @Test func svgKeepsOnlyTheCustomTileAsPixels() throws {
+        let swatch = PatternSwatch(name: "Tile", image: LayerImage(TestImages.solid(.black, width: 6, height: 8)))
+        let tile = PatternChoice(preset: nil, swatchID: swatch.id).carryingTile(from: [swatch])
+        let composition = Composition(size: CGSize(width: 48, height: 48), layers: [square(tile)])
+        let svg = try #require(String(data: SVGWriter.data(for: composition), encoding: .utf8))
+        #expect(svg.contains(#"viewBox="0 0 6 8""#))
         #expect(svg.contains("data:image/png"))
+        #expect(svg.contains("url(#pattern0)"))
     }
 }

@@ -41,7 +41,12 @@ package enum CompositionArchive {
         package var swatches: [RGBAColor]?
         package var patterns: [PatternRecord]?
         package var layerComps: [LayerComp]?
+        package var recordedAction: RecordedAction?
+        package var savedFilters: [LayerFilter]?
+        package var channels: [SavedChannel]?
         package var artboards: [Artboard]?
+        package var slices: [Artboard]?
+        package var sourceFile: String?
         package var resolution: Double?
         /// What the Photoshop file it came from had beyond its layers, kept
         /// as a file of its own.
@@ -60,6 +65,7 @@ package enum CompositionArchive {
     package struct GroupMaskRecord: Codable {
         package var groupID: UUID
         package var file: String
+        package var precisionFile: String?
         package var transform: LayerTransform
         package var isEnabled: Bool
     }
@@ -74,6 +80,8 @@ package enum CompositionArchive {
         package var id: UUID
         package var name: String
         package var file: String
+        package var rawFile: String?
+        package var precisionFile: String?
         package var text: TextContent?
         package var vector: VectorContent?
         package var filters: [LayerFilter]?
@@ -86,6 +94,7 @@ package enum CompositionArchive {
         /// A linked file a Photoshop smart object is waiting for.
         package var missingLink: SmartObjectLink?
         package var maskFile: String?
+        package var maskPrecisionFile: String?
         package var maskEnabled: Bool?
         /// The filter mask's pixels, and whether it is on.
         package var filterMaskFile: String?
@@ -111,9 +120,9 @@ package enum CompositionArchive {
 
     // MARK: - Package
 
-    package static func fileWrapper(for composition: Composition) throws -> FileWrapper {
+    package static func fileWrapper(for composition: Composition, prefix: String = "") throws -> FileWrapper {
         var files: [String: FileWrapper] = [:]
-        let manifest = try manifest(for: composition, original: nil) { name, data in
+        let manifest = try manifest(for: composition, original: nil, prefix: prefix) { name, data in
             files[name] = FileWrapper(regularFileWithContents: data)
         }
         let layers = FileWrapper(directoryWithFileWrappers: files)
@@ -133,10 +142,12 @@ package enum CompositionArchive {
     }
 
     package static func composition(from wrapper: FileWrapper) throws -> Composition {
-        guard let data = wrapper.fileWrappers?[manifestName]?.regularFileContents else { throw Failure.missingManifest }
+        guard wrapper.isDirectory, let manifest = wrapper.fileWrappers?[manifestName],
+              manifest.isRegularFile, let data = manifest.regularFileContents,
+              wrapper.fileWrappers?[layersFolderName]?.isDirectory != false else { throw Failure.missingManifest }
         let files = wrapper.fileWrappers?[layersFolderName]?.fileWrappers ?? [:]
         return try composition(from: try JSONDecoder().decode(Manifest.self, from: data), original: nil) { name in
-            files[name]?.regularFileContents
+            files[name]?.isRegularFile == true ? files[name]?.regularFileContents : nil
         }
     }
 
@@ -171,9 +182,18 @@ package enum CompositionArchive {
     }()
 
     private static func manifest(
-        for composition: Composition, original: LayerImage?, write: (String, Data) throws -> Void
+        for composition: Composition, original: LayerImage?, prefix: String = "", write: (String, Data) throws -> Void
     ) throws -> Manifest {
+        func writeMask(_ image: LayerImage, file: String) throws -> String? {
+            try write(file, try image.pngData())
+            guard let precision = image.precision else { return nil }
+            let samples = file + ".plist"
+            try write(samples, try PropertyListEncoder.binary.encode(precision))
+            return samples
+        }
         var written: [ObjectIdentifier: String] = [:]
+        var rawFiles: [String: String] = [:]
+        var precisionFiles: [String: String] = [:]
         var records: [LayerRecord] = []
         for layer in composition.layers {
             let file: String
@@ -183,42 +203,53 @@ package enum CompositionArchive {
                 // Duplicated layers share their pixels until one is painted on.
                 file = existing
             } else {
-                file = "\(layer.id.uuidString).png"
+                file = prefix + "\(layer.id.uuidString).png"
                 try write(file, try layer.image.pngData())
                 written[ObjectIdentifier(layer.image)] = file
             }
             var smartFile: String?
             if let smart = layer.smartObject {
-                let name = "\(layer.id.uuidString)-contents.plist"
+                let name = prefix + "\(layer.id.uuidString)-contents.plist"
                 try write(name, try data(for: smart.contents, original: nil))
                 smartFile = name
             }
             var maskFile: String?
+            var maskPrecisionFile: String?
             if let mask = layer.mask {
-                let name = "\(layer.id.uuidString)-mask.png"
-                try write(name, try mask.image.pngData())
+                let name = prefix + "\(layer.id.uuidString)-mask.png"
+                maskPrecisionFile = try writeMask(mask.image, file: name)
                 maskFile = name
             }
             var filterMaskFile: String?
             if let mask = layer.filterMask {
-                let name = "\(layer.id.uuidString)-filtermask.png"
+                let name = prefix + "\(layer.id.uuidString)-filtermask.png"
                 try write(name, try mask.image.pngData())
                 filterMaskFile = name
             }
             var photoshopFile: String?
             if let extras = layer.photoshop {
-                let name = "\(layer.id.uuidString)-photoshop.plist"
+                let name = prefix + "\(layer.id.uuidString)-photoshop.plist"
                 let kept = KeptPhotoshop(extras: extras, image: layer.image.id, mask: layer.mask?.image.id)
                 try write(name, try PropertyListEncoder.binary.encode(kept))
                 photoshopFile = name
             }
+            if let source = layer.image.rawSource, file != originalImageMarker, rawFiles[file] == nil {
+                let name = prefix + "\(layer.id.uuidString)-raw.plist"
+                try write(name, try PropertyListEncoder.binary.encode(source))
+                rawFiles[file] = name
+            }
+            if let precision = layer.image.precision, file != originalImageMarker, precisionFiles[file] == nil {
+                let name = prefix + "\(layer.id.uuidString)-samples.plist"
+                try write(name, try PropertyListEncoder.binary.encode(precision))
+                precisionFiles[file] = name
+            }
             records.append(LayerRecord(
-                id: layer.id, name: layer.name, file: file, text: layer.text, vector: layer.vector,
+                id: layer.id, name: layer.name, file: file, rawFile: rawFiles[file], precisionFile: precisionFiles[file], text: layer.text, vector: layer.vector,
                 filters: layer.filters.isEmpty ? nil : layer.filters,
                 effects: layer.effects.isEmpty ? nil : layer.effects,
                 adjustment: layer.adjustment,
                 smartFile: smartFile, smartWarp: layer.smartObject?.warp, missingLink: layer.missingLink,
-                maskFile: maskFile, maskEnabled: layer.mask.map(\.isEnabled),
+                maskFile: maskFile, maskPrecisionFile: maskPrecisionFile, maskEnabled: layer.mask.map(\.isEnabled),
                 filterMaskFile: filterMaskFile, filterMaskEnabled: layer.filterMask.map(\.isEnabled), transform: layer.transform,
                 opacity: layer.opacity, fillOpacity: layer.fillOpacity < 1 ? layer.fillOpacity : nil,
                 blendMode: layer.blendMode, isClipped: layer.isClipped ? true : nil,
@@ -232,20 +263,27 @@ package enum CompositionArchive {
         var groupMasks: [GroupMaskRecord] = []
         for group in composition.groups {
             guard let mask = group.mask else { continue }
-            let file = "group-\(group.id.uuidString)-mask.png"
-            try write(file, try mask.image.pngData())
-            groupMasks.append(GroupMaskRecord(groupID: group.id, file: file, transform: mask.transform, isEnabled: mask.isEnabled))
+            let file = prefix + "group-\(group.id.uuidString)-mask.png"
+            let samples = try writeMask(mask.image, file: file)
+            groupMasks.append(GroupMaskRecord(groupID: group.id, file: file, precisionFile: samples,
+                                              transform: mask.transform, isEnabled: mask.isEnabled))
         }
         var patterns: [PatternRecord] = []
         for pattern in composition.patterns {
-            let file = "pattern-\(pattern.id.uuidString).png"
+            let file = prefix + "pattern-\(pattern.id.uuidString).png"
             try write(file, try pattern.image.pngData())
             patterns.append(PatternRecord(id: pattern.id, name: pattern.name, file: file))
         }
+        var sourceFile: String?
+        if let source = composition.sourcePhotoshop {
+            let name = prefix + (source.prefix(6).last == 2 ? "Original.psb" : "Original.psd")
+            try write(name, source)
+            sourceFile = name
+        }
         var photoshopFile: String?
         if let extras = composition.photoshop {
-            photoshopFile = "photoshop.plist"
-            try write("photoshop.plist", try PropertyListEncoder.binary.encode(extras))
+            photoshopFile = prefix + "photoshop.plist"
+            try write(prefix + "photoshop.plist", try PropertyListEncoder.binary.encode(extras))
         }
         return Manifest(
             version: currentVersion, width: composition.size.width, height: composition.size.height, layers: records,
@@ -255,7 +293,12 @@ package enum CompositionArchive {
             swatches: composition.swatches.isEmpty ? nil : composition.swatches,
             patterns: patterns.isEmpty ? nil : patterns,
             layerComps: composition.layerComps.isEmpty ? nil : composition.layerComps,
+            recordedAction: composition.recordedAction,
+            savedFilters: composition.savedFilters.isEmpty ? nil : composition.savedFilters,
+            channels: composition.channels.isEmpty ? nil : composition.channels,
             artboards: composition.artboards.isEmpty ? nil : composition.artboards,
+            slices: composition.slices.isEmpty ? nil : composition.slices,
+            sourceFile: sourceFile,
             resolution: composition.resolution,
             photoshopFile: photoshopFile
         )
@@ -265,6 +308,20 @@ package enum CompositionArchive {
         from manifest: Manifest, original: LayerImage?, read: (String) -> Data?
     ) throws -> Composition {
         guard manifest.version <= currentVersion else { throw Failure.newerVersion }
+        guard Bitmap.fits(CGSize(width: manifest.width, height: manifest.height)) else { throw Failure.missingManifest }
+        func readMask(_ maskFile: String, samples: String?) throws -> LayerImage {
+            guard let data = read(maskFile) else { throw Failure.missingLayer(maskFile) }
+            let pixels = try ImageCodec.decode(data)
+            var precision: PrecisionRaster?
+            if let file = samples {
+                guard let bytes = read(file) else { throw Failure.missingLayer(file) }
+                let samples = try PropertyListDecoder().decode(PrecisionRaster.self, from: bytes)
+                guard samples.mode == 1, samples.planes.count == 1, samples.matches(width: pixels.width, height: pixels.height)
+                else { throw Failure.missingLayer(file) }
+                precision = samples
+            }
+            return LayerImage(pixels, encoded: data, precision: precision)
+        }
         var images: [String: LayerImage] = [:]
         if let original { images[originalImageMarker] = original }
         let layers = try manifest.layers.map { record in
@@ -274,15 +331,26 @@ package enum CompositionArchive {
             } else {
                 guard let data = read(record.file) else { throw Failure.missingLayer(record.file) }
                 // Kept with its PNG, so saving again does not encode it again.
-                image = LayerImage(try ImageCodec.decode(data), isBlank: record.isBlank ?? false, encoded: data)
+                var source: LayerImage.RawSource?
+                if let file = record.rawFile {
+                    guard let bytes = read(file) else { throw Failure.missingLayer(file) }
+                    source = try PropertyListDecoder().decode(LayerImage.RawSource.self, from: bytes)
+                }
+                let pixels = try ImageCodec.decode(data)
+                var precision: PrecisionRaster?
+                if let file = record.precisionFile {
+                    guard let bytes = read(file) else { throw Failure.missingLayer(file) }
+                    let samples = try PropertyListDecoder().decode(PrecisionRaster.self, from: bytes)
+                    guard samples.matches(width: pixels.width, height: pixels.height) else { throw Failure.missingLayer(file) }
+                    precision = samples
+                }
+                image = LayerImage(pixels, isBlank: record.isBlank ?? false, encoded: data, rawSource: source, precision: precision)
                 images[record.file] = image
             }
             var mask: LayerMask?
             if let maskFile = record.maskFile {
-                guard let data = read(maskFile) else { throw Failure.missingLayer(maskFile) }
-                mask = LayerMask(
-                    image: LayerImage(try ImageCodec.decode(data), encoded: data), isEnabled: record.maskEnabled ?? true
-                )
+                let image = try readMask(maskFile, samples: record.maskPrecisionFile)
+                mask = LayerMask(image: image, isEnabled: record.maskEnabled ?? true)
             }
             var layer = Layer(
                 id: record.id, name: record.name, image: image, text: record.text, vector: record.vector,
@@ -320,9 +388,8 @@ package enum CompositionArchive {
         var groups = manifest.groups ?? []
         for record in manifest.groupMasks ?? [] {
             guard let index = groups.firstIndex(where: { $0.id == record.groupID }) else { continue }
-            guard let data = read(record.file) else { throw Failure.missingLayer(record.file) }
             groups[index].mask = GroupMask(
-                image: LayerImage(try ImageCodec.decode(data), encoded: data), transform: record.transform,
+                image: try readMask(record.file, samples: record.precisionFile), transform: record.transform,
                 isEnabled: record.isEnabled
             )
         }
@@ -332,7 +399,22 @@ package enum CompositionArchive {
         composition.guides = manifest.guides ?? []
         composition.swatches = manifest.swatches ?? []
         composition.layerComps = manifest.layerComps ?? []
+        if let file = manifest.sourceFile {
+            guard let source = read(file), source.starts(with: "8BPS".utf8) else { throw Failure.missingLayer(file) }
+            composition.sourcePhotoshop = source
+        }
+        composition.recordedAction = manifest.recordedAction
+        composition.savedFilters = manifest.savedFilters ?? []
+        composition.channels = manifest.channels ?? []
+        guard composition.channels.allSatisfy({ $0.samples.count == Int(composition.size.width) * Int(composition.size.height)
+            && [nil, $0.samples.count * 2, $0.samples.count * 4].contains($0.photoshopSamples?.count)
+            && ($0.displayInfo?.count ?? 13) == 13 && ($0.displayInfo?.last ?? 0) <= 2 }),
+              Set(composition.channels.map(\.id)).count == composition.channels.count else { throw CocoaError(.fileReadCorruptFile) }
         composition.artboards = manifest.artboards ?? []
+        composition.slices = manifest.slices ?? []
+        guard composition.slices.count <= 256, Set(composition.slices.map(\.id)).count == composition.slices.count,
+              composition.slices.allSatisfy({ !$0.rect.isEmpty && composition.canvasRect.contains($0.rect) })
+        else { throw CocoaError(.fileReadCorruptFile) }
         composition.resolution = manifest.resolution
         composition.photoshop = manifest.photoshopFile.flatMap(read).flatMap {
             try? PropertyListDecoder().decode(PhotoshopDocumentExtras.self, from: $0)
@@ -351,5 +433,60 @@ private extension PropertyListEncoder {
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         return encoder
+    }
+}
+
+extension CompositionArchive {
+    /// A tree of files from a zip's entries.
+    package static func folder(fromZip data: Data) throws -> FileWrapper {
+        let entries = try ZipArchive.entries(in: data)
+        final class Node {
+            var files: [String: Data] = [:]
+            var folders: [String: Node] = [:]
+            func wrapper() -> FileWrapper {
+                var children: [String: FileWrapper] = [:]
+                for (name, data) in files { children[name] = FileWrapper(regularFileWithContents: data) }
+                for (name, node) in folders { children[name] = node.wrapper() }
+                return FileWrapper(directoryWithFileWrappers: children)
+            }
+        }
+        let root = Node()
+        for (path, contents) in entries {
+            var parts = path.split(separator: "/").map(String.init)
+            guard let file = parts.popLast(), !file.isEmpty, !path.hasSuffix("/") else { continue }
+            if parts.first == "__MACOSX" || file == ".DS_Store" { continue }
+            guard parts.count < 64, (parts + [file]).allSatisfy({ $0 != "." && $0 != ".." && !$0.contains("\0") }) else {
+                throw Failure.missingManifest
+            }
+            var node = root
+            for part in parts {
+                if node.folders[part] == nil { node.folders[part] = Node() }
+                node = node.folders[part]!
+            }
+            node.files[file] = contents
+        }
+        return root.wrapper()
+    }
+
+    package static func composition(fromZip data: Data) throws -> Composition {
+        let wrapper = try folder(fromZip: data)
+        let root = wrapper.fileWrappers?.count == 1 && wrapper.fileWrappers?[CompositionArchive.manifestName] == nil
+            ? wrapper.fileWrappers!.values.first! : wrapper
+        return try CompositionArchive.composition(from: root)
+    }
+
+    package static func zipped(_ composition: Composition, updating: Bool = false) throws -> Data {
+        // Commit the new manifest only after its files exist beside the previous generation.
+        let wrapper = try fileWrapper(for: composition, prefix: updating ? "web-\(UUID().uuidString)-" : "")
+        var entries: [ZipArchive.Entry] = []
+        func add(_ node: FileWrapper, path: String) {
+            if node.isDirectory, let children = node.fileWrappers {
+                for (name, child) in children.sorted(by: { $0.key < $1.key }) { add(child, path: path.isEmpty ? name : "\(path)/\(name)") }
+            } else if let contents = node.regularFileContents {
+                entries.append(ZipArchive.Entry(name: path, contents: contents, deflate: !path.hasSuffix(".png")))
+            }
+        }
+        add(wrapper, path: "")
+        return ZipArchive.archive(entries)
     }
 }

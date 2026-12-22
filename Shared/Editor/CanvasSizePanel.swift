@@ -8,6 +8,7 @@ struct CanvasSizePanel: View {
 
     @State private var width = 0
     @State private var height = 0
+    @State private var extend = false
     @State private var keepsProportions = true
     @State private var mode: Composition.CanvasResize = .anchor
     @State private var anchor = CGPoint(x: 0.5, y: 0.5)
@@ -37,6 +38,10 @@ struct CanvasSizePanel: View {
                 }
                 .accessibilityIdentifier("imageHeight")
                 Toggle("ImageSize.KeepProportions", isOn: $keepsProportions)
+                Button("Canvas.SuperResolution", systemImage: "sparkles") {
+                    state.enlargeImage()
+                    state.presentedPanel = nil
+                }.disabled(!state.composition.canEnlarge || state.isBusy)
                 HStack {
                     ForEach([50, 100, 200], id: \.self) { percent in
                         Button(percent.formatted(.percent)) {
@@ -49,6 +54,7 @@ struct CanvasSizePanel: View {
                 }
             } footer: {
                 Text("ImageSize.Original \(Int(original.width)) \(Int(original.height))")
+                if !isValid { Text("ImageSize.Limits") }
             }
 
             Section {
@@ -68,6 +74,9 @@ struct CanvasSizePanel: View {
 
             if mode.usesAnchor {
                 Section("ImageSize.Anchor") {
+                    if mode == .anchor && (newSize.width > original.width || newSize.height > original.height) {
+                        Toggle("Canvas.Extend", isOn: $extend)
+                    }
                     AnchorPicker(anchor: $anchor)
                         .frame(maxWidth: .infinity)
                 }
@@ -89,7 +98,7 @@ struct CanvasSizePanel: View {
             cancel: { state.presentedPanel = nil },
             confirm: {
                 if newSize != original {
-                    state.resizeCanvas(to: newSize, mode: mode, anchor: anchor)
+                    state.resizeCanvas(to: newSize, mode: mode, anchor: anchor, extend: extend)
                 }
                 state.presentedPanel = nil
             },
@@ -99,7 +108,7 @@ struct CanvasSizePanel: View {
     }
 
     private var isValid: Bool {
-        (1...Bitmap.maximumDimension).contains(width) && (1...Bitmap.maximumDimension).contains(height)
+        Bitmap.fits(width: width, height: height)
     }
 
     private static func label(for mode: Composition.CanvasResize) -> LocalizedStringKey {

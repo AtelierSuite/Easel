@@ -73,6 +73,15 @@ enum Vectors {
         case "add":
             let paths = (request["paths"] as? [[String: Any]] ?? []).compactMap { path(from: $0, base: nil, into: .identity, scale: 1) }
             guard !paths.isEmpty else { return nil }
+            if request["append"] as? Bool == true {
+                let existing = try vectorLayer(id, in: composition)
+                let local = existing.affineTransform.inverted()
+                let entries = request["paths"] as? [[String: Any]] ?? []
+                change(existing, in: &composition) { content in
+                    content.paths += entries.compactMap { path(from: $0, base: nil, into: local, scale: max(0.0001, existing.transform.uniformScale)) }
+                }
+                return existing.id
+            }
             let layer = Layer.vector(paths, name: String(localized: "Layer.DefaultName.Path"))
             composition.insert(layer, above: id)
             return layer.id
@@ -160,6 +169,16 @@ enum Vectors {
 
     /// One path's look as the request sets it: only the keys it names change.
     private static func restyle(_ path: inout VectorPath, with request: [String: Any], scale: Double, color: RGBAColor) {
+        switch request["appearance"] as? String {
+        case "fill": path.addPaint(color, width: nil)
+        case "stroke": path.addPaint(color, width: max(0.5, min(500, request["width"] as? Double ?? 2)) / scale)
+        case "remove": path.removePaint()
+        default: break
+        }
+        if let width = request["strokeWidth"] as? Double {
+            path.strokeWidth = max(0.5, width / scale)
+            path.stroke = color
+        }
         if request.keys.contains("gradient") {
             if let kind = (request["gradient"] as? String).flatMap(PaintGradient.Kind.init(rawValue:)) {
                 if path.fillGradient == nil {

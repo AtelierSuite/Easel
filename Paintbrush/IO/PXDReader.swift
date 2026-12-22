@@ -19,9 +19,7 @@ import Foundation
 /// masked as Pixelmator shows it; written back unchanged, the group is kept.
 /// Other groups keep their masks, which are written back when they change.
 ///
-/// Text, shapes and Pixelmator's effects have no pixels saved for them, so
-/// when a document has any, its own preview comes in as a hidden top layer
-/// to compare against; writing back keeps them as they were.
+/// Unsupported content keeps its original records and a reference preview.
 package enum PXDReader {
     package enum Failure: LocalizedError {
         case notPixelmator
@@ -35,6 +33,7 @@ package enum PXDReader {
         let database = try PXDFormat.Database(data: metadata)
 
         let canvas = database.documentSize() ?? previewSize(files) ?? Composition.defaultSize
+        guard Bitmap.fits(canvas) else { throw Failure.notPixelmator }
         let structure = PXDFormat.Structure(database: database) { files[$0] }
 
         var layers: [Layer] = []
@@ -94,7 +93,7 @@ package enum PXDReader {
         /// A layer Easel draws, with its mask.
         func read(_ row: PXDFormat.LayerRow, info: PXDFormat.Info) -> Layer? {
             guard var layer = structure.adjustments[row.identifier].map({ adjustmentLayer($0, row: row, info: info, canvas: canvas) })
-                ?? rasterLayer(row, info: info, files: files, canvas: canvas) else { return nil }
+                ?? contentLayer(row, info: info, files: files, canvas: canvas, structure: structure) else { return nil }
             if let maskID = structure.masks[row.identifier], let maskRow = structure.row(maskID),
                let maskInfo = structure.info[maskRow.id],
                let mask = mask(maskRow, info: maskInfo, of: layer, files: files, canvas: canvas) {
@@ -154,7 +153,7 @@ package enum PXDReader {
             let a = onCanvas(warp.a), b = onCanvas(warp.b), d = onCanvas(warp.d)
             // The contents laid out flat, upright, `d` at the top left.
             var size = CGSize(width: hypot(b.x - a.x, b.y - a.y), height: hypot(d.x - a.x, d.y - a.y))
-            let shrink = min(1, Double(Bitmap.maximumDimension) / max(size.width, size.height, 1))
+            let shrink = Bitmap.fittingScale(size)
             size = CGSize(width: max(1, (size.width * shrink).rounded()), height: max(1, (size.height * shrink).rounded()))
             let c = CGPoint(x: b.x + d.x - a.x, y: b.y + d.y - a.y)
             guard let flatToCanvas = MeshWarp.affine(
@@ -190,7 +189,7 @@ package enum PXDReader {
                 x: xs.min() ?? 0, y: ys.min() ?? 0, width: (xs.max() ?? 0) - (xs.min() ?? 0), height: (ys.max() ?? 0) - (ys.min() ?? 0)
             ).integral
             guard reach.width >= 1, reach.height >= 1 else { return nil }
-            let fit = min(1, Double(Bitmap.maximumDimension) / max(reach.width, reach.height))
+            let fit = Bitmap.fittingScale(reach.size)
             // Easel's flat contents run down from the top; Pixelmator's up from `a`.
             let bent = LayerImage(MeshWarp.renderWithoutSeams(
                 flat,
@@ -249,11 +248,18 @@ package enum PXDReader {
         return composition
     }
 
-    private static func rasterLayer(
-        _ row: PXDFormat.LayerRow, info: PXDFormat.Info, files: PXDFormat.Files, canvas: CGSize
+    private static func contentLayer(
+        _ row: PXDFormat.LayerRow, info: PXDFormat.Info, files: PXDFormat.Files, canvas: CGSize, structure: PXDFormat.Structure
     ) -> Layer? {
         let image: CGImage?
-        if let buffer = files[PXDFormat.bitmapPath(row.identifier)] {
+        let shape = structure.shapes[row.identifier]
+        let text = structure.texts[row.identifier]?.content
+        let vector = shape.map { VectorContent(paths: [$0.path]) }
+        if let shape, let vector {
+            image = Bitmap.render(size: shape.size) { VectorRenderer.draw(vector, in: $0) }
+        } else if let text {
+            image = TextRenderer.render(text)
+        } else if let buffer = files[PXDFormat.bitmapPath(row.identifier)] {
             image = bitmapBuffer(buffer)
         } else if let original = files[PXDFormat.originalPath(row.identifier)] {
             image = (try? ImageCodec.decode(original)).map { trimmed($0, info: info) }
@@ -265,7 +271,7 @@ package enum PXDReader {
         let pixels = LayerImage(image)
         var layer = Layer(
             name: info.name ?? String(localized: "Layer.DefaultName.Layer"),
-            image: pixels,
+            image: pixels, text: text, vector: vector,
             transform: info.placement(imageSize: pixels.size, canvas: canvas),
             opacity: info.opacity,
             blendMode: info.blendTag.map(PSDReader.blendMode) ?? .normal,

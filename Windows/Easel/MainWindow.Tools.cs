@@ -60,16 +60,18 @@ public sealed partial class MainWindow
             {
                 var button = new ToggleButton
                 {
-                    Width = 32, Height = 32, Padding = new Thickness(0), CornerRadius = new CornerRadius(16),
+                    Width = 32, Height = 32, Padding = new Thickness(0),
                     Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0),
                     Content = Icons.Element(Icons.Tools[name], 16),
                 };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(button, "Tool-" + name);
                 ToolTipService.SetToolTip(button, $"{Loc.T(ToolLabel(name))} ({char.ToUpperInvariant(ToolShortcut(name))})");
                 button.Click += (_, _) => PickTool(name);
                 toolButtons[name] = button;
                 ToolStack.Children.Add(button);
             }
         }
+        canvas.DragCancelled += CancelDrag;
         canvas.DragBegan += OnDragBegan;
         canvas.DragMoved += OnDragMoved;
         canvas.DragEnded += OnDragEnded;
@@ -78,9 +80,14 @@ public sealed partial class MainWindow
 
     void PickTool(string name)
     {
-        tool = name;
         foreach (var (key, button) in toolButtons) button.IsChecked = key == name;
+        if (tool == name && name is "pen" or "transform" or "nodes") return;
+        if (dragStart != null) CancelDrag();
+        if (tool == "crop") ResetCrop();
+        canvas.Preview();
+        tool = name;
         ShowToolOptions();
+        RefreshHandles();
     }
 
     void ResizeBrush(int direction)
@@ -94,8 +101,15 @@ public sealed partial class MainWindow
     void ShowToolOptions()
     {
         ToolOptions.Children.Clear();
-        var paints = tool is "brush" or "fill" or "gradient" or "text" or "shape" or "eyedropper";
+        ToolOptions.Children.Add(OptionsButton());
+        if (tool == "crop")
+        {
+            ToolOptions.Children.Add(ActionButton(Loc.T("Options.CropApply"), ApplyCrop));
+            ToolOptions.Children.Add(ActionButton(Loc.T("Options.CropReset"), ResetCrop));
+        }
+        var paints = tool is "nodes" or "select" or "brush" or "fill" or "gradient" or "text" or "shape" or "eyedropper" or "pen";
         if (paints) ToolOptions.Children.Add(ColorButton());
+        PathOptions();
         if (StrokeKinds.ContainsKey(tool))
         {
             ToolOptions.Children.Add(OptionSlider(Loc.T("Options.Size"), 1, 500, brushSize, value => brushSize = value, value => $"{Math.Round(value)} px"));
@@ -150,6 +164,12 @@ public sealed partial class MainWindow
 
     void OnDragBegan(CanvasPoint point)
     {
+        point = Constrain(point);
+        previewGeneration++;
+        beforeSource = cloneSource;
+        beforePath = tool is "pen" or "nodes" or "transform" ? paths.DeepClone().AsArray() : null;
+        if (tool == "crop") BeginCrop(point);
+        if (tool is "pen" or "nodes" or "transform") BeginPath(point);
         dragStart = point;
         dragPoints.Clear();
         dragPoints.Add(point);
@@ -170,70 +190,72 @@ public sealed partial class MainWindow
     void OnDragMoved(CanvasPoint point)
     {
         if (dragStart is not { } start) return;
+        point = Constrain(point);
         dragPoints.Add(point);
-        if (StrokeKinds.ContainsKey(tool)) canvas.AddStrokePoint(point);
-        else if (tool is "select" or "crop" or "shape") canvas.SetMarquee(Box(start, point));
-        else if (tool is "gradient" or "move") canvas.SetMarquee(null);
+        if (tool is "pen" or "nodes" or "transform")
+        {
+            if (Moved(start, point)) DragPath(point);
+        }
+        else if (StrokeKinds.ContainsKey(tool)) canvas.AddStrokePoint(point);
+        else if (tool == "select") SelectionPreview(start, point);
+        else if (tool == "crop" && Moved(start, point)) AdjustCrop(start, point);
+        if (Moved(start, point)) PreviewDrag();
     }
 
     static Rect Box(CanvasPoint a, CanvasPoint b) => new(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Abs(a.X - b.X), Math.Abs(a.Y - b.Y));
 
+    bool Moved(CanvasPoint start, CanvasPoint end) =>
+        Math.Abs(end.X - start.X) * canvas.Zoom > 3 || Math.Abs(end.Y - start.Y) * canvas.Zoom > 3;
+
     void OnDragEnded(CanvasPoint end)
     {
         if (dragStart is not { } start) return;
+        previewGeneration++;
+        canvas.Preview();
+        end = Constrain(end);
+        dragPoints.Add(end);
         dragStart = null;
         canvas.SetMarquee(null);
-        var moved = Math.Abs(end.X - start.X) * canvas.Zoom > 3 || Math.Abs(end.Y - start.Y) * canvas.Zoom > 3;
+        var moved = Moved(start, end);
         switch (tool)
         {
-            case var kind when StrokeKinds.TryGetValue(kind, out var strokeKind):
-                var stroke = new JsonObject
-                {
-                    ["kind"] = strokeKind,
-                    ["points"] = new JsonArray(dragPoints.SelectMany(p => new JsonNode?[] { p.X, p.Y, p.Pressure }).ToArray()),
-                    ["times"] = new JsonArray(dragPoints.Select(p => (JsonNode?)p.Time).ToArray()),
-                    ["size"] = brushSize, ["opacity"] = brushOpacity, ["softness"] = brushSoftness,
-                    ["color"] = ColorArray(color), ["usesPressure"] = true,
-                };
-                if (tool == "tone") stroke["tone"] = "dodge";
-                if (tool == "clone" && cloneSource is { } source)
-                {
-                    stroke["dx"] = source.X - start.X;
-                    stroke["dy"] = source.Y - start.Y;
-                }
-                _ = Edit("stroke", stroke);
+            case var kind when StrokeKinds.ContainsKey(kind):
+                _ = Edit("stroke", StrokeRequest(start));
                 break;
             case "fill":
-                _ = Edit("fill", new JsonObject { ["x"] = end.X, ["y"] = end.Y, ["color"] = ColorArray(color), ["tolerance"] = 0.1 });
+                var fill = new JsonObject { ["x"] = end.X, ["y"] = end.Y, ["color"] = ColorArray(color), ["tolerance"] = tolerance };
+                if (pattern != "none") fill["pattern"] = new JsonObject { [Guid.TryParse(pattern, out _) ? "swatch" : "preset"] = pattern, ["scale"] = patternScale };
+                _ = Edit("fill", fill);
                 break;
             case "eyedropper":
-                if (ColorAt(end.X, end.Y) is { } picked)
-                {
-                    color = picked;
-                    ShowToolOptions();
-                }
+                _ = Sample(end);
                 break;
             case "gradient" when moved:
-                _ = Edit("gradient", new JsonObject
-                {
-                    ["line"] = new JsonArray(start.X, start.Y, end.X, end.Y), ["gradient"] = "linear", ["color"] = ColorArray(color), ["opacity"] = 1,
-                });
+                _ = Edit("gradient", DrawingRequest(start, end));
+                break;
+            case "transform" or "nodes" or "pen":
+                EndPath(start, end, moved);
                 break;
             case "move":
                 _ = Move(start, end, moved);
                 break;
             case "select":
+                canvas.SetOverlay(null);
                 var box = Box(start, end);
-                _ = SelectArea(moved
-                    ? new JsonObject { ["shape"] = "rectangle", ["rect"] = new JsonArray(box.X, box.Y, box.Width, box.Height), ["mode"] = "replace" }
-                    : new JsonObject { ["shape"] = "none" });
+                _ = SelectArea(new JsonObject
+                {
+                    ["shape"] = moved || selectionKind is "magic" or "object" or "colorRange" ? selectionKind : "none",
+                    ["rect"] = new JsonArray(box.X, box.Y, box.Width, box.Height), ["mode"] = selectionMode,
+                    ["x"] = end.X, ["y"] = end.Y, ["contiguous"] = contiguous, ["tolerance"] = tolerance,
+                    ["color"] = ColorArray(color), ["radius"] = radius,
+                    ["points"] = new JsonArray(dragPoints.SelectMany(p => new JsonNode?[] { p.X, p.Y }).ToArray()),
+                });
                 break;
             case "crop" when moved:
-                var crop = Box(start, end);
-                _ = Edit("crop", new JsonObject { ["rect"] = new JsonArray(crop.X, crop.Y, crop.Width, crop.Height) }, all: true);
+                AdjustCrop(start, end);
                 break;
             case "shape" when moved:
-                _ = Edit("shape", new JsonObject { ["line"] = new JsonArray(start.X, start.Y, end.X, end.Y), ["shape"] = "rectangle", ["color"] = ColorArray(color) }, all: true);
+                _ = Edit("shape", DrawingRequest(start, end), true);
                 break;
             case "text":
                 _ = AddText(end);
@@ -251,6 +273,7 @@ public sealed partial class MainWindow
             if (hit.Response.TryGetProperty("layer", out var layer) && layer.ValueKind == System.Text.Json.JsonValueKind.String) Select(layer.GetString()!);
             return;
         }
+        if (tool == "move") { await Edit("place", DrawingRequest(start, end), true); return; }
         await Edit("move", new JsonObject { ["dx"] = Math.Round(end.X - start.X), ["dy"] = Math.Round(end.Y - start.Y) });
     }
 

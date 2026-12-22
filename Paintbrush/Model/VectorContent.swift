@@ -39,10 +39,19 @@ package struct VectorPath: Codable, Equatable, Sendable, Identifiable {
     package var extraContours: [[VectorNode]]?
     package var fill: RGBAColor?
     /// Fills the path with a gradient instead of its fill colour.
-    package var fillGradient: PaintGradient?
+    package var fillGradient: PaintGradient? {
+        didSet { if oldValue?.kind != fillGradient?.kind { gradientPlacement = nil } }
+    }
     /// Which way the gradient runs across the path, in degrees
     /// anticlockwise from rightwards.
-    package var gradientAngle: Double?
+    package var gradientAngle: Double? {
+        didSet { if oldValue != gradientAngle { gradientPlacement = nil } }
+    }
+    struct GradientPlacement: Codable, Equatable, Sendable {
+        let start: CGPoint
+        let end: CGPoint
+    }
+    var gradientPlacement: GradientPlacement?
     /// Fills the path with a repeating tile instead of its fill colour.
     package var fillPattern: PatternChoice?
     package var stroke: RGBAColor?
@@ -53,6 +62,49 @@ package struct VectorPath: Codable, Equatable, Sendable, Identifiable {
     package var text: PathText?
     /// The shape it was drawn as, while its settings can still be changed.
     package var liveShape: LiveShape?
+    package struct Paint: Codable, Equatable, Sendable {
+        package var color: RGBAColor
+        package var width: Double?
+    }
+    package var paints: [Paint]?
+
+    package mutating func addPaint(_ color: RGBAColor, width: Double?) {
+        guard width != nil || isClosed else { return }
+        if paints == nil { paints = [] }
+        paints?.append(Paint(color: color, width: width))
+    }
+
+    package mutating func removePaint() {
+        _ = paints?.popLast()
+        if paints?.isEmpty == true { paints = nil }
+    }
+
+    package var appearances: [VectorPath] {
+        guard let paints, !paints.isEmpty else { return [self] }
+        var base = self
+        base.paints = nil
+        base.text = nil
+        base.stroke = nil
+        var result = [base]
+        base.fill = nil
+        base.fillGradient = nil
+        base.fillPattern = nil
+        for paint in paints where paint.width == nil {
+            base.fill = paint.color
+            result.append(base)
+        }
+        base.fill = nil
+        base.stroke = stroke
+        result.append(base)
+        for paint in paints {
+            guard let width = paint.width else { continue }
+            base.stroke = paint.color
+            base.strokeWidth = width
+            result.append(base)
+        }
+        result[result.count - 1].text = text
+        return result
+    }
 
     package init(
         id: UUID = UUID(),
@@ -123,6 +175,7 @@ package struct VectorPath: Codable, Equatable, Sendable, Identifiable {
 
     package var bounds: CGRect {
         guard !nodes.isEmpty else { return .null }
+        if paints?.isEmpty == false { return appearances.reduce(CGRect.null) { $0.union($1.bounds) } }
         let box = cgPath.boundingBoxOfPath
         var reach = 1.0
         let style = strokeStyleOrDefault
@@ -154,6 +207,12 @@ package struct VectorPath: Codable, Equatable, Sendable, Identifiable {
     /// straight gradient, out from its middle for the others.
     package var gradientLine: (start: CGPoint, end: CGPoint) {
         let box = cgPath.boundingBoxOfPath
+        if let placement = gradientPlacement {
+            func point(_ v: CGPoint) -> CGPoint {
+                CGPoint(x: box.minX + v.x * box.width, y: box.minY + v.y * box.height)
+            }
+            return (point(placement.start), point(placement.end))
+        }
         let radians = (gradientAngle ?? 0) * .pi / 180
         let direction = CGVector(dx: cos(radians), dy: -sin(radians))
         // Far enough to reach the box's corners.

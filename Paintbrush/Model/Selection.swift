@@ -276,3 +276,112 @@ package enum MaskOutline {
         return outlines
     }
 }
+
+package struct SavedChannel: Codable, Equatable, Identifiable, Sendable {
+    package var id = UUID()
+    package var name: String
+    package var samples: Data {
+        didSet {
+            guard let raw = photoshopSamples else { return }
+            guard oldValue.count == samples.count, let format = sampleFormat else {
+                photoshopSamples = nil
+                return
+            }
+            var bytes = Array(raw)
+            for i in 0..<samples.count {
+                let value = samples[samples.startIndex + i]
+                guard value != oldValue[oldValue.startIndex + i] else { continue }
+                format.store(Double(isSpot ? 255 - value : value) / 255, in: &bytes, at: i)
+            }
+            photoshopSamples = Data(bytes)
+        }
+    }
+    package var displayInfo: Data?
+    var photoshopSamples: Data?
+    package var isSpot: Bool { displayInfo?.last == 2 }
+
+    var sampleFormat: PrecisionRaster? {
+        guard let raw = photoshopSamples, !samples.isEmpty,
+              raw.count == 2 * samples.count || raw.count == 4 * samples.count else { return nil }
+        return PrecisionRaster(mode: 1, depth: raw.count / samples.count * 8, planes: [raw], profile: nil)
+    }
+
+    func moved(by placement: PrecisionPlacement) -> SavedChannel? {
+        guard let format = sampleFormat, samples.count == placement.sourceWidth * placement.sourceHeight else { return nil }
+        let bytes = placement.render(format, planes: [Array(format.planes[0])], mask: nil,
+                                     singlePlane: true, outside: isSpot ? 1 : 0).planes[0]
+        let preview = (0..<(placement.width * placement.height)).map { i -> UInt8 in
+            let value = format.depth == 16 ? bytes[i * 2] : UInt8((min(1, max(0, format.sample(bytes, i))) * 255).rounded())
+            return isSpot ? 255 - value : value
+        }
+        return SavedChannel(id: id, name: name, samples: Data(preview), displayInfo: displayInfo, photoshopSamples: Data(bytes))
+    }
+
+    static func display(_ color: RGBAColor, spot: Bool) -> Data {
+        var bytes = Data([0, 0])
+        for value in [color.red, color.green, color.blue] {
+            let component = UInt16((max(0, min(1, value)) * 65535).rounded())
+            bytes.append(UInt8(component >> 8))
+            bytes.append(UInt8(truncatingIfNeeded: component))
+        }
+        bytes.append(contentsOf: [0, 0, 0, spot ? 100 : 50, spot ? 2 : 1])
+        return bytes
+    }
+
+    package func selection(in size: CGSize) -> Selection? {
+        SelectionMask(bytes: Array(samples), width: Int(size.width), height: Int(size.height)).map { Selection(shape: .mask($0)) }
+    }
+}
+
+extension Composition {
+    package mutating func saveChannel(_ selection: Selection, name: String = "", spot: RGBAColor? = nil) {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        var index = channels.count + 1
+        while channels.contains(where: { $0.name == "α \(index)" }) { index += 1 }
+        channels.append(SavedChannel(name: title.isEmpty ? "α \(index)" : title,
+            samples: Data(selection.coverage(width: Int(size.width), height: Int(size.height))),
+            displayInfo: spot.map { SavedChannel.display($0, spot: true) }))
+    }
+
+    package mutating func renameChannel(_ id: String, to name: String) {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, let index = channels.firstIndex(where: { $0.id.uuidString == id }) else { return }
+        channels[index].name = title
+    }
+
+    package func channelPreviews() -> [String: CGImage] {
+        let image = CompositionRenderer.thumbnail(self, maxPixelSize: 112)
+        guard let pixels = Bitmap.pixels(of: image) else { return [:] }
+        let width = pixels.width, height = pixels.height
+        var result: [String: CGImage] = [:]
+        func preview(_ key: String, sample: (Int) -> UInt8) {
+            var buffer = pixels
+            for index in 0..<(width * height) {
+                let value = sample(index)
+                for component in 0..<3 { buffer.bytes[index * 4 + component] = value }
+                buffer.bytes[index * 4 + 3] = 255
+            }
+            result[key] = buffer.makeImage()
+        }
+        for (component, key) in ["red", "green", "blue", "alpha"].enumerated() {
+            preview(key) { pixels.bytes[4 * $0 + component] }
+        }
+        let w = Int(size.width), h = Int(size.height)
+        for channel in channels where channel.samples.count == w * h {
+            preview(channel.id.uuidString) { index in
+                let x = (2 * (index % width) + 1) * w / (2 * width)
+                let y = (2 * (index / width) + 1) * h / (2 * height)
+                return channel.samples[channel.samples.startIndex + y * w + x]
+            }
+        }
+        return result
+    }
+
+    package func channelSelection(_ key: String) -> Selection? {
+        if let channel = channels.first(where: { $0.id.uuidString == key }) { return channel.selection(in: size) }
+        guard let component = ["red", "green", "blue", "alpha"].firstIndex(of: key),
+              let pixels = Bitmap.pixels(of: CompositionRenderer.render(self)) else { return nil }
+        let bytes = stride(from: component, to: pixels.bytes.count, by: 4).map { pixels.bytes[$0] }
+        return SelectionMask(bytes: bytes, width: pixels.width, height: pixels.height).map { Selection(shape: .mask($0)) }
+    }
+}

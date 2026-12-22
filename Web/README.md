@@ -1,6 +1,6 @@
 # Easel for the web
 
-The offline, installable web version of Easel: the Apple apps' own drawing engine, Paintbrush (`../Paintbrush`), compiled to WebAssembly, behind a web interface built on the Atelier design system in Easel's pink. No Node packages: the build is Swift and a shell script, and the page is plain HTML, CSS and JavaScript modules. It follows Tables', Libretto's and Dazzle's web apps file for file.
+The offline, installable web version of Easel: the Apple apps' own drawing engine, Paintbrush (`../Paintbrush`), compiled to WebAssembly, behind a web interface built on the Atelier design system in Easel's pink. Playwright is used only for browser tests. The build is Swift and a shell script, and the page is plain HTML, CSS and JavaScript modules. It follows Tables', Libretto's and Dazzle's web apps file for file.
 
 - [PLAN.md](PLAN.md): the porting plan and where it stands.
 - [design/](design/): the design system. Rules are in `design/DESIGN.md`.
@@ -40,6 +40,9 @@ The engine builds with the open-source Swift toolchain and its Swift SDK for Web
 npm run serve             # http://localhost:8000 (the specimen is at /design/)
 npm test                  # engine smoke tests; pass .psd/.pxd/.png/.jpg paths to open them too
 npm run lint:design       # design rules
+npm ci && npx playwright install chromium webkit firefox
+npm run test:wasi         # shared Paintbrush suites on WebAssembly in Chromium
+npm run test:browsers     # editor, storage, package export and offline installation
 ```
 
 On `localhost` the offline service worker only installs when the address has `?offline`, so that edits show up without a rebuild. Anywhere else it always installs. On `localhost` the window is also `window.easel` in the console.

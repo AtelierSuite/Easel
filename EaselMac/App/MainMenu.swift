@@ -337,6 +337,7 @@ extension CompositionExport.Format {
         case .psd: String(localized: "Export.PSD")
         case .svg: String(localized: "Export.SVG")
         case .pdf: String(localized: "Export.PDF")
+        case .assets: String(localized: "Export.Assets")
         case .easel: String(localized: "Export.Easel")
         }
     }

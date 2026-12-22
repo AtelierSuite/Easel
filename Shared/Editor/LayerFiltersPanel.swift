@@ -8,6 +8,10 @@ import UniformTypeIdentifiers
 /// into a different order, swiped away, or painted in for good.
 struct LayerFiltersPanel: View {
     @Bindable var state: EditorState
+    @State private var choosingFiles = false
+    @State private var exportingBatch = false
+    @State private var processing = false
+    @State private var batch: ActionArchive?
 
     var body: some View {
         Group {
@@ -18,10 +22,59 @@ struct LayerFiltersPanel: View {
             }
         }
         .panelActions(confirm: { state.presentedPanel = nil })
+        .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.png, .jpeg], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result, !urls.isEmpty, let action = state.composition.recordedAction else { return }
+            processing = true
+            Task {
+                defer { processing = false }
+                do {
+                    batch = try await ActionArchive.process(urls, with: action)
+                    exportingBatch = true
+                } catch { state.errorMessage = error.localizedDescription }
+            }
+        }
+        .fileExporter(isPresented: $exportingBatch, document: batch, contentType: .zip, defaultFilename: "Easel") { result in
+            batch = nil
+            if case .failure(let error) = result { state.errorMessage = error.localizedDescription }
+        }
+        .overlay { if processing { ProgressView() } }
+    }
+
+    private struct ActionArchive: FileDocument {
+        static let readableContentTypes: [UTType] = [.zip]
+        let data: Data
+        init(data: Data) { self.data = data }
+        init(configuration: ReadConfiguration) throws {
+            guard let bytes = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+            data = bytes
+        }
+        func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
+
+        @concurrent static func process(_ urls: [URL], with action: RecordedAction) async throws -> Self {
+            var entries: [ZipArchive.Entry] = []
+            var total = 0
+            for (index, url) in urls.enumerated() {
+                let accessing = url.startAccessingSecurityScopedResource()
+                defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+                let image = try action.png(from: Data(contentsOf: url))
+                total += image.count
+                guard total <= 256 * 1024 * 1024, index < 1000 else { throw ImageCodec.Failure.unwritable }
+                let name = url.deletingPathExtension().lastPathComponent
+                    .components(separatedBy: CharacterSet(charactersIn: "/:\\?%*|\"<>").union(.controlCharacters)).joined(separator: "-")
+                entries.append(.init(name: "\(index + 1)-\(name.prefix(80)).png", contents: image))
+            }
+            return Self(data: ZipArchive.archive(entries))
+        }
     }
 
     private func filterList(_ layer: Layer) -> some View {
         PanelList {
+            if let source = layer.image.precision {
+                PrecisionSourceSection(layer: layer, source: source, state: state)
+            }
+            if let raw = layer.image.rawSource {
+                RawSourceSection(layer: layer, raw: raw, state: state)
+            }
             Section {
                 ForEach(Array(layer.filters.enumerated()), id: \.element.id) { index, filter in
                     FilterRow(
@@ -47,7 +100,7 @@ struct LayerFiltersPanel: View {
         // Under the same bar as when there are filters: a menu to add one
         // placed in the empty view itself would not open.
         .overlay {
-            if layer.filters.isEmpty {
+            if layer.filters.isEmpty && layer.image.precision == nil && layer.image.rawSource == nil {
                 ContentUnavailableView {
                     Label("LayerFilters.Empty", systemImage: "camera.filters")
                 } description: {
@@ -56,71 +109,207 @@ struct LayerFiltersPanel: View {
                 .allowsHitTesting(false)
             }
         }
-        // At the top, where a half-height sheet still shows them.
-        .safeAreaInset(edge: .top, spacing: 0) {
-            addBar(layer)
-        }
-    }
-
-    @Environment(\.panelPlacement) private var placement
-
-    @ViewBuilder
-    private func addBar(_ layer: Layer) -> some View {
-        #if os(macOS)
-        if placement == .inspector {
-            InspectorAddBar {
-                AddFilterMenu(state: state) {
-                    Label("LayerFilters.Add", systemImage: "plus")
-                }
-                .accessibilityIdentifier("addFilter")
-            } moreItems: {
-                filterActions(layer)
-            }
-        } else {
-            standardAddBar(layer)
-        }
-        #else
-        standardAddBar(layer)
-        #endif
-    }
-
-    private func standardAddBar(_ layer: Layer) -> some View {
-        HStack(spacing: 10) {
+        .panelMenus(moreIdentifier: "filtersMore") {
             AddFilterMenu(state: state) {
                 Label("LayerFilters.Add", systemImage: "plus")
-                    .font(.system(size: 15, weight: .medium))
-                    .padding(.horizontal, 14)
-                    .frame(height: 40)
-                    .contentShape(.capsule)
             }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .capsule)
             .accessibilityIdentifier("addFilter")
-            Spacer()
-            GlassGroup {
-                GlassMenuButton(symbol: "ellipsis", label: "Layers.More") {
-                    filterActions(layer)
-                }
-                .accessibilityIdentifier("filtersMore")
-            }
+        } more: {
+            filterActions(layer)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 4)
     }
 
     @ViewBuilder
     private func filterActions(_ layer: Layer) -> some View {
-        Button("LayerFilters.ApplyAll", systemImage: "square.and.arrow.down.on.square") {
-            state.applyFilters(of: layer.id)
-        }
-        .disabled(!layer.hasActiveFilters || layer.isLocked)
-        Button("LayerFilters.RemoveAll", systemImage: "trash", role: .destructive) {
-            state.updateActiveLayer { layer in
-                layer.filters = []
-                layer.filterMask = nil
+        Menu("Action.Title", systemImage: "record.circle") {
+            if state.recordingLayer != nil {
+                Button(action: { state.finishAction(save: true) }) {
+                    Label {
+                        HStack { Text("Action.Stop"); Text(verbatim: "(\(state.actionDraft.count))") }
+                    } icon: {
+                        Image(systemName: "stop.circle")
+                    }
+                }
+                Button("Action.Cancel", systemImage: "xmark.circle") { state.finishAction(save: false) }
+            } else {
+                Button("Action.Record", systemImage: "record.circle") { state.recordingLayer = layer.id }
+                    .disabled(state.composition.isLocked(layer) || layer.isAdjustment)
+                Button("Action.Play", systemImage: "play") { state.playAction(on: layer.id, batch: false) }
+                    .disabled(state.composition.recordedAction == nil || state.composition.isLocked(layer) || layer.isAdjustment)
+                Button("Action.Batch", systemImage: "square.stack") { state.playAction(on: layer.id, batch: true) }
+                    .disabled(state.composition.recordedAction == nil || state.composition.layers.count < 2)
+                Button("Action.Files", systemImage: "folder") { choosingFiles = true }
+                    .disabled(processing || state.composition.recordedAction?.acceptsFlatImages != true)
             }
-            state.isEditingFilterMask = false
         }
+        Section {
+            Button("Filters.AutoNoise", systemImage: "wand.and.stars") { state.update { $0.runFilters("autoNoise", on: layer.id) } }
+                .disabled(state.composition.isLocked(layer))
+            Button("Filters.SaveAction", systemImage: "tray.and.arrow.down") { state.update { $0.runFilters("saveFilters", on: layer.id) } }
+                .disabled(layer.filters.isEmpty)
+            Button("Filters.Replay", systemImage: "arrow.counterclockwise") { state.update { $0.runFilters("replayFilters", on: layer.id) } }
+                .disabled(state.composition.savedFilters.isEmpty || state.composition.isLocked(layer))
+            Button("Filters.Batch", systemImage: "square.stack.3d.up") { state.update { $0.runFilters("batchFilters", on: layer.id) } }
+                .disabled(layer.filters.isEmpty || state.composition.layers.count < 2)
+        }
+        Section {
+            Button("LayerFilters.ApplyAll", systemImage: "square.and.arrow.down.on.square") {
+                state.applyFilters(of: layer.id)
+            }
+            .disabled(!layer.hasActiveFilters || layer.isLocked)
+            Button("LayerFilters.RemoveAll", systemImage: "trash", role: .destructive) {
+                state.updateActiveLayer { layer in
+                    layer.filters = []
+                    layer.filterMask = nil
+                }
+                state.isEditingFilterMask = false
+            }
+        }
+    }
+}
+
+private struct PrecisionSourceSection: View {
+    let layer: Layer
+    let source: PrecisionRaster
+    @Bindable var state: EditorState
+    @State private var exposure = 0.0
+    @State private var gains: [Double] = [0, 0, 0, 0]
+
+    var body: some View {
+        let locked = state.composition.isLocked(layer) || state.isBusy
+        Section {
+            LabeledSlider(
+                label: "Adjust.Exposure",
+                value: $exposure,
+                range: -8...8,
+                valueText: String(format: "%+.1f EV", exposure)
+            )
+            .typed(LabeledSlider.Entry(
+                value: Binding(get: { exposure }, set: { exposure = $0; commitExposure() }),
+                range: -8...8, step: 0.1, fractionDigits: 1
+            ))
+            .onEditingChanged { editing in
+                if !editing { commitExposure() }
+            }
+            .disabled(locked)
+            ForEach(source.components.indices, id: \.self) { index in
+                LabeledSlider(
+                    title: Text(verbatim: source.components[index]),
+                    value: Binding(
+                        get: { gains.indices.contains(index) ? gains[index] : 0 },
+                        set: { if gains.indices.contains(index) { gains[index] = $0 } }
+                    ),
+                    range: -8...8,
+                    valueText: String(format: "%+.1f", gains.indices.contains(index) ? gains[index] : 0)
+                )
+                .typed(LabeledSlider.Entry(
+                    value: Binding(
+                        get: { gains.indices.contains(index) ? gains[index] : 0 },
+                        set: { if gains.indices.contains(index) { gains[index] = $0; commitGain(index) } }
+                    ),
+                    range: -8...8, step: 0.1, fractionDigits: 1
+                ))
+                .onEditingChanged { editing in
+                    if !editing { commitGain(index) }
+                }
+                .disabled(locked)
+            }
+            Button("Adjust.Reset", systemImage: "arrow.counterclockwise") {
+                state.adjustSamples(layer, reset: true)
+            }
+            .disabled(locked || (source.exposure == 0 && source.gains.allSatisfy { $0 == 0 }))
+        } header: {
+            Text(verbatim: source.label)
+        }
+        .onAppear { sync() }
+        .onChange(of: layer.image.id) { _, _ in sync() }
+    }
+
+    private func commitExposure() {
+        let value = (exposure * 10).rounded() / 10
+        guard abs(value - source.exposure) >= 0.05 else { return sync() }
+        state.setSamples(layer, exposure: value)
+    }
+
+    private func commitGain(_ index: Int) {
+        guard gains.indices.contains(index) else { return }
+        let value = (gains[index] * 10).rounded() / 10
+        guard abs(value - source.gains[index]) >= 0.05 else { return sync() }
+        state.setSamples(layer, channel: index, value: value)
+    }
+
+    private func sync() {
+        exposure = source.exposure
+        gains = source.gains
+    }
+}
+
+private struct RawSourceSection: View {
+    let layer: Layer
+    let raw: LayerImage.RawSource
+    @Bindable var state: EditorState
+    @State private var exposure = 0.0
+    @State private var temperature = 5500.0
+
+    private var temperatures: ClosedRange<Double> {
+        2000...(raw.usesBayerDNG == true ? 10000 : 50000)
+    }
+
+    var body: some View {
+        let locked = state.composition.isLocked(layer) || state.isBusy
+        Section("Filters.RAW") {
+            LabeledSlider(
+                label: "Adjust.Exposure",
+                value: $exposure,
+                range: -5...5,
+                valueText: String(format: "%+.1f EV", exposure)
+            )
+            .typed(LabeledSlider.Entry(
+                value: Binding(get: { exposure }, set: { exposure = $0; commitExposure() }),
+                range: -5...5, step: 0.1, fractionDigits: 1
+            ))
+            .onEditingChanged { editing in
+                if !editing { commitExposure() }
+            }
+            .disabled(locked)
+            LabeledSlider(
+                label: "Adjust.Temperature",
+                value: Binding(get: { log2(temperature) }, set: { temperature = exp2($0) }),
+                range: log2(temperatures.lowerBound)...log2(temperatures.upperBound),
+                valueText: String(format: "%.0f K", temperature)
+            )
+            .typed(LabeledSlider.Entry(
+                value: Binding(get: { temperature }, set: { temperature = $0; commitTemperature() }),
+                range: temperatures, step: 100, suffix: "K"
+            ))
+            .onEditingChanged { editing in
+                if !editing { commitTemperature() }
+            }
+            .disabled(locked)
+            Button("Adjust.Reset", systemImage: "arrow.counterclockwise") {
+                state.developRaw(layer, reset: true)
+            }
+            .disabled(locked || !raw.isAdjusted)
+        }
+        .onAppear { sync() }
+        .onChange(of: raw) { _, _ in sync() }
+    }
+
+    private func commitExposure() {
+        let value = (exposure * 10).rounded() / 10
+        guard abs(value - Double(raw.exposure)) >= 0.05 else { return sync() }
+        state.setRaw(layer, exposure: Float(value))
+    }
+
+    private func commitTemperature() {
+        let value = (temperature / 50).rounded() * 50
+        guard abs(value - Double(raw.temperature ?? 5500)) >= 25 else { return sync() }
+        state.setRaw(layer, temperature: Float(value))
+    }
+
+    private func sync() {
+        exposure = Double(raw.exposure)
+        temperature = Double(raw.temperature ?? 5500)
     }
 }
 

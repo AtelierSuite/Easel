@@ -425,7 +425,11 @@ class MoveTool {
   options() {
     const row = this.tools.window.selectedRow();
     if (!row) return "";
-    return this.placementOptions(row) + action("align", "Align.Title");
+    if (this.anchor !== row.id) {
+      this.anchor = row.id;
+      this.peers = new Set();
+    }
+    return this.placementOptions(row) + action("align", "Align.Title") + (row.kind === "layer" ? action("peers", "Panel.Layers.Title") : "");
   }
 
   /** Flipping, turning, scaling, fitting and resetting, which Transform's 2D mode shows too. */
@@ -448,8 +452,16 @@ class MoveTool {
   bind(element) {
     this.bindPlacement(element);
     bindActions(element, (name, button) => {
+      if (name === "peers") {
+        const others = this.tools.window.info.rows.filter((row) => row.kind === "layer" && row.id !== this.anchor);
+        return openMenu([
+          ...others.map(({ id, name, locked, groupLocked }) => ({ label: name, checked: this.peers.has(id), disabled: locked || groupLocked,
+            action: () => this.peers.has(id) ? this.peers.delete(id) : this.peers.add(id) })),
+          { label: t("Select.Deselect"), action: () => this.peers.clear() },
+        ], button);
+      }
       if (name !== "align") return this.place({ action: name });
-      const group = this.tools.window.selectedRow()?.kind === "group";
+      const group = this.tools.window.selectedRow()?.kind === "group" || this.peers?.size > 0;
       openMenu([
         { header: t(group ? "Align.ToEachOther" : "Align.ToCanvas") },
         ...ALIGN_EDGES.map(([edge, label]) => ({ label: t(label), action: () => this.place({ action: "align", edge }) })),
@@ -470,8 +482,8 @@ class MoveTool {
   place(request) {
     const window = this.tools.window, row = window.selectedRow();
     if (!row) return;
-    const target = row.kind === "group" ? { group: row.id } : {};
-    return window.edit("place", { ...target, ...request }, { all: row.kind === "group" });
+    const target = row.kind === "group" ? { group: row.id } : { peers: [...(this.peers ?? [])] };
+    return window.edit("place", { ...target, ...request }, { all: row.kind === "group" || this.peers?.size > 0 });
   }
 
   begin(point) {
@@ -496,7 +508,7 @@ class MoveTool {
       if (response.layer && response.layer !== window.selected) window.select(response.layer);
       return;
     }
-    window.edit("move", { dx: Math.round(end.x - start.x), dy: Math.round(end.y - start.y) });
+    this.place({ action: "translate", dx: Math.round(end.x - start.x), dy: Math.round(end.y - start.y) });
   }
 
   cancel() {
@@ -516,7 +528,7 @@ class SelectTool {
   }
 
   options() {
-    return choice("kind", "Tool.Select", [["rectangle", "Select.Rectangle"], ["ellipse", "Select.Ellipse"], ["lasso", "Select.Lasso"], ["magnetic", "Select.Magnetic"], ["magic", "Select.Magic"]], this.kind)
+    return choice("kind", "Tool.Select", [["rectangle", "Select.Rectangle"], ["ellipse", "Select.Ellipse"], ["lasso", "Select.Lasso"], ["magnetic", "Select.Magnetic"], ["magic", "Select.Magic"], ["object", "Select.Object"]], this.kind)
       + choice("mode", "Select.Mode", [["replace", "Select.Mode.Replace"], ["add", "Select.Mode.Add"], ["subtract", "Select.Mode.Subtract"], ["intersect", "Select.Mode.Intersect"]], this.mode)
       + (this.kind === "magic"
         ? slider("tolerance", "Options.Tolerance", 0, 100, Math.round(this.tolerance * 100), "%") + toggle("contiguous", "Select.Contiguous", this.contiguous)
@@ -530,7 +542,7 @@ class SelectTool {
       else this[key] = value;
       if (key === "kind") this.tools.renderOptions();
     });
-    bindActions(element, (name, button) => openMenu(this.menuItems(), button));
+    bindActions(element, (_, button) => openMenu(this.menuItems(), button));
   }
 
   /** The selection menu, as the Apple apps have it; what needs a selection is off without one. */
@@ -546,6 +558,16 @@ class SelectTool {
     const modifications = [["feather", "Select.Feather"], ["expand", "Select.Expand"], ["contract", "Select.Contract"], ["smooth", "Select.Smooth"], ["border", "Select.Border"]];
     return [
       { label: t("Select.All"), action: () => window.selectArea({ shape: "all" }) },
+      { label: t("Select.Subject"), action: () => window.selectArea({ shape: "subject", mode: this.mode }) },
+      { label: t("Slices.Save"), disabled: !has || (window.info?.slices?.length ?? 0) >= 256, action: async () => {
+        const name = await window.ask({ title: t("Slices.Save"), placeholder: t("Slices.DefaultName") });
+        if (name != null) await window.edit("layers", { action: "saveSlice", name });
+      } },
+      ...(window.info?.slices ?? []).flatMap(({ id, name }) => [
+        { label: t("Slices.DefaultName") + " · " + name, action: () => window.selectArea({ shape: "slice", id }) },
+        { label: t("Slices.Delete") + " · " + name, action: () => window.edit("layers", { action: "deleteSlice", id }) },
+      ]),
+      { label: t("Channels.Title"), action: () => window.channelPanel(this.mode, hexToColor(this.tools.color)) },
       { label: t("Select.ColorRange"), action: () => window.selectArea({ shape: "colorRange", color: hexToColor(this.tools.color), tolerance: this.tolerance, mode: this.mode }) },
       { label: t("Select.Deselect"), disabled: !has, action: () => window.selectArea({ shape: "none" }) },
       { label: t("Select.Invert"), disabled: !has, action: () => window.selectArea({ shape: "invert" }) },
@@ -564,7 +586,7 @@ class SelectTool {
           action: ask(label, "Select.Radius", Math.max(2, Math.round(longest / 200)), (radius) => window.selectArea({ shape: "modify", modification: id, radius })),
         })),
       },
-      { label: t("Select.RefineEdge"), disabled: !has, action: ask("Select.RefineEdge", "Select.Radius", Math.max(4, Math.round(longest / 150)), (radius) => window.selectArea({ shape: "refine", radius })) },
+      { label: t("Select.RefineEdge"), disabled: !has, action: () => window.refinePanel() },
       { label: t("Select.Stroke"), disabled: !has, action: ask("Select.Stroke", "Select.Width", Math.max(2, Math.round(longest / 400)), (width) => act("stroke", { width, color: hexToColor(this.tools.color) })()) },
       { separator: true },
       { label: t("Select.CropToSelection"), disabled: !has, action: () => window.edit("withSelection", { action: "crop" }, { all: true }) },
@@ -600,8 +622,8 @@ class SelectTool {
     const window = this.tools.window;
     window.draft();
     const a = points[0], b = points.at(-1), lasso = this.kind === "lasso" || this.kind === "magnetic";
-    if (this.kind === "magic") {
-      window.selectArea({ shape: "magic", x: a.x, y: a.y, tolerance: this.tolerance, contiguous: this.contiguous, mode: this.drawMode });
+    if (this.kind === "magic" || this.kind === "object") {
+      window.selectArea({ shape: this.kind, x: a.x, y: a.y, tolerance: this.tolerance, contiguous: this.contiguous, mode: this.drawMode });
     } else if (isTap(window, a, b) && !lasso || points.length < 3 && lasso) {
       if (this.drawMode === "replace") window.selectArea({ shape: "none" });
     } else if (lasso) {
@@ -1942,6 +1964,9 @@ class NodesTool {
         return openMenu(this.strokeStyleItems(), button);
       case "pathOperations":
         return openMenu([
+          { label: t("Vector.AddFill"), action: () => this.restyle({ appearance: "fill" }) },
+          { label: t("Vector.AddStroke"), action: () => this.restyle({ appearance: "stroke", width: Math.max(1, this.styled.strokeWidth / 2) }) },
+          { label: t("Vector.RemovePaint"), action: () => this.restyle({ appearance: "remove" }) },
           { label: t("Vector.OffsetPath"), action: () => this.askOffset() },
           { label: t("Vector.OutlineStroke"), disabled: !this.styled.stroke, action: () => this.operate({ action: "outline" }) },
         ], button);
@@ -2564,6 +2589,12 @@ export class Tools {
 
   point(event) {
     const point = this.window.pictureAt(event.clientX, event.clientY);
+    if (this.window.snap) {
+      for (const guide of this.window.info.guides) {
+        const axis = guide.axis === "vertical" ? "x" : "y";
+        if (Math.abs(point[axis] - guide.position) * this.window.zoom <= 6) point[axis] = guide.position;
+      }
+    }
     const pen = event.pointerType === "pen";
     const lean = pen && event.altitudeAngle !== undefined ? { azimuth: event.azimuthAngle - this.window.rotation, altitude: event.altitudeAngle } : {};
     return { ...point, pressure: pen && event.pressure > 0 ? event.pressure : 1, time: event.timeStamp, ...lean };

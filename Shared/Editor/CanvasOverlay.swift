@@ -39,6 +39,19 @@ struct CanvasOverlay: View {
             shaded.draw(Image(decorative: preview.shade, scale: 1), in: CGRect(origin: .zero, size: composition.size))
         }
 
+        if let draft = state.selectionEditDraft, draft.refining, let start = state.edgeStroke.first {
+            var shaded = context
+            shaded.concatenate(transform)
+            let radius = min(composition.size.width, composition.size.height) * draft.brushSize / 200
+            var line = Path()
+            line.addLines(state.edgeStroke)
+            shaded.opacity = 0.45
+            if state.edgeStroke.count == 1 {
+                shaded.fill(Path(ellipseIn: CGRect(x: start.x - radius, y: start.y - radius, width: 2 * radius, height: 2 * radius)), with: .color(.cyan))
+            } else {
+                shaded.stroke(line, with: .color(.cyan), style: StrokeStyle(lineWidth: radius * 2, lineCap: .round, lineJoin: .round))
+            }
+        }
         let selectionOutline: CGPath? = if state.selectionEditDraft != nil, let preview = state.selectionEditPreview {
             preview.outline
         } else {

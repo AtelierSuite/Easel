@@ -17,7 +17,7 @@ enum DocumentConversion {
     /// Photoshop and Pixelmator Pro documents, which keep layers of their
     /// own and so are never turned into Easel images where they lie.
     static func isLayeredDocument(_ fileURL: URL) -> Bool {
-        ["psd", "psb", "pxd"].contains(fileURL.pathExtension.lowercased())
+        ["psd", "psb", "pxd", "pdf", "ai"].contains(fileURL.pathExtension.lowercased())
     }
 
     /// Whether the file has to be saved as an Easel copy before it is edited:
@@ -26,7 +26,8 @@ enum DocumentConversion {
     /// back, or a picture read smaller than it is. Anything else is saved
     /// in place.
     static func requiresCopy(_ fileURL: URL, composition: Composition) -> Bool {
-        fileURL.pathExtension.lowercased() != "easel" && composition.needsCopyBeforeEditing
+        let suffix = fileURL.pathExtension.lowercased()
+        return ["pdf", "ai"].contains(suffix) || (suffix != "easel" && composition.needsCopyBeforeEditing)
     }
 
     /// Moves the file to an `.easel` name beside it and writes the

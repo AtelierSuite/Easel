@@ -55,6 +55,138 @@ struct PXDWriterTests {
         return database.info(for: row.id)
     }
 
+    @Test func editAttributedStringWithoutDroppingArchiveReferences() throws {
+        let text = NSMutableAttributedString(string: "First")
+        let data = try NSKeyedArchiver.archivedData(withRootObject: text, requiringSecureCoding: true)
+        let json = try JSONSerialization.data(withJSONObject: [
+            "version": 1, "versionSpecifiContainer": ["stringNSCodingData": data.base64EncodedString()],
+        ] as [String: Any])
+        let original = try PXDBuilder(canvas: (160, 60), layers: [
+            .init(identifier: "TITLE", index: 0, type: 2, name: "Title", position: CGPoint(x: 80, y: 30),
+                  size: CGSize(width: 100, height: 24), info: ["text-stringData": Array(json)]),
+        ], zipped: true).build()
+        var picture = try PXDReader.composition(from: original)
+        var edited = try #require(picture.layers.first?.text)
+        #expect(edited.string == "First")
+        edited.string = "東京 🌸"
+        picture.layers[0].text = edited
+        picture.layers[0].image = LayerImage(TextRenderer.render(edited))
+        let saved = try PXDWriter.fileWrapper(for: picture, original: original)
+        let bytes = try #require(try info(saved, "TITLE")["text-stringData"])
+        let root = try #require(try JSONSerialization.jsonObject(with: Data(bytes)) as? [String: Any])
+        let fields = try #require(root["versionSpecifiContainer"] as? [String: String])
+        let archive = try #require(Data(base64Encoded: fields["stringNSCodingData"] ?? ""))
+        let decoded = try NSKeyedUnarchiver.unarchivedObject(ofClass: NSAttributedString.self, from: archive)
+        #expect(decoded?.string == edited.string)
+        #expect(archive.range(of: Data("First".utf8)) == nil)
+        #expect(archive.range(of: Data("First".utf16.flatMap { [0, UInt8($0)] })) == nil)
+    }
+
+    @Test func attributedRunsKeepUnknownAttributesWhenTypingBeforeEmoji() throws {
+        let prefix = String(repeating: "A", count: 130)
+        let text = NSMutableAttributedString(string: prefix + "🌸Z")
+        let key = NSAttributedString.Key("Unrecognized")
+        text.addAttribute(key, value: "Keep", range: NSRange(location: 130, length: 2))
+        let data = try NSKeyedArchiver.archivedData(withRootObject: text, requiringSecureCoding: true)
+        let json = try JSONSerialization.data(withJSONObject: [
+            "version": 1, "versionSpecifiContainer": ["stringNSCodingData": data.base64EncodedString()],
+        ] as [String: Any])
+        let info = PXDFormat.Info(values: [PXDText.key: Array(json)])
+        let original = try #require(PXDText(info))
+        var edited = original.content
+        edited.setString("東京" + text.string)
+        let bytes = try #require(try original.updated(edited, info: info))
+        let root = try #require(try JSONSerialization.jsonObject(with: Data(bytes)) as? [String: Any])
+        let fields = try #require(root["versionSpecifiContainer"] as? [String: String])
+        let archive = try #require(Data(base64Encoded: fields["stringNSCodingData"] ?? ""))
+        let decoded = try #require(try NSKeyedUnarchiver.unarchivedObject(ofClass: NSAttributedString.self, from: archive))
+        #expect(decoded.string == edited.string)
+        var range = NSRange()
+        #expect(decoded.attribute(key, at: 132, effectiveRange: &range) as? String == "Keep")
+        #expect(range == NSRange(location: 132, length: 2))
+        #expect(decoded.attribute(key, at: 134, effectiveRange: nil) == nil)
+        edited.setString("")
+        let cleared = try #require(try original.updated(edited, info: info))
+        let reopened = try #require(PXDText(PXDFormat.Info(values: [PXDText.key: cleared])))
+        #expect(reopened.content.string.isEmpty)
+        #expect(reopened.content.runs == nil)
+    }
+
+    @Test func promotedAttributeArrayOpensInFoundation() throws {
+        let text = NSMutableAttributedString(string: "12345678", attributes: [NSAttributedString.Key("Label"): "Sample"])
+        let data = try NSKeyedArchiver.archivedData(withRootObject: text, requiringSecureCoding: true)
+        var graph = try #require(PXDKeyedArchive(data))
+        let id = try #require(graph.reference(1, "NSAttributes"))
+        let duplicate = try graph.copy(id)
+        let array = try graph.array([id, duplicate])
+        let range = try graph.copy(id)
+        try graph.data(Data([4, 0, 4, 1]), at: range, key: nil)
+        try graph.link(array, at: 1, key: "NSAttributes")
+        try graph.link(range, at: 1, key: "NSAttributeInfo")
+        let decoded = try #require(try NSKeyedUnarchiver.unarchivedObject(ofClass: NSAttributedString.self, from: graph.encoded()))
+        #expect(decoded.isEqual(to: text))
+    }
+
+    @Test func compoundGradientKeepsInnerCurvesAndOffsets() throws {
+        let source = try document()
+        var original = try PXDReader.composition(from: source)
+        func rect(_ a: Int, _ b: Int) -> [VectorNode] {
+            [(a, a), (b, a), (b, b), (a, b)].map { VectorNode(point: CGPoint(x: $0.0, y: $0.1)) }
+        }
+        var inner = Array(rect(1, 3).reversed())
+        inner[0].controlIn = CGPoint(x: 0.5, y: 2.5)
+        inner[3].controlOut = CGPoint(x: 0.5, y: 1.5)
+        var path = VectorPath(nodes: rect(0, 4), isClosed: true, extraContours: [inner],
+                              fill: .white, fillGradient: .fading(.white), gradientAngle: 0, strokeWidth: 0)
+        path.gradientPlacement = .init(start: CGPoint(x: -0.5, y: 0.25), end: CGPoint(x: 1.5, y: 0.25))
+        original.layers.append(.vector([path], name: "Ring"))
+        let first = try PXDWriter.fileWrapper(for: original, original: source)
+        var copy = try PXDReader.composition(from: first)
+        let index = try #require(copy.layers.firstIndex { $0.name == "Ring" })
+        var vector = try #require(copy.layers[index].vector)
+        let expected = try #require(original.layers.last?.vector?.paths.first)
+        #expect(vector.paths[0].extraContours == expected.extraContours)
+        let line = vector.paths[0].gradientLine
+        let target = expected.gradientLine
+        #expect(hypot(line.start.x - target.start.x, line.start.y - target.start.y) < 1e-10)
+        #expect(hypot(line.end.x - target.end.x, line.end.y - target.end.y) < 1e-10)
+        #expect(vector.paths[0].fillGradient == expected.fillGradient)
+        vector.paths[0].extraContours?[0][0].point.x += 0.5
+        vector.paths[0].gradientPlacement = .init(start: CGPoint(x: 0.25, y: 0.5), end: CGPoint(x: 0.75, y: 0.5))
+        copy.layers[index].setVector(vector)
+        let second = try PXDWriter.fileWrapper(for: copy, original: first)
+        let reopened = try PXDReader.composition(from: second)
+        let result = try #require(reopened.layers.first { $0.name == "Ring" }?.vector?.paths.first)
+        #expect(result.extraContours == vector.paths[0].extraContours)
+        #expect(result.gradientPlacement == vector.paths[0].gradientPlacement)
+    }
+
+    @Test func newShapeStaysEditableAndPreservesOtherRows() throws {
+        let original = try document()
+        var picture = try PXDReader.composition(from: original)
+        let path = VectorPath(nodes: [
+            VectorNode(point: .zero),
+            VectorNode(point: CGPoint(x: 4, y: 0)),
+            VectorNode(point: CGPoint(x: 0, y: 4)),
+        ], isClosed: true, fill: .white, fillGradient: .fading(.white), gradientAngle: 0, strokeWidth: 0)
+        picture.layers.append(.vector([path], name: "Triangle"))
+        let first = try PXDWriter.fileWrapper(for: picture, original: original)
+        let row = try #require(try rows(first).first { $0.type == 3 })
+        var copy = try PXDReader.composition(from: first)
+        let index = try #require(copy.layers.firstIndex { $0.name == "Triangle" })
+        let vector = try #require(copy.layers[index].vector)
+        #expect(vector.paths.first?.nodes == picture.layers.last?.vector?.paths.first?.nodes)
+        #expect(vector.paths.first?.fillGradient == path.fillGradient)
+        copy.layers[index].opacity = 0.25
+        let saved = try PXDWriter.fileWrapper(for: copy, original: first)
+        let before = try info(first, row.identifier)
+        let after = try info(saved, row.identifier)
+        #expect(before["shape-shapeData"] == after["shape-shapeData"])
+        #expect(before["styles-data"] == after["styles-data"])
+        let text = try info(original, "TEXT")
+        #expect(try info(saved, "TEXT") == text)
+    }
+
     @Test func unchangedDocumentsAreLeftAsTheyWere() throws {
         let original = try document()
         let composition = try PXDReader.composition(from: original)

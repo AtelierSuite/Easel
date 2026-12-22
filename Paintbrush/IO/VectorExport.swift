@@ -132,8 +132,13 @@ package enum SVGWriter {
               layer.activeEffects.allSatisfy(isExpressible) else { return nil }
         var content: String
         if let vector = layer.vector {
-            guard vector.paths.allSatisfy(\.isExpressibleAsVector) else { return nil }
-            content = vector.paths.map { paths(for: $0, defs: &defs) }.joined()
+            let origin = vector.patternOrigin ?? .zero
+            var patterns: [PatternChoice: String] = [:]
+            content = ""
+            for path in vector.paths.flatMap(\.appearances) {
+                guard let elements = paths(for: path, origin: origin, patterns: &patterns, defs: &defs) else { return nil }
+                content += elements
+            }
         } else if let text = layer.text {
             content = textElements(text)
         } else if layer.adjustment == nil {
@@ -318,14 +323,35 @@ package enum SVGWriter {
     }
 
     /// One path's fill and stroke, and its arrowheads.
-    private static func paths(for path: VectorPath, defs: inout [String]) -> String {
+    private static func paths(for path: VectorPath, origin: CGPoint, patterns: inout [PatternChoice: String],
+                              defs: inout [String]) -> String? {
         guard !path.nodes.isEmpty else { return "" }
         var out = ""
         let outline = pathData(path.cgPath)
         if let fill = path.fill, path.isClosed {
-            if let gradient = path.fillGradient {
+            if let pattern = path.fillPattern {
+                if patterns[pattern] == nil {
+                    let id = "pattern\(defs.count)"
+                    if let definition = patternElement(pattern, origin: origin, id: id) {
+                        defs.append(definition)
+                        patterns[pattern] = id
+                    }
+                }
+                if let id = patterns[pattern] {
+                    out += "<path d=\"\(outline)\" fill=\"url(#\(id))\" fill-rule=\"evenodd\"/>\n"
+                }
+            } else if let gradient = path.fillGradient {
                 let id = "gradient\(defs.count)"
-                defs.append(gradientElement(gradient, line: path.gradientLine, id: id))
+                if gradient.kind == .angular || gradient.kind == .diamond {
+                    let rect = path.cgPath.boundingBoxOfPath.integral
+                    let line = path.gradientLine
+                    guard rect.width > 0, rect.height > 0, rect.width <= Double(Bitmap.maximumDimension),
+                          rect.height <= Double(Bitmap.maximumDimension) else { return nil }
+                    guard let tile = sweepTile(gradient, line: line, rect: rect, id: id, defs: &defs) else { return nil }
+                    defs.append(patternDefinition(id, origin: rect.origin, size: rect.size, scale: 1, tile: tile))
+                } else {
+                    defs.append(gradientElement(gradient, line: path.gradientLine, id: id))
+                }
                 out += "<path d=\"\(outline)\" fill=\"url(#\(id))\" fill-rule=\"evenodd\"/>\n"
             } else {
                 out += "<path d=\"\(outline)\" fill=\"\(color(fill))\"\(opacityAttribute("fill-opacity", fill)) fill-rule=\"evenodd\"/>\n"
@@ -346,17 +372,112 @@ package enum SVGWriter {
                 attributes += " stroke-linecap=\"\(cap)\" stroke-linejoin=\"\(style.join.rawValue)\""
                 let dashes = style.dashLengths(width: path.strokeWidth)
                 if !dashes.isEmpty { attributes += " stroke-dasharray=\"\(dashes.map { number($0) }.joined(separator: " "))\"" }
+                if style.dashPhase != 0 { attributes += " stroke-dashoffset=\"\(number(style.dashPhase))\"" }
                 out += "<path d=\"\(outline)\" \(attributes)/>\n"
             }
             for (head, atStart) in [(style.startArrow, true), (style.endArrow, false)] {
                 guard let arrow = path.arrowhead(head, atStart: atStart) else { continue }
                 let paint = arrow.isFilled
-                    ? "fill=\"\(color(stroke))\""
-                    : "fill=\"none\" stroke=\"\(color(stroke))\" stroke-width=\"\(number(path.strokeWidth))\" stroke-linecap=\"round\" stroke-linejoin=\"round\""
+                    ? "fill=\"\(color(stroke))\"\(opacityAttribute("fill-opacity", stroke))"
+                    : "fill=\"none\" stroke=\"\(color(stroke))\"\(opacityAttribute("stroke-opacity", stroke)) stroke-width=\"\(number(path.strokeWidth))\" stroke-linecap=\"round\" stroke-linejoin=\"round\""
                 out += "<path d=\"\(pathData(arrow.path))\" \(paint)/>\n"
             }
         }
+        if let text = path.text, !text.string.isEmpty {
+            let id = "baseline\(defs.count)"
+            var baseline = path
+            baseline.extraContours = nil
+            defs.append("<path id=\"\(id)\" d=\"\(pathData(baseline.cgPath))\"/>")
+            let weight = text.isBold ? "bold" : "normal"
+            out += "<text xml:space=\"preserve\" font-family=\"system-ui, sans-serif\" font-size=\"\(number(max(1, text.fontSize)))\" font-weight=\"\(weight)\""
+            out += " fill=\"\(color(text.color))\"\(opacityAttribute("fill-opacity", text.color))>"
+            out += "<textPath xlink:href=\"#\(id)\" startOffset=\"\(number(text.start * 100))%\">\(escaped(text.string))</textPath></text>\n"
+        }
         return out
+    }
+
+    private static func patternDefinition(_ id: String, origin: CGPoint, size: CGSize, scale: Double, tile: String) -> String {
+        let w = number(size.width), h = number(size.height)
+        return """
+        <pattern id="\(id)" patternUnits="userSpaceOnUse" x="\(number(origin.x))" y="\(number(origin.y))" width="\(number(size.width * scale))" height="\(number(size.height * scale))" viewBox="0 0 \(w) \(h)" preserveAspectRatio="none">
+        \(tile)
+        </pattern>
+        """
+    }
+
+    private static func patternElement(_ pattern: PatternChoice, origin: CGPoint, id: String) -> String? {
+        let scale = max(pattern.scale, 0.05)
+        guard let preset = pattern.preset else {
+            guard let tile = pattern.tile(in: []) else { return nil }
+            let size = CGSize(width: tile.width, height: tile.height)
+            return patternDefinition(id, origin: origin, size: size, scale: scale,
+                                     tile: imageElement(tile, rect: CGRect(origin: .zero, size: size)))
+        }
+        let ink = color(pattern.color)
+        let fill = "fill=\"\(ink)\"\(opacityAttribute("fill-opacity", pattern.color))"
+        let stroke = "fill=\"none\" stroke=\"\(ink)\"\(opacityAttribute("stroke-opacity", pattern.color))"
+        let tile: String
+        switch preset {
+        case .dots: tile = "<circle cx=\"12\" cy=\"12\" r=\"4.8\" \(fill)/>"
+        case .stripes: tile = "<rect width=\"24\" height=\"12\" \(fill)/>"
+        case .checker: tile = "<path d=\"M0 0h12v12H0zM12 12h12v12H12z\" \(fill)/>"
+        case .grid: tile = "<rect width=\"24\" height=\"2\" \(fill)/><rect width=\"2\" height=\"24\" \(fill)/>"
+        case .diagonal: tile = "<path d=\"M-24 24L0 0M0 24L24 0M24 24L48 0\" stroke-width=\"4.32\" \(stroke)/>"
+        case .waves: tile = "<path d=\"M0 12C8 2.4 16 21.6 24 12\" stroke-width=\"2.88\" \(stroke)/>"
+        }
+        return patternDefinition(id, origin: origin, size: CGSize(width: 24, height: 24), scale: scale, tile: tile)
+    }
+
+    private static func sweepTile(_ gradient: PaintGradient, line: (start: CGPoint, end: CGPoint),
+                                  rect: CGRect, id: String, defs: inout [String]) -> String? {
+        let dx = line.end.x - line.start.x, dy = line.end.y - line.start.y
+        let angle = atan2(dy, dx) * 180 / .pi
+        let center = "\(number(line.start.x - rect.minX)) \(number(line.start.y - rect.minY))"
+        let radius = hypot(rect.width, rect.height) * 2
+        let transform = "transform=\"translate(\(center)) rotate(\(number(angle)))\" shape-rendering=\"crispEdges\""
+        var tile = "", mask = ""
+        func gray(_ alpha: Double) -> RGBAColor { RGBAColor(red: alpha, green: alpha, blue: alpha) }
+        if gradient.kind == .diamond {
+            // Each quadrant projects onto the same diagonal, with t = (abs(x) + abs(y)) / length.
+            let half = hypot(dx, dy) / 2
+            let axis = (CGPoint.zero, CGPoint(x: half, y: half))
+            let paint = id + "-face"
+            func faces(_ paint: String, color: (RGBAColor) -> RGBAColor) -> String {
+                let stops = gradient.sortedStops.map { PaintGradient.Stop(location: $0.location, color: color($0.color)) }
+                defs.append(gradientElement(PaintGradient(stops: stops), line: axis, id: paint))
+                return ["1 1", "-1 1", "-1 -1", "1 -1"].map { scale in
+                    "<rect width=\"\(number(radius))\" height=\"\(number(radius))\" transform=\"scale(\(scale))\" fill=\"url(#\(paint))\"/>"
+                }.joined()
+            }
+            tile = faces(paint) { RGBAColor(red: $0.red, green: $0.green, blue: $0.blue) }
+            if gradient.sortedStops.contains(where: { $0.color.alpha < 1 }) {
+                mask = faces(id + "-gray") { gray($0.alpha) }
+            }
+        } else {
+            guard let table = gradient.lookupTable() else { return nil }
+            func point(_ index: Int) -> String {
+                let t = min(1, max(0, (Double(index) - 0.5) / 255)) * 2 * Double.pi
+                return "\(number(radius * cos(t))) \(number(radius * sin(t)))"
+            }
+            let translucent = gradient.sortedStops.contains { $0.color.alpha < 1 }
+            var previous = point(0)
+            for i in 0..<256 {
+                let next = point(i + 1)
+                let alpha = Double(table[i * 4 + 3])
+                func channel(_ j: Int) -> Double { Double(table[i * 4 + j]) / max(1, alpha) }
+                let ink = RGBAColor(red: channel(0), green: channel(1), blue: channel(2))
+                let path = "<path d=\"M0 0L\(previous) \(next)Z\""
+                tile += "\(path) fill=\"\(color(ink))\"/>"
+                if translucent { mask += "\(path) fill=\"\(color(gray(alpha / 255)))\"/>" }
+                previous = next
+            }
+        }
+        let paint = "<g style=\"isolation:isolate\" \(transform)>\(tile)</g>"
+        guard !mask.isEmpty else { return paint }
+        // Composite opacity once so shared edges cannot darken translucent fills in WebKit.
+        let bounds = "x=\"0\" y=\"0\" width=\"\(number(rect.width))\" height=\"\(number(rect.height))\""
+        let opacity = "<mask id=\"\(id)-alpha\" maskUnits=\"userSpaceOnUse\" \(bounds)><g \(transform)>\(mask)</g></mask>"
+        return opacity + "<g mask=\"url(#\(id)-alpha)\">\(paint)</g>"
     }
 
     private static func gradientElement(_ gradient: PaintGradient, line: (start: CGPoint, end: CGPoint), id: String) -> String {

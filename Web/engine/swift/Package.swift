@@ -70,6 +70,7 @@ let package = Package(
                 "AppKit", "CoreText", "CoreVideo", "Vision", "SwiftUI", "simd", "zlib", "SQLite3",
             ],
             path: "Sources/Paintbrush",
+            exclude: ["Adobe-PDF-Notice.txt"],
             swiftSettings: [.swiftLanguageMode(paintbrushLanguageMode)]
         ),
         .target(
@@ -92,3 +93,10 @@ let package = Package(
         .executableTarget(name: "StringsTool"),
     ]
 )
+
+#if !os(Windows)
+package.targets.append(.executableTarget(
+    name: "PaintbrushTests", dependencies: ["Paintbrush"],
+    linkerSettings: [.unsafeFlags(["-Xlinker", "-z", "-Xlinker", "stack-size=8388608"])]
+))
+#endif

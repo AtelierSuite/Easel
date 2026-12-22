@@ -246,6 +246,34 @@ struct PSDReaderTests {
         #expect(TestImages.pixel(mask.image.cgImage, x: 16, y: 5).alpha == 0)
     }
 
+    @Test(arguments: [false, true])
+    func unmaskedFillKeepsItsDescriptorUntilEdited(gradient: Bool) throws {
+        let canvas = CGSize(width: 64, height: 32)
+        let nodes = [(0, 0), (64, 0), (64, 32), (0, 32)].map { VectorNode(point: CGPoint(x: $0.0, y: $0.1)) }
+        let ramp = PaintGradient(kind: .linear, stops: [.init(location: 0, color: .black), .init(location: 1, color: .white)])
+        let path = VectorPath(nodes: nodes, isClosed: true, fill: .black, fillGradient: gradient ? ramp : nil, strokeWidth: 0)
+        let blocks = try #require(PSDVectorMask.shape(.vector([path], name: "Fill"), canvas: canvas))
+        let fill = try #require(blocks.first { $0.key == (gradient ? "GdFl" : "SoCo") })
+        let source = PSDBuilder(width: 64, height: 32, layers: [
+            .init(name: "Fill", rect: (0, 0, 0, 0), color: (0, 0, 0, 0),
+                  blocks: [(fill.key, fill.data + (fill.data.count % 2 == 0 ? [] : [0]))])
+        ]).build()
+        var document = try PSDReader.composition(from: source)
+        var content = try #require(document.layers.first?.vector)
+        #expect(content.paths.first?.fillGradient == path.fillGradient)
+        let bounds = try #require(content.paths.first?.cgPath.boundingBoxOfPath)
+        #expect(bounds.applying(document.layers[0].affineTransform) == CGRect(origin: .zero, size: canvas))
+        let saved = try PSDWriter.data(for: document)
+        #expect(saved.range(of: Data(fill.data)) != nil)
+        #expect(saved.range(of: Data("8BIMvmsk".utf8)) == nil)
+        content.paths[0].fillGradient = nil
+        content.paths[0].fill = .white
+        document.layers[0].setVector(content)
+        let edited = try PSDReader.composition(from: PSDWriter.data(for: document, large: true))
+        #expect(edited.layers.first?.vector?.paths.first?.fill == .white)
+        #expect(edited.layers.first?.vector?.paths.first?.fillGradient == nil)
+    }
+
     @Test func colourFillsWithoutPixelsFillTheirShape() throws {
         // A colour fill, red, with no pixels kept.
         var fill: [UInt8] = []

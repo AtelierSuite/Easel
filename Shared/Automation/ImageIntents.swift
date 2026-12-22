@@ -58,10 +58,10 @@ struct ResizeImageIntent: AppIntent {
     @Parameter(title: "Intent.Parameter.Image", supportedContentTypes: [.image])
     var image: IntentFile
 
-    @Parameter(title: "Intent.Parameter.Width", inclusiveRange: (1, 8192))
+    @Parameter(title: "Intent.Parameter.Width", inclusiveRange: (1, 30000))
     var width: Int?
 
-    @Parameter(title: "Intent.Parameter.Height", inclusiveRange: (1, 8192))
+    @Parameter(title: "Intent.Parameter.Height", inclusiveRange: (1, 30000))
     var height: Int?
 
     @Parameter(title: "Intent.Parameter.KeepProportions", default: true)

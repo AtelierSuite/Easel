@@ -45,7 +45,17 @@ package struct LayerMask: Equatable, Sendable {
             }
         }
         var copy = self
-        if let made = pixels.makeImage() { copy.image = LayerImage(made) }
+        if let made = pixels.makeImage() {
+            var inverted: PrecisionRaster?
+            if let source = image.precision, source.mode == 1, source.matches(width: image.width, height: image.height) {
+                var values = Array(source.planes[0])
+                for i in 0..<(image.width * image.height) {
+                    source.store(1 - source.sample(values, i), in: &values, at: i)
+                }
+                inverted = PrecisionRaster(mode: 1, depth: source.depth, planes: [Data(values)], profile: nil)
+            }
+            copy.image = LayerImage(made, precision: inverted)
+        }
         return copy
     }
 
@@ -104,5 +114,64 @@ extension Layer {
     package var activeMask: LayerMask? {
         guard let mask, mask.isEnabled else { return nil }
         return mask
+    }
+}
+
+extension Composition {
+    package mutating func applyEdgeMask(_ mask: LayerMask, to id: UUID, cleanColors: Bool) -> UUID? {
+        guard let layer = self[id], layer.mask == nil, !isLocked(layer) else { return nil }
+        guard cleanColors else {
+            self[id]?.mask = mask
+            return id
+        }
+        guard layer.text == nil, layer.vector == nil, layer.smartObject == nil, layer.adjustment == nil,
+              layer.missingLink == nil, let cleaned = mask.cleaningEdgeColors(in: layer.image.cgImage),
+              let copy = duplicate(id) else { return nil }
+        self[id]?.isVisible = false
+        self[copy]?.isVisible = true
+        self[copy]?.image = LayerImage(cleaned)
+        self[copy]?.mask = mask
+        self[copy]?.photoshop = nil
+        self[copy]?.pixelmator = nil
+        return copy
+    }
+}
+
+extension LayerMask {
+    fileprivate func cleaningEdgeColors(in source: CGImage) -> CGImage? {
+        guard var picture = Bitmap.pixels(of: source), let matte = Bitmap.pixels(of: image.cgImage),
+              picture.width == matte.width, picture.height == matte.height else { return nil }
+        let width = picture.width, height = picture.height
+        let directions = [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)]
+        for index in 0..<(width * height) {
+            let offset = 4 * index
+            let coverage = Int(matte.bytes[offset + 3]), alpha = Int(picture.bytes[offset + 3])
+            guard coverage > 0, coverage < 245, alpha > 0 else { continue }
+            let x = index % width, y = index / width
+            var total = 0, red = 0, green = 0, blue = 0
+            for (dx, dy) in directions {
+                for distance in 1...6 {
+                    let u = x + dx * distance, v = y + dy * distance
+                    guard u >= 0, v >= 0, u < width, v < height else { break }
+                    let p = (v * width + u) * 4
+                    guard matte.bytes[p + 3] > 0, picture.bytes[p + 3] > 0 else { break }
+                    guard matte.bytes[p + 3] >= 245, picture.bytes[p + 3] >= 192 else { continue }
+                    let weight = 360 / (distance * distance * (dx * dx + dy * dy))
+                    total += Int(picture.bytes[p + 3]) * weight
+                    red += Int(picture.bytes[p]) * weight
+                    green += Int(picture.bytes[p + 1]) * weight
+                    blue += Int(picture.bytes[p + 2]) * weight
+                    break
+                }
+            }
+            guard total > 0 else { continue }
+            let strength = min(255, 2 * (245 - coverage))
+            for (channel, sum) in [red, green, blue].enumerated() {
+                let target = min(alpha, (sum * alpha + total / 2) / total)
+                let old = Int(picture.bytes[offset + channel])
+                picture.bytes[offset + channel] = UInt8((target * strength + old * (255 - strength) + 127) / 255)
+            }
+        }
+        return picture.makeImage()
     }
 }

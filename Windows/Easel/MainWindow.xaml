@@ -68,6 +68,10 @@
                 <ColumnDefinition x:Name="ToolbarInspectorColumn" Width="292" />
             </Grid.ColumnDefinitions>
             <StackPanel x:Name="ToolbarLeft" Orientation="Horizontal" Spacing="2">
+                <StackPanel x:Name="ContentsBar" Orientation="Horizontal" Visibility="Collapsed" Spacing="4">
+                    <Button x:Name="FinishObject" Style="{StaticResource ToolButton}" />
+                    <Button x:Name="DiscardObject" Style="{StaticResource ToolButton}" />
+                </StackPanel>
                 <Button x:Name="UndoButton" Style="{StaticResource ToolButton}" Click="OnCommand" Tag="undo"><FontIcon Glyph="&#xE7A7;" FontSize="16" /></Button>
                 <Button x:Name="RedoButton" Style="{StaticResource ToolButton}" Click="OnCommand" Tag="redo"><FontIcon Glyph="&#xE7A6;" FontSize="16" /></Button>
                 <Border Style="{StaticResource ToolSeparator}" />
@@ -102,7 +106,7 @@
 
         <Grid x:Name="CanvasArea" Grid.Row="2" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
             <Border x:Name="CanvasHost" />
-            <Border x:Name="ToolPalette" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="12" Width="44" CornerRadius="22" Padding="0,10,0,10"
+            <Border x:Name="ToolPalette" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="12" Width="44" CornerRadius="{ThemeResource OverlayCornerRadius}" Padding="0,6"
                     Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}" BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}" BorderThickness="1">
                 <ScrollViewer VerticalScrollBarVisibility="Hidden">
                     <StackPanel x:Name="ToolStack" HorizontalAlignment="Center" Spacing="2" />

@@ -83,3 +83,41 @@ extension Composition {
         }
     }
 }
+
+extension Composition {
+    package mutating func transformTogether(_ ids: [Layer.ID], fit: Bool = false, reset: Bool = false,
+                                           change: (inout LayerTransform) -> Void) {
+        var seen = Set<Layer.ID>()
+        let indices = ids.compactMap { id -> Int? in
+            guard seen.insert(id).inserted, let i = index(of: id), !isLocked(layers[i]) else { return nil }
+            return i
+        }
+        guard let first = indices.first else { return }
+        let bounds = indices.reduce(CGRect.null) { $0.union(layers[$1].bounds) }
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let pivot = CGPoint(x: bounds.midX, y: bounds.midY)
+        let anchor = layers[first].transform
+        var target = anchor
+        change(&target)
+        let centered = fit || reset
+        let destination = centered ? CGPoint(x: size.width / 2, y: size.height / 2)
+            : CGPoint(x: pivot.x + (target.position.x - anchor.position.x), y: pivot.y + (target.position.y - anchor.position.y))
+        let scale = fit ? min(size.width / bounds.width, size.height / bounds.height)
+            : target.uniformScale / max(0.000001, anchor.uniformScale)
+        let sx = (anchor.scaleX < 0) == (target.scaleX < 0) ? scale : -scale
+        let sy = (anchor.scaleY < 0) == (target.scaleY < 0) ? scale : -scale
+        let sign = (sx < 0) == (sy < 0) ? 1.0 : -1.0
+        let angle = target.rotation - sign * anchor.rotation
+        let matrix = CGAffineTransform(translationX: destination.x, y: destination.y)
+            .rotated(by: angle).scaledBy(x: sx, y: sy).translatedBy(x: -pivot.x, y: -pivot.y)
+        for i in indices {
+            var t = layers[i].transform
+            t.position = t.position.applying(matrix)
+            t.scaleX *= sx
+            t.scaleY *= sy
+            let rotation = sign * t.rotation + angle
+            t.rotation = atan2(sin(rotation), cos(rotation))
+            layers[i].transform = t
+        }
+    }
+}

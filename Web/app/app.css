@@ -460,6 +460,12 @@ body {
 
 /* MARK: - New image */
 
+.app__presets {
+  max-height: 40vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
 .app__new-form .ds-text-input {
   width: 96px;
 }
@@ -737,4 +743,115 @@ body {
   padding-left: var(--ds-spacing-05);
   font: var(--ds-type-body);
   color: var(--ds-text-secondary);
+}
+
+.app__detail {
+  position: absolute;
+  pointer-events: none;
+}
+
+.app__styles {
+  display: grid;
+  gap: 8px;
+  max-height: 55vh;
+  overflow: auto;
+}
+
+.app__channels {
+  overflow: auto;
+  max-height: 55dvh;
+}
+
+.app__channels > div {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-spacing-02);
+  margin-block: var(--ds-spacing-02);
+  flex-wrap: wrap;
+}
+
+.app__channels [data-load] {
+  flex: 1 1 140px;
+  min-width: 0;
+  height: auto;
+  justify-content: start;
+}
+
+.app__channels img {
+  object-fit: contain;
+}
+
+.app__channels span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app__refine {
+  display: grid;
+  gap: var(--ds-spacing-03);
+  max-height: 68dvh;
+  overflow: auto;
+}
+
+.app__edgeSurface {
+  position: relative;
+  height: min(26dvh, 260px);
+}
+
+.app__edgeSurface canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.app__refine img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.app__characters {
+  max-height: 72dvh;
+  overflow: auto;
+}
+
+.app__characters fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  min-width: 0;
+  gap: var(--ds-spacing-03);
+}
+
+.app__characters fieldset > div,
+.app__characters fieldset > label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ds-spacing-03);
+}
+
+.app__characters input[type="number"] {
+  margin-inline-start: auto;
+  width: 82px;
+}
+
+.app__characters .app__character-preview {
+  display: block;
+  max-height: 100px;
+  overflow: auto;
+  white-space: pre;
+  font-size: 20px;
+  line-height: 2;
+  text-align: center;
+}
+
+.app__character-preview mark {
+  color: inherit;
+  background: color-mix(in srgb, var(--ds-accent) 23%, transparent);
 }

@@ -8,6 +8,9 @@ import { decodeHEIC, isHEIF } from "./heic.js";
 
 const DOCUMENT_TYPES = {
   "image/vnd.adobe.photoshop": [".psd", ".psb"],
+  "image/x-adobe-dng": [".dng"],
+  "application/pdf": [".pdf", ".ai"],
+  "application/zip": [".zip"],
   "application/octet-stream": [".pxd", ".easel"],
   "image/png": [".png"],
   "image/jpeg": [".jpg", ".jpeg"],
@@ -20,9 +23,14 @@ const DOCUMENT_TYPES = {
 };
 
 /** The longest side the engine keeps a picture at, as `Bitmap.maximumDimension`. */
-const MAX_SIDE = 8192;
+export const MAX_SIDE = 30000;
+export const MAX_PIXELS = 67108864;
 
-const ENGINE_READS = new Set(["psd", "psb", "pxd", "easel", "zip", "png", "jpg", "jpeg", "gif"]);
+function oversized({ width, height }) {
+  return Math.max(width, height) > MAX_SIDE || width * height > MAX_PIXELS;
+}
+
+const ENGINE_READS = new Set(["dng", "pdf", "ai", "psd", "psb", "pxd", "easel", "zip", "png", "jpg", "jpeg", "gif"]);
 
 const extension = (name) => (name.includes(".") ? name.slice(name.lastIndexOf(".") + 1).toLowerCase() : "");
 
@@ -78,7 +86,7 @@ export async function choosePackage() {
       const directory = await window.showDirectoryPicker({ id: "easel-package" });
       const entries = [];
       await readDirectory(directory, "", entries);
-      return { name: directory.name, bytes: zip(entries) };
+      return { name: directory.name, bytes: zip(entries), directory, manifest: packageManifest(entries) };
     } catch (error) {
       if (error.name === "AbortError") return null;
     }
@@ -106,11 +114,11 @@ export async function droppedDocument(dataTransfer) {
   const item = [...(dataTransfer.items ?? [])].find((i) => i.kind === "file");
   const entry = item?.webkitGetAsEntry?.();
   const file = dataTransfer.files?.[0];
-  const handlePromise = entry?.isDirectory ? null : item?.getAsFileSystemHandle?.().catch(() => null);
+  const handlePromise = item?.getAsFileSystemHandle?.().catch(() => null);
   if (entry?.isDirectory) {
     const entries = [];
     await readChildren(entry, "", entries);
-    return { name: entry.name, bytes: zip(entries), isPackage: true };
+    return { name: entry.name, bytes: zip(entries), isPackage: true, directory: await handlePromise, manifest: packageManifest(entries) };
   }
   const handle = await handlePromise;
   return file ? { file, handle: handle?.kind === "file" ? handle : undefined } : null;
@@ -138,7 +146,7 @@ async function readChildren(directory, prefix, entries) {
 /** Whether a file is a picture rather than a layered document. */
 export function isPicture(file) {
   const kind = extension(file.name);
-  return file.type.startsWith("image/") ? !["psd", "psb", "pxd", "easel", "zip"].includes(kind) : ["png", "jpg", "jpeg", "gif"].includes(kind);
+  return file.type.startsWith("image/") ? !["pdf", "ai", "psd", "psb", "pxd", "easel", "zip"].includes(kind) : ["png", "jpg", "jpeg", "gif"].includes(kind);
 }
 
 /**
@@ -151,7 +159,7 @@ export async function bytesForEngine(file) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     // A picture larger than the engine keeps is shrunk by the browser, rather than decoded whole in the engine's memory.
     const size = pictureSize(bytes);
-    if (size && Math.max(size.width, size.height) > MAX_SIDE) return decodePicture(file, size);
+    if (size && oversized(size)) return decodePicture(file, size);
     return bytes;
   }
   return decodePicture(file);
@@ -184,7 +192,10 @@ export function pictureSize(bytes) {
 
 /** The size a picture is decoded at: no side past what the engine keeps. */
 function fitted({ width, height }) {
-  const scale = Math.min(1, MAX_SIDE / Math.max(width, height));
+  let scale = Math.min(1, MAX_SIDE / Math.max(width, height), Math.sqrt(MAX_PIXELS / width / height));
+  if (Math.ceil(width * scale) * Math.ceil(height * scale) > MAX_PIXELS) {
+    scale = Math.min((Math.ceil(width * scale) - 1) / width, (Math.ceil(height * scale) - 1) / height);
+  }
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
 
@@ -211,32 +222,8 @@ function needsBrowser(bytes) {
  * Pictures it can't decode either are left out.
  */
 export async function picturesInside(bytes) {
-  if (bytes.length < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) return [];
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let end = -1;
-  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
-    if (view.getUint32(i, true) === 0x06054b50) {
-      end = i;
-      break;
-    }
-  }
-  if (end < 0) return [];
-  let entry = view.getUint32(end + 16, true);
-  const count = view.getUint16(end + 10, true);
   const found = [];
-  for (let n = 0; n < count && entry + 46 <= bytes.length && view.getUint32(entry, true) === 0x02014b50; n++) {
-    const method = view.getUint16(entry + 10, true);
-    const size = view.getUint32(entry + 20, true);
-    const nameLength = view.getUint16(entry + 28, true), extraLength = view.getUint16(entry + 30, true), commentLength = view.getUint16(entry + 32, true);
-    const local = view.getUint32(entry + 42, true);
-    entry += 46 + nameLength + extraLength + commentLength;
-    if (local + 30 > bytes.length || view.getUint32(local, true) !== 0x04034b50) continue;
-    const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
-    const stored = bytes.subarray(start, start + size);
-    let data;
-    if (method === 0) data = stored;
-    else if (method === 8) data = new Uint8Array(await new Response(new Blob([stored]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
-    else continue;
+  for await (const { data } of archiveFiles(bytes)) {
     if (!needsBrowser(data)) continue;
     const key = pictureKey(data);
     if (found.some((picture) => picture.key === key)) continue;
@@ -255,12 +242,12 @@ export async function decodePicture(blob, size = null) {
   try {
     const options = { premultiplyAlpha: "none", colorSpaceConversion: "default" };
     let bitmap;
-    if (size && Math.max(size.width, size.height) > MAX_SIDE) {
+    if (size && oversized(size)) {
       const target = fitted(size);
       bitmap = await createImageBitmap(blob, { ...options, resizeWidth: target.width, resizeHeight: target.height, resizeQuality: "high" });
     } else {
       bitmap = await createImageBitmap(blob, options);
-      if (Math.max(bitmap.width, bitmap.height) > MAX_SIDE) {
+      if (oversized(bitmap)) {
         const target = fitted(bitmap);
         const whole = bitmap;
         bitmap = await createImageBitmap(whole, { ...options, resizeWidth: target.width, resizeHeight: target.height, resizeQuality: "high" });
@@ -380,4 +367,97 @@ export function zip(entries) {
     position += part.length;
   }
   return out;
+}
+
+async function* archiveFiles(bytes) {
+  if (bytes.length < 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) return [];
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let end = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      end = i;
+      break;
+    }
+  }
+  if (end < 0) return [];
+  let entry = view.getUint32(end + 16, true);
+  const count = view.getUint16(end + 10, true);
+
+  for (let n = 0; n < count && entry + 46 <= bytes.length && view.getUint32(entry, true) === 0x02014b50; n++) {
+    const path = new TextDecoder().decode(bytes.subarray(entry + 46, entry + 46 + view.getUint16(entry + 28, true)));
+    const method = view.getUint16(entry + 10, true);
+    const size = view.getUint32(entry + 20, true);
+    const nameLength = view.getUint16(entry + 28, true), extraLength = view.getUint16(entry + 30, true), commentLength = view.getUint16(entry + 32, true);
+    const local = view.getUint32(entry + 42, true);
+    entry += 46 + nameLength + extraLength + commentLength;
+    if (local + 30 > bytes.length || view.getUint32(local, true) !== 0x04034b50) continue;
+    const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    const stored = bytes.subarray(start, start + size);
+    let data;
+    if (method === 0) data = stored;
+    else if (method === 8) data = new Uint8Array(await new Response(new Blob([stored]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
+    else continue;
+    yield { path, data };
+  }
+}
+
+export async function savePackage(parent, name, bytes) {
+  const folderName = name + ".easel";
+  for await (const entry of parent.keys()) {
+    if (entry.toLowerCase() === folderName.toLowerCase()) throw new DOMException(folderName, "InvalidModificationError");
+  }
+  const folder = await parent.getDirectoryHandle(folderName, { create: true });
+  await writePackage(folder, bytes);
+}
+
+function packageManifest(entries) {
+  const manifest = entries.find((entry) => entry.path === "Manifest.json");
+  return manifest && new TextDecoder().decode(manifest.bytes);
+}
+
+export async function writePackage(folder, bytes, previous = null) {
+  async function checkManifest() {
+    if (previous === null) return;
+    const handle = await folder.getFileHandle("Manifest.json");
+    if (await (await handle.getFile()).text() !== previous) throw new DOMException("Manifest.json", "InvalidStateError");
+  }
+  await checkManifest();
+  let manifest;
+  async function write(directory, filename, data) {
+    const file = await directory.getFileHandle(filename, { create: true });
+    const stream = await file.createWritable();
+    await stream.write(data);
+    await stream.close();
+  }
+  for await (const { path, data } of archiveFiles(bytes)) {
+    if (path === "Manifest.json") {
+      manifest = data;
+      continue;
+    }
+    const parts = path.split("/");
+    const file = parts.pop();
+    let directory = folder;
+    for (const part of parts) directory = await directory.getDirectoryHandle(part, { create: true });
+    await write(directory, file, data);
+  }
+  if (!manifest) throw new Error("Manifest.json");
+  await checkManifest();
+  await write(folder, "Manifest.json", manifest);
+  if (!previous) return;
+  // Only retire files written by this editor and referenced by the old manifest.
+  try {
+    const layers = await folder.getDirectoryHandle("Layers");
+    const old = JSON.parse(previous);
+    const names = new Set();
+    for (const record of [old, ...old.layers, ...(old.groupMasks ?? []), ...(old.patterns ?? [])]) {
+      for (const key of ["file", "maskFile", "smartFile", "filterMaskFile", "photoshopFile"]) {
+        const name = record[key];
+        if (typeof name === "string" && /^web-[A-F0-9-]{36}-[a-zA-Z0-9-]+\.(png|plist)$/.test(name)) names.add(name);
+      }
+    }
+    for (const name of names) await layers.removeEntry(name).catch(() => {});
+  } catch {
+    // Cleanup must not invalidate an already committed save.
+  }
+  return new TextDecoder().decode(manifest);
 }

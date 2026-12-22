@@ -5,6 +5,7 @@ import Foundation
 package struct TextRun: Codable, Hashable, Sendable {
     package struct Style: Codable, Hashable, Sendable {
         package var color: RGBAColor?
+        package var fontName: String?
         /// The run's size as a multiple of the layer's.
         package var sizeScale: Double?
         package var isBold: Bool?
@@ -16,6 +17,15 @@ package struct TextRun: Codable, Hashable, Sendable {
         /// How far the characters sit above the line, as a fraction of the
         /// font size; negative below it.
         package var baselineShift: Double?
+
+        package mutating func setScript(_ position: String) {
+            switch position {
+            case "super": sizeScale = 0.65; baselineShift = 0.36
+            case "sub": sizeScale = 0.65; baselineShift = -0.2
+            case "normal": sizeScale = nil; baselineShift = nil
+            default: break
+            }
+        }
 
         package var isPlain: Bool { self == Style() }
     }
@@ -30,7 +40,7 @@ package struct TextRun: Codable, Hashable, Sendable {
 
 extension TextContent {
     /// The style each UTF-16 unit of the string has, one entry a unit.
-    private var unitStyles: [TextRun.Style] {
+    var unitStyles: [TextRun.Style] {
         var styles = [TextRun.Style](repeating: TextRun.Style(), count: string.utf16.count)
         for run in runs ?? [] {
             let start = max(0, run.location), end = min(styles.count, run.location + run.length)
@@ -42,7 +52,7 @@ extension TextContent {
 
     /// Runs again from a style a unit, joining neighbours alike and leaving
     /// plain stretches out.
-    private static func runs(from styles: [TextRun.Style]) -> [TextRun]? {
+    static func runs(from styles: [TextRun.Style]) -> [TextRun]? {
         var runs: [TextRun] = []
         var index = 0
         while index < styles.count {
@@ -67,6 +77,7 @@ extension TextContent {
             if picked.contains(where: { $0[keyPath: keyPath] != shared[keyPath: keyPath] }) { shared[keyPath: keyPath] = nil }
         }
         keep(\.color)
+        keep(\.fontName)
         keep(\.sizeScale)
         keep(\.isBold)
         keep(\.isItalic)

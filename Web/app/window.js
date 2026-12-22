@@ -4,10 +4,11 @@
 import { attachMenuBar, attachToolbarOverflow, openMenu } from "../design/menus.js";
 import { dismissSheet } from "../design/sheets.js";
 import { t, language } from "./i18n.js";
-import { chooseFile, choosePackage, droppedDocument, bytesForEngine, decodePicture, isPicture, picturesInside, readHandle, saveFile } from "./files.js";
+import { MAX_SIDE, MAX_PIXELS, zip, chooseFile, choosePackage, droppedDocument, bytesForEngine, decodePicture, isPicture, picturesInside, readHandle, saveFile, savePackage, writePackage } from "./files.js";
 import * as storage from "./storage.js";
 import { Tools } from "./tools.js";
 import { GPUCanvas } from "./canvas.js";
+import { layerItems, guideItems, drawGuides } from "./panels.js";
 import { LayersInspector } from "./inspector.js";
 
 const icon = (path, extra = "") => `<svg class="ds-icon" viewBox="0 0 16 16" aria-hidden="true"${extra}>${path}</svg>`;
@@ -93,8 +94,8 @@ export class EaselWindow {
       </div>
       <div class="ds-window__content app__content">
         <div class="app__start"></div>
-        <div class="app__viewport" hidden><div class="app__stage"><canvas class="app__canvas"></canvas><svg class="app__overlay" aria-hidden="true"><g class="app__draft"></g><g class="app__ants"></g></svg></div></div>
-        <div class="app__busy" hidden><div class="ds-spinner"></div><span class="ds-caption"></span></div>
+        <div class="app__viewport" hidden><div class="app__stage"><canvas class="app__canvas" role="img" aria-label="${escapeHTML(t("Web.Canvas"))}"></canvas><svg class="app__overlay" aria-hidden="true"><g class="app__guides"></g><g class="app__draft"></g><g class="app__ants"></g></svg></div></div>
+        <div class="app__busy" role="status" aria-live="polite" hidden><div class="ds-spinner"></div><span class="ds-caption"></span></div>
       </div>
       <aside class="ds-inspector app__inspector" aria-label="${escapeHTML(t("Web.Layers.Title"))}" hidden></aside>
       <div class="ds-status-bar app__status" hidden>
@@ -111,6 +112,14 @@ export class EaselWindow {
     this.stage = $(".app__stage");
     this.canvas = $(".app__canvas");
     this.overlay = $(".app__overlay");
+    this.detail = document.createElement("div");
+    this.detail.className = "app__detail";
+    this.detail.setAttribute("aria-hidden", "true");
+    this.overlay.before(this.detail);
+    this.viewport.addEventListener("scroll", () => this.scheduleDetail());
+    for (const type of ["pointerdown", "pointerup", "pointercancel"]) {
+      this.viewport.addEventListener(type, () => this.scheduleDetail(), true);
+    }
     this.draftLayer = $(".app__draft");
     this.ants = $(".app__ants");
     this.busy = $(".app__busy");
@@ -127,6 +136,8 @@ export class EaselWindow {
     this.menuBar = attachMenuBar($(".ds-menu-bar"), this.menus(), { label: "Easel" });
     attachToolbarOverflow(this.toolbar);
     this.pendingEdits = 0;
+    this.rulers = false;
+    this.snap = false;
     try {
       this.canvasView = new GPUCanvas(this.canvas);
       this.canvasView.onRestore = () => this.render();
@@ -173,6 +184,7 @@ export class EaselWindow {
             { label: t("Web.Menu.OpenPackage"), action: () => self.perform("openPackage") },
             { label: t("Web.Menu.OpenSample"), action: () => self.perform("sample") },
             { separator: true },
+            { label: t("Menu.Save"), shortcut: shortcut("S"), disabled: !has(), action: () => self.save() },
             { label: t("Menu.Export"), disabled: !has(), submenu: self.exportItems() },
             { separator: true },
             { label: t("Menu.Close"), shortcut: shortcut("W"), disabled: !has(), action: () => self.perform("close") },
@@ -183,10 +195,26 @@ export class EaselWindow {
         label: t("Menu.Edit"),
         get items() {
           return [
+            { label: t("Edit.Cut"), shortcut: shortcut("X"), disabled: !self.info?.selection, action: () => self.panel.copy(true) },
+            { label: t("Edit.Copy"), shortcut: shortcut("C"), disabled: !has(), action: () => self.panel.copy() },
+            { label: t("Edit.Paste"), shortcut: shortcut("V"), disabled: !has(), action: () => self.panel.paste() },
+            { label: t("Menu.ImportImage"), disabled: !has(), action: () => self.panel.importFile() },
+            { separator: true },
+            { label: t("Canvas.SuperResolution"), disabled: !self.info?.canEnlarge, action: () => self.edit("enlarge", {}, { all: true }) },
+            { label: t("Canvas.Resample"), disabled: !has(), action: () => self.newImage("resize") },
+            { label: t("Panel.ImageSize.Title"), disabled: !has(), action: () => self.newImage("canvas") },
+            { label: t("Panel.History.Title"), disabled: !has(), submenu: Array.from({ length: self.info?.historyCount ?? 0 }, (_, index) => ({
+              label: index ? "#" + index : t("History.Opened"), checked: index === self.info.historyIndex,
+              action: () => self.edit("history", { index }, { all: true }),
+            })) },
             { label: t("Toolbar.Undo"), shortcut: shortcut("Z"), disabled: !self.info?.canUndo, action: () => self.perform("undo") },
             { label: t("Toolbar.Redo"), shortcut: isMac ? "⇧⌘Z" : "Ctrl+Y", disabled: !self.info?.canRedo, action: () => self.perform("redo") },
           ];
         },
+      },
+      {
+        label: t("Menu.Layer"),
+        get items() { return layerItems(self); },
       },
       {
         label: t("Menu.Select"),
@@ -205,6 +233,7 @@ export class EaselWindow {
         label: t("Menu.View"),
         get items() {
           return [
+            ...(has() ? guideItems(self) : []),
             { label: t("Menu.ZoomIn"), shortcut: shortcut("+"), disabled: !has(), action: () => self.perform("zoomIn") },
             { label: t("Menu.ZoomOut"), shortcut: shortcut("−"), disabled: !has(), action: () => self.perform("zoomOut") },
             { label: t("Canvas.ActualSize"), shortcut: shortcut("1"), disabled: !has(), action: () => self.perform("actual") },
@@ -216,7 +245,11 @@ export class EaselWindow {
       {
         label: t("Menu.Help"),
         get items() {
-          return [{ label: t("Menu.About %@", "Easel"), action: () => self.about() }];
+          return [{ label: t("Shortcuts.Title"), action: () => {
+            const items = self.menus().slice(0, -1).flatMap((menu) => menu.items)
+              .filter((item) => item.shortcut).map((item) => item.label + "   " + item.shortcut);
+            self.confirm({ message: t("Shortcuts.Title"), items });
+          } }, { label: t("Menu.About %@", "Easel"), action: () => self.about() }];
         },
       },
     ];
@@ -224,12 +257,17 @@ export class EaselWindow {
 
   exportItems() {
     return [
+      { label: t("ExportPreset.Menu"), action: () => this.exportPresets() },
+      { label: t("Export.Assets"), action: () => this.export("assets") },
       { label: t("Export.PNG"), action: () => this.export("png") },
       { label: t("Export.JPEG"), action: () => this.exportJPEG() },
       { label: t("Export.PSD"), action: () => this.export("psd") },
       { label: t("Web.Export.PSB"), action: () => this.export("psb") },
+      ...(this.info?.canExportPXD ? [{ label: "Pixelmator Pro", action: () => this.export("pxd") }] : []),
+      { label: t("Export.PDF"), action: () => this.export("pdf") },
       { label: t("Export.SVG"), action: () => this.export("svg") },
-      { label: t("Export.Easel"), action: () => this.export("easel") },
+      ...("showDirectoryPicker" in window ? [{ label: t("Web.Export.Folder"), action: () => this.export("easel", { folder: true }) }] : []),
+      { label: t("Export.Easel") + " (.zip)", action: () => this.export("easel") },
     ];
   }
 
@@ -297,7 +335,7 @@ export class EaselWindow {
         if (event.target.closest("[data-remove]")) return;
         this.openRecord(record);
       });
-      row.addEventListener("keydown", (event) => event.key === "Enter" && this.openRecord(record));
+      row.addEventListener("keydown", (event) => event.target === row && event.key === "Enter" && this.openRecord(record));
     }
     for (const button of this.start.querySelectorAll("[data-remove]")) {
       button.addEventListener("click", async () => {
@@ -337,11 +375,11 @@ export class EaselWindow {
 
   async openPackage() {
     const chosen = await choosePackage();
-    if (chosen) await this.openPackageBytes(chosen.name, chosen.bytes);
+    if (chosen) await this.openPackageBytes(chosen.name, chosen.bytes, null, chosen.directory, chosen.manifest);
   }
 
-  async openPackageBytes(name, bytes, record = null) {
-    await this.load(() => this.openInEngine({ name, package: true }, bytes.slice()), name, { bytes: record ? null : bytes, isPackage: true, record });
+  async openPackageBytes(name, bytes, record = null, directory = null, manifest = null) {
+    await this.load(() => this.openInEngine({ name, package: true }, bytes.slice()), name, { bytes: record ? null : bytes, isPackage: true, record, directory, manifest });
   }
 
   /** Opens a file, remembering it in Open Recent by its handle, or else by a copy of it. */
@@ -368,7 +406,7 @@ export class EaselWindow {
         if (!decoded) throw error;
         return this.openInEngine({ name: file.name }, decoded);
       }
-    }, file.name, { handle, bytes: copy, record });
+    }, file.name, { handle, bytes: copy, record, lastModified: file.lastModified });
   }
 
   /** Opens a document in the engine, first handing it the pictures inside that only the browser decodes. */
@@ -409,8 +447,8 @@ export class EaselWindow {
       }
     }
     // Without a handle there's no telling two files apart but by name: the newer copy replaces the older.
-    if (!existing && !handle) existing = recents.find((entry) => !entry.handle && entry.name === name && Boolean(entry.isPackage) === isPackage) ?? null;
-    const entry = { id: existing?.id ?? crypto.randomUUID(), name, openedAt: Date.now(), isPackage: isPackage || Boolean(existing?.isPackage) };
+    if (!existing && !handle) existing = recents.find((entry) => !entry.handle && !entry.recovery && entry.name === name && Boolean(entry.isPackage) === isPackage) ?? null;
+    const entry = { id: existing?.id ?? crypto.randomUUID(), name, openedAt: Date.now(), recovery: Boolean(existing?.recovery), isPackage: isPackage || Boolean(existing?.isPackage) };
     if (handle) {
       entry.handle = handle;
       if (existing?.kept) await storage.removeCopy(entry.id);
@@ -420,7 +458,7 @@ export class EaselWindow {
       entry.kept = Boolean(existing?.kept);
     }
     await storage.saveRecord(entry);
-    for (const old of recents.filter((r) => r.id !== entry.id).slice(RECENT_LIMIT - 1)) await storage.removeRecord(old.id);
+    for (const old of recents.filter((r) => r.id !== entry.id && !r.recovery).slice(RECENT_LIMIT - 1)) await storage.removeRecord(old.id);
     storage.persist();
   }
 
@@ -432,7 +470,11 @@ export class EaselWindow {
       const { response } = await request();
       if (this.doc !== null) this.engine.call("close", { doc: this.doc }).catch(() => {});
       this.doc = response.doc;
-      this.name = name.replace(/\.[^.]+$/, "");
+      this.original = remembering?.directory ?? remembering?.handle ?? null;
+      this.recoveryID = crypto.randomUUID();
+      this.originalTimestamp = remembering?.lastModified;
+      this.originalManifest = remembering?.manifest;
+      this.name = name.replace(/\.(?:easel|pxd)\.zip$|\.[^.]+$/i, "");
       this.info = response;
       this.selected = response.rows.find((row) => row.kind === "layer")?.id ?? null;
       this.thumbnails.clear();
@@ -453,7 +495,7 @@ export class EaselWindow {
     }
   }
 
-  /** Whether the document has changes that no export has saved. */
+  /** Whether the document has unsaved changes. */
   get edited() {
     return this.doc !== null && Boolean(this.info?.edited);
   }
@@ -469,19 +511,21 @@ export class EaselWindow {
     this.engine.call("close", { doc: this.doc }).catch(() => {});
     this.doc = null;
     this.info = null;
+    this.original = null;
+    this.scheduleDetail();
     this.showStart();
   }
 
-  newImage() {
+  newImage(mode = "new") {
     const backdrop = this.sheet(`
       <form class="ds-sheet" role="dialog" aria-labelledby="new-title">
         <div class="ds-sheet__body">
           <h2 class="ds-sheet__title" id="new-title">${escapeHTML(t("Web.New.Title"))}</h2>
           <div class="ds-form app__new-form">
             <label class="ds-form__label" for="new-width">${escapeHTML(t("ImageSize.Width"))}</label>
-            <span class="ds-form__control"><input class="ds-text-input ds-numeric" id="new-width" type="number" min="1" max="8192" value="2048" required> ${escapeHTML(t("ImageSize.Pixels"))}</span>
+            <span class="ds-form__control"><input class="ds-text-input ds-numeric" id="new-width" type="number" min="1" max="${MAX_SIDE}" value="2048" required> ${escapeHTML(t("ImageSize.Pixels"))}</span>
             <label class="ds-form__label" for="new-height">${escapeHTML(t("ImageSize.Height"))}</label>
-            <span class="ds-form__control"><input class="ds-text-input ds-numeric" id="new-height" type="number" min="1" max="8192" value="1536" required> ${escapeHTML(t("ImageSize.Pixels"))}</span>
+            <span class="ds-form__control"><input class="ds-text-input ds-numeric" id="new-height" type="number" min="1" max="${MAX_SIDE}" value="1536" required> ${escapeHTML(t("ImageSize.Pixels"))}</span>
             <span class="ds-form__label">${escapeHTML(t("Web.New.Background"))}</span>
             <span class="ds-form__control"><span class="ds-segmented" role="radiogroup">
               <button type="button" class="ds-segmented__segment" role="radio" aria-checked="true" data-fill="white">${escapeHTML(t("Color.White"))}</button>
@@ -495,6 +539,27 @@ export class EaselWindow {
         </div>
       </form>`);
     const form = backdrop.querySelector("form");
+    if (mode !== "new") {
+      form.querySelector("#new-title").textContent = t(mode === "canvas" ? "Panel.ImageSize.Title" : "Canvas.Resample");
+      form.querySelector("#new-width").value = this.info.width;
+      form.querySelector("#new-height").value = this.info.height;
+      form.querySelector("[type=submit]").textContent = t("Common.OK");
+      const control = form.querySelector("[data-fill]").closest(".ds-form__control");
+      const label = control.previousElementSibling;
+      if (mode === "canvas") {
+        label.textContent = t("Canvas.Extend");
+        label.htmlFor = "extend";
+        control.innerHTML = '<input type="checkbox" id="extend">';
+      } else { label.remove(); control.remove(); }
+    }
+    const widthInput = form.querySelector("#new-width");
+    const heightInput = form.querySelector("#new-height");
+    const validate = () => {
+      const exceeds = widthInput.valueAsNumber * heightInput.valueAsNumber > MAX_PIXELS;
+      heightInput.setCustomValidity(exceeds ? "≤ " + MAX_PIXELS.toLocaleString() + " " + t("ImageSize.Pixels") : "");
+    };
+    form.addEventListener("input", validate);
+    validate();
     let fill = "white";
     form.addEventListener("click", (event) => {
       const segment = event.target.closest("[data-fill]");
@@ -507,6 +572,7 @@ export class EaselWindow {
       const width = Number(form.querySelector("#new-width").value);
       const height = Number(form.querySelector("#new-height").value);
       dismissSheet(backdrop);
+      if (mode !== "new") return this.edit("resize", { width, height, canvas: mode === "canvas", extend: Boolean(form.querySelector("#extend")?.checked) }, { all: true });
       this.load(() => this.engine.call("new", { width, height, fill: fill === "white" ? [1, 1, 1, 1] : [0, 0, 0, 0] }), t("Export.DefaultName"));
     });
     form.querySelector("#new-width").select();
@@ -554,25 +620,245 @@ export class EaselWindow {
     input.focus();
   }
 
+  actionFiles() {
+    const doc = this.doc;
+    if (doc == null || this.saving || !this.info?.actionEditsLayers || this.info.recordingAction) return;
+    const picker = document.createElement("input");
+    picker.type = "file";
+    picker.accept = "image/png,image/jpeg";
+    picker.multiple = true;
+    picker.addEventListener("change", async () => {
+      if (!picker.files.length || this.saving || this.doc !== doc) return;
+      this.saving = true;
+      this.setBusy(t("Web.Exporting"));
+      try {
+        const entries = [];
+        let total = 0;
+        for (const file of picker.files) {
+          if (doc !== this.doc) return;
+          const { payload } = await this.engine.call("actionImage", { doc }, new Uint8Array(await file.arrayBuffer()));
+          total += payload.byteLength;
+          if (total > 256 * 1024 * 1024 || entries.length >= 1000) throw new Error(t("Error.ImageUnwritable"));
+          const stem = file.name.replace(/\.[^.]*$/, "").replace(/[/\\:*?"<>|%\x00-\x1f]/g, "-").slice(0, 80);
+          entries.push({ path: String(entries.length + 1) + "-" + stem + ".png", bytes: new Uint8Array(payload) });
+        }
+        this.setBusy(null);
+        await saveFile(zip(entries), "Easel.zip", "application/zip");
+      } catch (error) {
+        if (error.name !== "AbortError") this.alert(t("Web.Error.Export %@", error.message));
+      } finally {
+        this.saving = false;
+        this.setBusy(null);
+      }
+    }, { once: true });
+    picker.click();
+  }
+
+  newExportPreset(save) {
+    const field = (id, key, attributes) => `<label class="ds-form__label" for="${id}">${escapeHTML(t("ExportPreset." + key))}</label>
+      <input id="${id}" class="ds-text-input" ${attributes}>`;
+    const side = `type="number" min="1" max="${MAX_SIDE}" placeholder="${escapeHTML(t("ExportPreset.Any"))}"`;
+    const backdrop = this.sheet(`<form class="ds-sheet" role="dialog" aria-labelledby="preset-title">
+      <div class="ds-sheet__body"><h2 id="preset-title" class="ds-sheet__title">${escapeHTML(t("ExportPreset.New"))}</h2>
+      <div class="ds-form app__new-form">
+        ${field("preset-name", "Name", 'type="text" maxlength="60" required')}
+        <label class="ds-form__label" for="preset-format">${escapeHTML(t("ExportPreset.Format"))}</label>
+        <select class="ds-text-input" id="preset-format"><option>JPEG</option><option>PNG</option></select>
+        ${field("preset-width", "MaxWidth", side)}
+        ${field("preset-height", "MaxHeight", side)}
+        ${field("preset-quality", "Quality", 'type="number" min="10" max="100" value="85" required')}
+      </div></div>
+      <div class="ds-sheet__buttons"><button class="ds-button" type="button" data-cancel>${escapeHTML(t("Common.Cancel"))}</button>
+      <button class="ds-button ds-button--primary" type="submit">${escapeHTML(t("Menu.Save"))}</button></div></form>`);
+    const input = key => backdrop.querySelector("#preset-" + key);
+    const quality = input("quality"), format = input("format"), title = input("name");
+    title.focus();
+    format.onchange = () => { quality.disabled = format.value === "PNG"; };
+    backdrop.querySelector("form").onsubmit = event => {
+      event.preventDefault();
+      if (!title.value.trim()) { title.focus(); return; }
+      const key = "custom-" + Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2, "0")).join("");
+      if (save([key, input("width").valueAsNumber || MAX_SIDE, input("height").valueAsNumber || MAX_SIDE,
+        quality.disabled ? 0 : quality.valueAsNumber, title.value.trim()])) dismissSheet(backdrop);
+    };
+  }
+
+  exportPresets() {
+    const doc = this.doc, info = this.info, name = this.name;
+    if (doc == null || this.saving) return;
+    const presets = [
+      ["Web", 1600, 1600, 80], ["Thumbnail", 400, 400, 75], ["Social", 1080, 1350, 90],
+      ["AppStore", 1320, 2868, 0], ["FullPNG", MAX_SIDE, MAX_SIDE, 0],
+    ];
+    let selected = ["Web", "Thumbnail"];
+    try {
+      const previous = JSON.parse(localStorage.getItem("easel.exports"));
+      if (Array.isArray(previous)) selected = previous;
+    } catch {}
+    const storageKey = "easel.customExports";
+    const validSide = n => Number.isInteger(n) && n >= 1 && n <= MAX_SIDE;
+    let custom = [];
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey));
+      const keys = new Set();
+      if (Array.isArray(saved)) custom = saved.filter(row => Array.isArray(row) && row.length === 5 &&
+        typeof row[0] === "string" && /^custom-[a-f0-9]{32}$/.test(row[0]) &&
+        validSide(row[1]) && validSide(row[2]) && Number.isInteger(row[3]) &&
+        (row[3] === 0 || (row[3] >= 10 && row[3] <= 100)) &&
+        typeof row[4] === "string" && row[4].trim() && row[4].length <= 60 && !keys.has(row[0]) && keys.add(row[0]));
+    } catch {}
+    const backdrop = this.sheet(`<form class="ds-sheet" role="dialog" aria-labelledby="batch-title">
+      <div class="ds-sheet__body"><h2 id="batch-title" class="ds-sheet__title">${escapeHTML(t("ExportPreset.Title"))}</h2>
+      <div class="app__presets" data-presets></div>
+      <button class="ds-button" type="button" data-new-preset>${escapeHTML(t("ExportPreset.New"))}</button></div>
+      <div class="ds-sheet__buttons"><button class="ds-button" type="button" data-cancel>${escapeHTML(t("Common.Cancel"))}</button>
+      <button class="ds-button ds-button--primary" type="submit">${escapeHTML(t("Menu.Export"))}</button></div></form>`);
+    const form = backdrop.querySelector("form");
+    const rows = form.querySelector("[data-presets]");
+    const update = () => { form.querySelector("[type=submit]").disabled = !form.querySelector(":checked"); };
+    const persist = items => {
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(items));
+        custom = items;
+        return true;
+      } catch (error) {
+        this.alert(t("Web.Error.Export %@", error.message));
+        return false;
+      }
+    };
+    const addRow = ([key, w, h, q, title], checked) => {
+      const row = document.createElement("p");
+      const label = title ?? t("ExportPreset." + key);
+      const size = w === MAX_SIDE && h === MAX_SIDE ? "" : " " + w + " × " + h;
+      row.innerHTML = `<label><input type="checkbox" name="${key}" ${checked ? "checked" : ""}>
+        ${escapeHTML(label)} · ${q ? "JPEG " + q + "%" : "PNG"}${size}</label>`;
+      if (title) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "ds-button";
+        remove.textContent = t("ExportPreset.Delete");
+        remove.setAttribute("aria-label", remove.textContent + " " + title);
+        remove.onclick = () => {
+          if (!persist(custom.filter(item => item[0] !== key))) return;
+          row.remove();
+          form.querySelector("[data-new-preset]").focus();
+          update();
+        };
+        row.append(" ", remove);
+      }
+      rows.append(row);
+    };
+    for (const preset of [...presets, ...custom]) addRow(preset, selected.includes(preset[0]));
+    form.querySelector("[data-new-preset]").onclick = () => this.newExportPreset(preset => {
+      if (!persist([...custom, preset])) return false;
+      addRow(preset, true);
+      update();
+      return true;
+    });
+    form.addEventListener("change", update);
+    update();
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const picked = [...presets, ...custom].filter(([key]) => form.elements.namedItem(key).checked);
+      if (!picked.length || doc !== this.doc || this.saving) return;
+      dismissSheet(backdrop);
+      try { localStorage.setItem("easel.exports", JSON.stringify(picked.map(([key]) => key))); } catch {}
+      this.saving = true;
+      this.setBusy(t("Web.Exporting"));
+      try {
+        const entries = [];
+        for (const [key, w, h, q, title] of picked) {
+          const scale = Math.min(1, w / info.width, h / info.height);
+          const { payload } = await this.engine.call("export", { doc, snapshot: true, scale, format: q ? "jpeg" : "png",
+            quality: q / 100, background: q ? "white" : "transparent" });
+          const stem = title ? (entries.length + 1) + " - " + title.replace(/[\\/:*?"<>|\x00-\x1f]/g, "-") : key;
+          entries.push({ path: stem + (q ? ".jpg" : ".png"), bytes: new Uint8Array(payload) });
+        }
+        this.setBusy(null);
+        await saveFile(zip(entries), name + ".exports.zip", "application/zip");
+      } catch (error) {
+        if (error.name !== "AbortError") this.alert(t("Web.Error.Export %@", error.message));
+      } finally {
+        this.saving = false;
+        this.setBusy(null);
+      }
+    });
+  }
+
+  scheduleRecovery() {
+    clearTimeout(this.recoveryTimer);
+    if (!this.edited) return;
+    const id = this.recoveryID, doc = this.doc;
+    const name = this.name + " (" + t("Web.Recovery") + ").easel.zip";
+    this.recoveryTimer = setTimeout(() => {
+      this.recovering = (this.recovering ?? Promise.resolve()).then(async () => {
+        if (this.doc !== doc || !this.edited) return;
+        const { payload } = await this.engine.call("export", { doc, format: "easel", snapshot: true });
+        if (await storage.writeCopy(id, payload)) {
+          await storage.saveRecord({ id, name, openedAt: Date.now(), kept: true, recovery: true });
+        }
+      }).catch((error) => console.warn(error));
+    }, 1500);
+  }
+
+  async save() {
+    const doc = this.doc, handle = this.original;
+    const directory = handle?.kind === "directory" && /\.easel$/i.test(handle.name);
+    const format = directory || /\.easel\.zip$/i.test(handle?.name) ? "easel" : handle?.name.match(/\.(psd|psb)$/i)?.[1].toLowerCase();
+    if (!format || this.info.losses.length || (this.info.hasSmartObjects && format !== "easel")) return this.export("easel");
+    try {
+      if (await handle.requestPermission({ mode: "readwrite" }) !== "granted") return;
+      const timestamp = directory ? null : (await handle.getFile()).lastModified;
+      if (doc !== this.doc || handle !== this.original) return;
+      if (directory ? !this.originalManifest : timestamp !== this.originalTimestamp) return this.export("easel");
+      await this.export(format, { handle, directory, manifest: this.originalManifest });
+    } catch (error) {
+      this.alert(error.message);
+    }
+  }
+
   async export(format, options = {}) {
-    if (this.doc === null) return;
+    if (this.doc === null || this.saving) return;
     const kinds = {
       png: ["png", "image/png"], jpeg: ["jpg", "image/jpeg"], psd: ["psd", "image/vnd.adobe.photoshop"], psb: ["psb", "image/vnd.adobe.photoshop"],
-      svg: ["svg", "image/svg+xml"], easel: ["easel.zip", "application/zip"],
+      pdf: ["pdf", "application/pdf"], assets: ["assets.zip", "application/zip"], pxd: ["pxd", "application/octet-stream"], svg: ["svg", "image/svg+xml"], easel: ["easel.zip", "application/zip"],
     };
     const [ext, type] = kinds[format];
+    const snapshot = format !== "easel" && !options.handle;
     if ((format === "psd" || format === "psb") && this.info.losses.length > 0 && !(await this.showLosses(true))) return;
+    this.saving = true;
     this.setBusy(t("Web.Exporting"));
     try {
       const doc = this.doc;
-      const { payload } = await this.engine.call("export", { doc, format, ...options });
+      const parent = options.folder ? await window.showDirectoryPicker({ mode: "readwrite" }) : null;
+      const { payload } = await this.engine.call("export", { doc, format: options.directory ? "package" : format, snapshot, quality: options.quality });
       this.setBusy(null);
-      if (!(await saveFile(payload, `${this.name}.${ext}`, type)) || this.doc !== doc) return;
+      if (options.directory) {
+        const manifest = await writePackage(options.handle, payload, options.manifest);
+        if (this.doc === doc) this.originalManifest = manifest;
+        await this.remember(options.handle.name, { bytes: payload, isPackage: true });
+      } else if (options.handle) {
+        const writable = await options.handle.createWritable();
+        await writable.write(payload);
+        await writable.close();
+        if (this.doc === doc) this.originalTimestamp = (await options.handle.getFile()).lastModified;
+      } else if (parent) await savePackage(parent, this.name, payload);
+      else if (!(await saveFile(payload, `${this.name}.${ext}`, type))) return;
+      if (this.doc !== doc || snapshot) return;
       const { response } = await this.engine.call("saved", { doc });
-      if (this.doc === doc) this.info = { ...this.info, ...response };
+      if (this.doc === doc) {
+        this.info = { ...this.info, ...response };
+        if (!this.edited && format === "easel") {
+          const id = this.recoveryID;
+          clearTimeout(this.recoveryTimer);
+          this.recovering = (this.recovering ?? Promise.resolve()).then(() => storage.removeRecord(id));
+        }
+      }
     } catch (error) {
-      this.alert(t("Web.Error.Export %@", error.message));
+      if (options.directory && error.name === "InvalidStateError") this.alert(t("Web.Save.Conflict"));
+      else if (error.name !== "AbortError") this.alert(error.name === "InvalidModificationError" ? t("Web.Export.Exists") : t("Web.Error.Export %@", error.message));
     } finally {
+      this.saving = false;
       this.setBusy(null);
     }
   }
@@ -656,6 +942,9 @@ export class EaselWindow {
     const place = { left: `${padX + (bw - w) / 2}px`, top: `${padY + (bh - h) / 2}px`, width: `${w}px`, height: `${h}px`, transform: this.rotation ? `rotate(${this.rotation}rad)` : "" };
     Object.assign(this.canvas.style, place);
     Object.assign(this.overlay.style, place);
+    Object.assign(this.detail.style, place);
+    this.scheduleDetail();
+    drawGuides(this);
     this.overlay.setAttribute("viewBox", `0 0 ${width} ${height}`);
     this.canvas.classList.toggle("is-pixelated", this.zoom > 2);
     for (const label of this.zoomLabels) label.textContent = t("Web.Zoom %lld", Math.round(this.zoom * 100));
@@ -701,6 +990,7 @@ export class EaselWindow {
   /** Brings the canvas up to date with the engine: after a stroke (`onlyActive`), just the layer painted. */
   async render({ onlyActive = false } = {}) {
     if (this.doc === null) return;
+    this.scheduleDetail();
     if (this.gpu) return this.refreshParts(onlyActive);
     const token = ++this.renderToken;
     const maxSize = Math.min(Math.max(this.info.width, this.info.height), DISPLAY_LIMIT);
@@ -710,6 +1000,45 @@ export class EaselWindow {
     this.canvas.height = response.height;
     const context = this.canvas.getContext("2d");
     context.putImageData(new ImageData(new Uint8ClampedArray(payload.buffer, payload.byteOffset, payload.byteLength), response.width, response.height), 0, 0);
+  }
+
+  scheduleDetail() {
+    clearTimeout(this.detailTimer);
+    this.detail.replaceChildren();
+    const generation = this.detailGeneration = (this.detailGeneration ?? 0) + 1;
+    if (!this.info || Math.max(this.info.width, this.info.height) <= DISPLAY_LIMIT || this.zoom < 1) return;
+    this.detailTimer = setTimeout(() => {
+      if (!this.tools.pointers.size && !this.pendingEdits && this.doc !== null) {
+        this.renderDetail(generation).catch((error) => console.warn(error));
+      }
+    }, 90);
+  }
+
+  async renderDetail(generation) {
+    const { left, top, right, bottom } = this.viewport.getBoundingClientRect();
+    const corners = [left, right].flatMap((x) => [top, bottom].map((y) => this.pictureAt(x, y)));
+    const xs = corners.map((p) => p.x), ys = corners.map((p) => p.y);
+    const x0 = Math.max(0, Math.floor(Math.min(...xs))), y0 = Math.max(0, Math.floor(Math.min(...ys)));
+    const x1 = Math.min(this.info.width, Math.ceil(Math.max(...xs))), y1 = Math.min(this.info.height, Math.ceil(Math.max(...ys)));
+    for (let y = y0; y < y1; y += 1536) {
+      for (let x = x0; x < x1; x += 1536) {
+        const width = Math.min(1536, x1 - x), height = Math.min(1536, y1 - y);
+        const { payload } = await this.engine.call("region", { doc: this.doc, x, y, width, height });
+        if (generation !== this.detailGeneration) return;
+        const tile = document.createElement("canvas");
+        tile.width = width;
+        tile.height = height;
+        tile.className = this.canvas.className;
+        const px = x * this.zoom, py = y * this.zoom;
+        Object.assign(tile.style, {
+          left: px + "px", top: py + "px", width: width * this.zoom + "px", height: height * this.zoom + "px",
+          backgroundPosition: `-${px}px -${py}px`, outline: "none",
+        });
+        const pixels = new Uint8ClampedArray(payload.buffer, payload.byteOffset, payload.byteLength);
+        tile.getContext("2d").putImageData(new ImageData(pixels, width, height), 0, 0);
+        this.detail.append(tile);
+      }
+    }
   }
 
   async refreshParts(onlyActive) {
@@ -751,6 +1080,8 @@ export class EaselWindow {
   showInfo() {
     const info = this.info;
     this.showSelection();
+    drawGuides(this);
+    this.scheduleRecovery();
     const number = new Intl.NumberFormat(language);
     this.root.querySelector(".app__status-size").textContent = t("Web.Status.Size %lld %lld", number.format(Math.round(info.width)), number.format(Math.round(info.height)));
     this.root.querySelector(".app__status-layers").textContent = t("Web.Status.Layers %lld", info.rows.filter((row) => row.kind === "layer").length);
@@ -880,6 +1211,183 @@ export class EaselWindow {
     });
   }
 
+  refinePanel() {
+    const doc = this.doc, row = this.selectedRow();
+    const controls = [["radius", "Select.Radius", 1, 4], ["feather", "Select.Feather", 0, 0],
+      ["contrast", "Adjust.Contrast", 0, 0], ["shift", "LayerFilter.Offset", -100, 0]];
+    const canMask = row && !row.masked && !row.locked && !row.groupLocked && row.type !== "group";
+    const backdrop = this.sheet(`
+      <div class="ds-sheet" role="dialog" aria-labelledby="refine-title">
+        <div class="ds-sheet__body app__refine">
+          <h2 class="ds-sheet__title" id="refine-title">${escapeHTML(t("Select.RefineEdge"))}</h2>
+          <span>${escapeHTML(t("Refine.Brush"))}</span>
+          <div class="app__edgeSurface">
+            <img alt="${escapeHTML(t("Select.RefineEdge"))}">
+            <canvas aria-label="${escapeHTML(t("Refine.Brush"))}"></canvas>
+          </div>
+          <button class="ds-button" data-unbrush disabled>${escapeHTML(t("Refine.UndoBrush"))}</button>
+          <label>${escapeHTML(t("Refine.BrushSize"))}
+            <span class="ds-slider"><input type="range" name="brushSize" min="1" max="50" value="10"><output class="ds-numeric">10</output></span>
+          </label>
+          <select class="ds-text-input" aria-label="${escapeHTML(t("Refine.View"))}">
+            ${["Overlay", "Matte", "Black", "White"].map(view => `<option value="${view}">${escapeHTML(t("Refine." + view))}</option>`).join("")}
+          </select>
+          ${controls.map(([key, label, min, value]) => `
+            <label>${escapeHTML(t(label))}
+              <span class="ds-slider"><input type="range" name="${key}" min="${min}" max="100" value="${value}"><output class="ds-numeric">${value}</output></span>
+            </label>`).join("")}
+          ${canMask && row.type === "pixel" ? `<button class="ds-button" data-clean>${escapeHTML(t("Refine.CleanCopy"))}</button>` : ""}
+          ${canMask ? `<button class="ds-button" data-mask>${escapeHTML(t("Mask.AddFromSelection"))}</button>` : ""}
+        </div>
+        <div class="ds-sheet__buttons">
+          <button class="ds-button" data-cancel>${escapeHTML(t("Common.Cancel"))}</button>
+          <button class="ds-button ds-button--primary" data-apply>${escapeHTML(t("Select.Apply"))}</button>
+        </div>
+      </div>`);
+    const image = backdrop.querySelector("img");
+    const brushes = [];
+    const surface = backdrop.querySelector("canvas"), undoBrush = backdrop.querySelector("[data-unbrush]");
+    const values = () => ({ brushes, ...Object.fromEntries(controls.map(([key]) => [
+      key, backdrop.querySelector(`[name="${key}"]`).valueAsNumber / (key === "contrast" ? 100 : 1),
+    ])) });
+    let timer, generation = 0;
+    const preview = () => {
+      const ticket = ++generation;
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        if (!backdrop.isConnected || doc !== this.doc) return;
+        try {
+          const { payload } = await this.engine.call("refinePreview", { doc, ...values(), view: backdrop.querySelector("select").value });
+          if (!backdrop.isConnected || ticket !== generation) return;
+          const url = URL.createObjectURL(new Blob([payload], { type: "image/png" }));
+          image.addEventListener("load", () => URL.revokeObjectURL(url), { once: true });
+          image.src = url;
+        } catch (error) {
+          if (backdrop.isConnected && ticket === generation) this.alert(error.message);
+        }
+      }, 100);
+    };
+    backdrop.addEventListener("input", ({ target }) => {
+      if (target.type === "range") target.nextElementSibling.value = target.value;
+      if (target.name !== "brushSize") preview();
+    });
+    const pen = surface.getContext("2d");
+    let pointer = null, samples = [];
+    const mark = event => {
+      if (!image.naturalWidth) return;
+      const box = surface.getBoundingClientRect();
+      const scale = Math.min(box.width / image.naturalWidth, box.height / image.naturalHeight);
+      const w = image.naturalWidth * scale, h = image.naturalHeight * scale;
+      const left = (box.width - w) / 2, top = (box.height - h) / 2;
+      const x = (event.clientX - box.left - left) / w, y = (event.clientY - box.top - top) / h;
+      if (x < 0 || y < 0 || x > 1 || y > 1) return;
+      const r = backdrop.querySelector("[name=brushSize]").valueAsNumber / 200;
+      samples.push([x, y, r]);
+      pen.clearRect(0, 0, surface.width, surface.height);
+      pen.strokeStyle = "rgba(0, 185, 255, 0.55)";
+      pen.lineJoin = pen.lineCap = "round";
+      pen.lineWidth = Math.min(w, h) * 2 * r;
+      pen.beginPath();
+      pen.moveTo(left + samples[0][0] * w, top + samples[0][1] * h);
+      for (const [u, v] of samples) pen.lineTo(left + u * w, top + v * h);
+      pen.stroke();
+    };
+    surface.onpointerdown = event => {
+      if (pointer !== null || event.button !== 0) return;
+      surface.width = surface.clientWidth;
+      surface.height = surface.clientHeight;
+      mark(event);
+      if (!samples.length) return;
+      pointer = event.pointerId;
+      surface.setPointerCapture(pointer);
+    };
+    surface.onpointermove = event => { if (pointer === event.pointerId) mark(event); };
+    surface.onlostpointercapture = surface.onpointercancel = surface.onpointerup = event => {
+      if (event.pointerId !== pointer) return;
+      pointer = null;
+      if (event.type === "pointerup") {
+        mark(event);
+        brushes.push(samples);
+        undoBrush.disabled = false;
+        preview();
+      }
+      samples = [];
+      pen.clearRect(0, 0, surface.width, surface.height);
+    };
+    undoBrush.onclick = () => {
+      brushes.pop();
+      undoBrush.disabled = !brushes.length;
+      preview();
+    };
+    backdrop.querySelector("[data-apply]").onclick = () => {
+      dismissSheet(backdrop);
+      if (doc === this.doc) this.selectArea({ shape: "refine", ...values() });
+    };
+    for (const button of backdrop.querySelectorAll("[data-mask], [data-clean]")) button.onclick = () => {
+      dismissSheet(backdrop);
+      if (doc === this.doc && row.id === this.selected) {
+        this.edit("layers", { action: "refineMask", ...values(), cleanColors: button.hasAttribute("data-clean") }, { all: true });
+      }
+    };
+    preview();
+  }
+
+  async channelPanel(mode = "replace", ink = [0, 0, 0, 1]) {
+    const doc = this.doc;
+    if (doc === null) return;
+    try {
+      const { response } = await this.engine.call("channelPreviews", { doc });
+      if (doc !== this.doc) return;
+      const rows = ["red", "green", "blue", "alpha"].map((id, i) => ({
+        id, name: t(["Color.Red", "Color.Green", "Color.Blue", "Channels.Alpha"][i]),
+      })).concat(this.info.channels);
+      const backdrop = this.sheet(`
+        <div class="ds-sheet" role="dialog" aria-labelledby="channels-title">
+          <div class="ds-sheet__body">
+            <h2 class="ds-sheet__title" id="channels-title">${escapeHTML(t("Channels.Title"))}</h2>
+            <div class="app__channels">${rows.map(({ name, spot }, i) => `
+              <div>
+                <button class="ds-button" data-load><img width="56" height="42" alt=""><span>${spot ? "◉ " : ""}${escapeHTML(name)}</span></button>
+                ${i < 4 ? "" : `<button class="ds-button" data-rename>${escapeHTML(t("Layers.Rename.Confirm"))}</button>
+                <button class="ds-button" data-delete>${escapeHTML(t("Channels.Delete"))}</button>`}
+              </div>`).join("")}</div>
+            ${this.info.selection ? `<label><input type="checkbox" data-spot> ${escapeHTML(t("Channels.Spot"))}</label>` : ""}
+          </div>
+          <div class="ds-sheet__buttons">
+            <button class="ds-button" data-cancel>${escapeHTML(t("Common.Done"))}</button>
+            <button class="ds-button ds-button--primary" data-save ${this.info.selection ? "" : "disabled"}>${escapeHTML(t("Channels.Save"))}</button>
+          </div>
+        </div>`);
+      backdrop.querySelectorAll(".app__channels > div").forEach((row, i) => {
+        const { id, name } = rows[i];
+        row.querySelector("img").src = "data:image/png;base64," + response.previews[id];
+        row.querySelector("[data-load]").onclick = () => {
+          dismissSheet(backdrop);
+          if (this.doc === doc) this.selectArea({ shape: "channel", id, mode });
+        };
+        if (i < 4) return;
+        row.querySelector("[data-rename]").onclick = async () => {
+          const title = await this.askName(name);
+          if (!title?.trim() || this.doc !== doc) return;
+          dismissSheet(backdrop);
+          await this.edit("layers", { action: "renameChannel", id, name: title });
+        };
+        row.querySelector("[data-delete]").onclick = () => {
+          dismissSheet(backdrop);
+          if (this.doc === doc) this.edit("layers", { action: "deleteChannel", id });
+        };
+      });
+      backdrop.querySelector("[data-save]").onclick = async () => {
+        const name = await this.ask({ title: t("Channels.Save"), placeholder: "α" });
+        if (name === null || this.doc !== doc) return;
+        dismissSheet(backdrop);
+        await this.edit("layers", { action: "saveChannel", name, spot: backdrop.querySelector("[data-spot]")?.checked ? ink : undefined });
+      };
+    } catch (error) {
+      this.alert(error.message);
+    }
+  }
+
   /** Asks for a layer's or group's new name; resolves to it, or null if cancelled. */
   askName(initial = "") {
     return this.ask({ title: t("Layers.Rename.Title"), placeholder: t("Layers.Rename.Placeholder"), confirm: t("Layers.Rename.Confirm"), value: initial });
@@ -987,6 +1495,7 @@ export class EaselWindow {
   // ------------------------------------------------------------ Window
 
   keyDown(event) {
+    if (event.defaultPrevented || this.root.querySelector(".ds-sheet-backdrop")) return;
     const command = isMac ? event.metaKey : event.ctrlKey;
     const typing = event.target.closest?.("input, select, textarea, .ds-sheet");
     if (!command && this.doc !== null && !typing && this.tools.key(event)) return;
@@ -997,6 +1506,12 @@ export class EaselWindow {
     }
     if (!command || event.altKey) return;
     const key = event.key.toLowerCase();
+    if (this.doc !== null && !typing && ["s", "x", "c"].includes(key)) {
+      event.preventDefault();
+      if (key === "s") this.save();
+      else if (key === "c" || this.info.selection) this.panel.copy(key === "x");
+      return;
+    }
     if (this.doc !== null && !typing && (key === "a" || key === "d" || (key === "i" && event.shiftKey))) {
       event.preventDefault();
       this.selectArea({ shape: key === "a" && !event.shiftKey ? "all" : key === "i" ? "invert" : "none" });
@@ -1033,7 +1548,7 @@ export class EaselWindow {
         const dropped = await droppedDocument(event.dataTransfer);
         if (!dropped) return;
         if (dropped.file) await this.openFile(dropped.file, { handle: dropped.handle });
-        else await this.openPackageBytes(dropped.name, dropped.bytes);
+        else await this.openPackageBytes(dropped.name, dropped.bytes, null, dropped.directory, dropped.manifest);
       } catch (error) {
         this.alert(error.message);
       }
@@ -1063,10 +1578,40 @@ export class EaselWindow {
     const backdrop = document.createElement("div");
     backdrop.className = "ds-sheet-backdrop";
     backdrop.innerHTML = html;
+    const previous = document.activeElement;
+    const dialog = backdrop.querySelector(".ds-sheet");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.tabIndex = -1;
     this.root.append(backdrop);
+    const sync = () => {
+      const top = this.root.querySelectorAll(".ds-sheet-backdrop");
+      const active = top[top.length - 1];
+      for (const child of this.root.children) child.inert = Boolean(active && child !== active);
+      if (!backdrop.isConnected) {
+        observer.disconnect();
+        if (!active || active.contains(previous)) previous?.focus();
+      }
+    };
+    const observer = new MutationObserver(sync);
+    observer.observe(this.root, { childList: true });
+    sync();
+    dialog.focus();
     backdrop.querySelector("[data-cancel]")?.addEventListener("click", () => dismissSheet(backdrop));
     backdrop.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") dismissSheet(backdrop);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        const cancel = backdrop.querySelector("[data-cancel]");
+        if (cancel) cancel.click();
+        else dismissSheet(backdrop);
+      }
+      if (event.key !== "Tab") return;
+      const items = [...dialog.querySelectorAll("button, input, select, textarea, a[href], [tabindex]")]
+        .filter((item) => item.tabIndex >= 0 && !item.disabled && item.getClientRects().length);
+      const index = items.indexOf(document.activeElement);
+      if (index < 0 || (event.shiftKey ? index === 0 : index === items.length - 1)) {
+        event.preventDefault();
+        (items.at(event.shiftKey ? -1 : 0) ?? dialog).focus();
+      }
     });
     return backdrop;
   }

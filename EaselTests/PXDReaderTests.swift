@@ -573,18 +573,15 @@ struct PXDReaderTests {
         }
     }
 
-    /// Every file Easel opens it can write back: Pixelmator files in
-    /// either form, and Photoshop files large or not.
-    @Test func everyReadableTypeIsWritable() throws {
+    @Test func onlyImportedArtworkIsReadOnly() throws {
         let pxd = try #require(UTType(filenameExtension: "pxd", conformingTo: .data))
         let psb = try #require(UTType(filenameExtension: "psb"))
         for type in [pxd, .pixelmatorProPackage, psb] {
             #expect(EaselDocument.writableContentTypes.contains { type.conforms(to: $0) })
             #expect(EaselDocument.isLayeredDocument(type))
         }
-        for type in EaselDocument.readableContentTypes {
-            #expect(EaselDocument.writableContentTypes.contains(type))
-        }
+        let imports = Set(EaselDocument.readableContentTypes).subtracting(EaselDocument.writableContentTypes)
+        #expect(imports == [.pdf, .illustratorArtwork])
     }
 
     /// A Pixelmator document with a layer Easel could not decode would lose

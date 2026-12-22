@@ -5,6 +5,78 @@ import Testing
 
 @Suite("Composition")
 struct CompositionTests {
+    @Test func panoramaLimitsAndRoundTrips() throws {
+        #expect(Bitmap.fits(width: 8192, height: 8192))
+        #expect(Bitmap.fits(width: 30000, height: 2236))
+        #expect(!Bitmap.fits(width: 30000, height: 2237))
+        #expect(!Bitmap.fits(width: 30001, height: 1))
+        #expect(!Bitmap.fits(width: Int.max, height: Int.max))
+        for size in [CGSize(width: 30000, height: 3), CGSize(width: 3, height: 30000)] {
+            var picture = Composition.blank(size: size, fill: .white)
+            picture.resizeCanvas(to: CGSize(width: 30000, height: 30000), extend: true)
+            #expect(picture.size == size)
+            let copy = try CompositionArchive.composition(fromZip: CompositionArchive.zipped(picture))
+            #expect(copy.size == size)
+            for large in [false, true] {
+                let restored = try PSDReader.composition(from: PSDWriter.data(for: copy, large: large))
+                #expect(restored.size == size)
+                let image = CompositionRenderer.render(restored)
+                #expect(TestImages.pixel(image, x: Int(size.width) - 1, y: Int(size.height) - 1).alpha == 255)
+            }
+        }
+        for width in stride(from: 8193, through: 34000, by: 109) {
+            let source = CGSize(width: width, height: 9200)
+            let scale = Bitmap.fittingScale(source)
+            #expect(Bitmap.fits(CGSize(width: ceil(source.width * scale), height: ceil(source.height * scale))))
+        }
+    }
+
+    @Test func cleanMaskCopiesInteriorColorWithoutChangingAlphaOrCrossingHoles() throws {
+        var document = Composition.blank(size: CGSize(width: 4, height: 1))
+        let pixels = PixelBuffer(width: 4, height: 1, bytes: [255, 0, 0, 255, 0, 128, 0, 128, 0, 0, 0, 0, 0, 0, 255, 255])
+        let coverage = PixelBuffer(width: 4, height: 1, bytes: [255, 128, 0, 128].flatMap { [UInt8](repeating: $0, count: 4) })
+        let mask = LayerMask(image: LayerImage(try #require(coverage.makeImage())))
+        document.layers[0].image = LayerImage(try #require(pixels.makeImage()))
+        let original = document.layers[0]
+        let added = document.applyEdgeMask(mask, to: original.id, cleanColors: true)
+        let id = try #require(added)
+        #expect(document[original.id]?.isVisible == false)
+        #expect(document[original.id]?.image == original.image)
+        let result = try #require(document[id])
+        #expect(result.mask == mask)
+        #expect(result.isVisible)
+        let bytes = try #require(Bitmap.pixels(of: result.image.cgImage)).bytes
+        #expect(bytes[4] > 110 && bytes[5] < 18 && bytes[7] == 128)
+        #expect(bytes[8...] == pixels.bytes[8...])
+        let repeated = document.applyEdgeMask(mask, to: id, cleanColors: true)
+        #expect(repeated == nil)
+    }
+
+    @Test func learnedUpscaleKeepsLayerPositionsMasksAndPremultipliedEdges() throws {
+        let size = CGSize(width: 12, height: 8)
+        var document = Composition.blank(size: size)
+        let image = Bitmap.render(size: size) { context in
+            context.setFillColor(RGBAColor.white.cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: 6, height: 8))
+        }
+        document.layers[0].image = LayerImage(image)
+        document.layers[0].transform.position = CGPoint(x: 4, y: 6)
+        document.layers[0].mask = .revealingAll(size: size)
+        let result = try document.enlarged()
+        #expect(result.size == CGSize(width: 24, height: 16))
+        #expect(result.layers[0].transform.position == CGPoint(x: 8, y: 12))
+        #expect(result.layers[0].transform.scaleX == 1)
+        #expect(result.layers[0].mask?.image.size == result.size)
+        let pixels = try #require(Bitmap.pixels(of: result.layers[0].image.cgImage))
+        #expect(pixels.width == 24)
+        #expect(pixels.color(x: 1, y: 5).alpha == 255)
+        #expect(pixels.color(x: 21, y: 5).alpha == 0)
+        #expect(stride(from: 0, to: pixels.bytes.count, by: 4).allSatisfy { pixels.bytes[$0] <= pixels.bytes[$0 + 3] })
+        #expect(Composition(size: CGSize(width: 15000, height: 1), layers: document.layers).canEnlarge)
+        #expect(!Composition(size: CGSize(width: 15001, height: 1), layers: document.layers).canEnlarge)
+        #expect(!Composition(size: CGSize(width: 4097, height: 4096), layers: document.layers).canEnlarge)
+    }
+
     @Test func blankDocumentIsOneUntouchedTransparentLayer() {
         let composition = Composition.blank(size: CGSize(width: 10, height: 6))
         #expect(composition.layers.count == 1)

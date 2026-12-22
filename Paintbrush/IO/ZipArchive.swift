@@ -237,6 +237,11 @@ package enum ZipArchive {
         let uncompressed = readUInt32(bytes, offset + 24)
         let localOffset = readUInt32(bytes, offset + 42)
 
+        func field(_ value: UInt32) throws -> Int {
+            if value == zip64Placeholder { return 0 }
+            guard let number = Int(exactly: value) else { throw ZipError.corruptEntry(name) }
+            return number
+        }
         var record = DirectoryRecord(
             name: name,
             versionMadeBy: readUInt16(bytes, offset + 4),
@@ -246,11 +251,11 @@ package enum ZipArchive {
             modificationTime: readUInt16(bytes, offset + 12),
             modificationDate: readUInt16(bytes, offset + 14),
             crc: readUInt32(bytes, offset + 16),
-            compressedSize: Int(compressed),
-            uncompressedSize: Int(uncompressed),
+            compressedSize: try field(compressed),
+            uncompressedSize: try field(uncompressed),
             internalAttributes: readUInt16(bytes, offset + 36),
             externalAttributes: readUInt32(bytes, offset + 38),
-            localHeaderOffset: Int(localOffset),
+            localHeaderOffset: try field(localOffset),
             extra: withoutZip64Field(bytes, in: extraRange),
             comment: Data(bytes[commentStart..<(commentStart + commentLength)]),
             length: 46 + nameLength + extraLength + commentLength
@@ -349,7 +354,7 @@ package enum ZipArchive {
                 let start = readUInt32(bytes, offset + 16)
                 // A saturated offset with no usable ZIP64 record behind it is a lie.
                 guard start != zip64Placeholder else { return nil }
-                return Int(start)
+                return Int(exactly: start)
             }
             offset -= 1
         }

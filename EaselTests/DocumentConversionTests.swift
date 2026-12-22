@@ -47,7 +47,11 @@ struct DocumentConversionTests {
     /// written back over the file it came from.
     @Test func oversizePicturesAreLeftAsTheyWere() throws {
         let size = CGSize(width: Bitmap.maximumDimension + 8, height: 2)
-        let panorama = try ImageCodec.encode(Bitmap.solid(size: size, color: .white), as: .png)
+        let source = try #require(CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8,
+                                            bytesPerRow: 0, space: Bitmap.colorSpace, bitmapInfo: Bitmap.bitmapInfo))
+        source.setFillColor(RGBAColor.white.cgColor)
+        source.fill(CGRect(origin: .zero, size: size))
+        let panorama = try ImageCodec.encode(#require(source.makeImage()), as: .png)
         let file = FileWrapper(regularFileWithContents: panorama)
         let document = EaselDocument(composition: try EaselDocument.composition(from: file, contentType: .png))
         #expect(Int(document.composition.size.width) == Bitmap.maximumDimension)

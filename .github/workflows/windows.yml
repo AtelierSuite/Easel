@@ -171,6 +171,9 @@ jobs:
           restore-keys: |
             nuget-${{ matrix.arch }}-
 
+      - name: Verify document writes and conflict handling
+        run: dotnet run --project Windows/Tests/DocumentTests.csproj -c Release
+
       - name: Build Easel
         shell: pwsh
         run: |
@@ -178,6 +181,11 @@ jobs:
           if ("${{ steps.engine-cache.outputs.cache-hit }}" -eq "true") { $buildArgs.SkipEngine = $true }
           if ("${{ steps.strings-cache.outputs.cache-hit }}" -eq "true") { $buildArgs.SkipStrings = $true }
           & Windows/build.ps1 @buildArgs
+
+      - name: Exercise Windows editor tools, document panels and history
+        shell: powershell
+        timeout-minutes: 3
+        run: ./Windows/Tests/Editor.ps1 -Executable "$PWD/Windows/build/Easel-${{ matrix.arch }}/Easel.exe"
 
       - uses: actions/upload-artifact@v4
         with:

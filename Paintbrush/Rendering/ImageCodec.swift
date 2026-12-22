@@ -34,7 +34,7 @@ package enum ImageCodec {
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int else { return false }
-        return max(width, height) > Bitmap.maximumDimension
+        return !Bitmap.fits(width: width, height: height)
     }
 
     /// The first image in the source, turned the way its orientation tag
@@ -47,10 +47,11 @@ package enum ImageCodec {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: min(max(width, height), Bitmap.maximumDimension),
+            kCGImageSourceThumbnailMaxPixelSize: max(1, Int(Double(max(width, height)) * Bitmap.fittingScale(CGSize(width: width, height: height)))),
             kCGImageSourceShouldCacheImmediately: true,
         ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              Bitmap.fits(width: image.width, height: image.height) else {
             throw Failure.unreadable
         }
         return normalized(image)

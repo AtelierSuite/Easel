@@ -544,7 +544,7 @@ extension Stroke {
 
     /// The stamp for this brush's tip, in `color`.
     package func tipImage(in color: RGBAColor) -> CGImage {
-        BrushTipImage.tinted(settings.tip, softness: settings.softness, color: color, custom: settings.customTip)
+        BrushTipImage.tinted(settings.tip, softness: settings.softness, color: color, custom: settings.customTip, embedded: embeddedTip)
     }
 
     /// The colour a dab is stamped in: its own, or `color`, which is the
@@ -592,7 +592,7 @@ extension Stroke {
         if pickup != nil, !isEraser {
             // Every dab its own mixed colour: filled through the tip's shape
             // rather than tinting a stamp for each.
-            let mask = BrushTipImage.mask(settings.tip, softness: settings.softness, custom: settings.customTip)
+            let mask = BrushTipImage.mask(settings.tip, softness: settings.softness, custom: settings.customTip, embedded: embeddedTip)
             for dab in dabs {
                 context.saveGState()
                 context.translateBy(x: dab.center.x, y: dab.center.y)
@@ -643,11 +643,11 @@ package enum BrushTipImage {
 
     /// The tip's shape as a grey mask, white where it paints, for filling
     /// in any colour without tinting a stamp.
-    package static func mask(_ tip: BrushTip, softness: Double, custom: UUID? = nil) -> CGImage {
+    package static func mask(_ tip: BrushTip, softness: Double, custom: UUID? = nil, embedded: LayerImage? = nil) -> CGImage {
         let step = Int((min(max(softness, 0), 1) * 20).rounded())
         let key = "\(tip.rawValue)-\(custom?.uuidString ?? "")-\(step)"
-        if let cached = maskCache.image(for: key) { return cached }
-        let shape = image(tip, softness: softness, custom: custom)
+        if embedded == nil, let cached = maskCache.image(for: key) { return cached }
+        let shape = embedded?.cgImage ?? image(tip, softness: softness, custom: custom)
         var grey = [UInt8](repeating: 0, count: size * size)
         grey.withUnsafeMutableBytes { buffer in
             guard let context = CGContext(
@@ -663,16 +663,16 @@ package enum BrushTipImage {
                 provider: $0, decode: nil, shouldInterpolate: true, intent: .defaultIntent
             )
         } ?? Bitmap.empty
-        maskCache.store(made, for: key)
+        if embedded == nil { maskCache.store(made, for: key) }
         return made
     }
 
     /// The tip's image in `color`, kept for the next stroke in that colour.
-    package static func tinted(_ tip: BrushTip, softness: Double, color: RGBAColor, custom: UUID? = nil) -> CGImage {
+    package static func tinted(_ tip: BrushTip, softness: Double, color: RGBAColor, custom: UUID? = nil, embedded: LayerImage? = nil) -> CGImage {
         let step = Int((min(max(softness, 0), 1) * 20).rounded())
         let key = "\(tip.rawValue)-\(custom?.uuidString ?? "")-\(step)-\(color.red)-\(color.green)-\(color.blue)"
-        if let cached = tintCache.image(for: key) { return cached }
-        let shape = image(tip, softness: softness, custom: custom)
+        if embedded == nil, let cached = tintCache.image(for: key) { return cached }
+        let shape = embedded?.cgImage ?? image(tip, softness: softness, custom: custom)
         let rect = CGRect(x: 0, y: 0, width: size, height: size)
         let made = Bitmap.render(size: rect.size) { context in
             Bitmap.draw(shape, in: rect, context: context)
@@ -680,7 +680,7 @@ package enum BrushTipImage {
             context.setFillColor(color.withAlpha(1).cgColor)
             context.fill(rect)
         }
-        tintCache.store(made, for: key, limit: 256)
+        if embedded == nil { tintCache.store(made, for: key, limit: 256) }
         return made
     }
 

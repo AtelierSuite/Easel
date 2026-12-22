@@ -221,14 +221,27 @@ struct ToolOptionsBar: View {
         return Group {
             placementButtons
             GlassGroup(scrollsHorizontally: true) {
+                if state.activeGroupID == nil {
+                    GlassMenuButton(symbol: "square.stack", label: "Panel.Layers.Title") {
+                        ForEach(state.composition.layers.reversed()) { layer in
+                            Toggle(layer.name, isOn: Binding(
+                                get: { layer.id == state.activeLayerID || state.movePeers.contains(layer.id) },
+                                set: { value in
+                                    if value { state.movePeers.insert(layer.id) } else { state.movePeers.remove(layer.id) }
+                                }
+                            )).disabled(layer.id == state.activeLayerID || state.composition.isLocked(layer))
+                        }
+                        Button("Select.Deselect") { state.movePeers.removeAll() }
+                    }
+                }
                 GlassMenuButton(symbol: "align.horizontal.center", label: "Align.Title") {
-                    Section(state.activeGroupID == nil ? "Align.ToCanvas" : "Align.ToEachOther") {
+                    Section(state.arrangedLayerIDs.count < 2 ? "Align.ToCanvas" : "Align.ToEachOther") {
                         ForEach(AlignEdge.allCases) { edge in
                             Button(edge.label, systemImage: edge.symbolName) { state.align(edge) }
                                 .accessibilityIdentifier("align.\(edge.rawValue)")
                         }
                     }
-                    if state.activeGroupID != nil {
+                    if state.arrangedLayerIDs.count > 2 {
                         Section {
                             Button("Align.DistributeAcross", systemImage: "distribute.horizontal.center") {
                                 state.distribute(horizontally: true)
@@ -312,13 +325,20 @@ struct ToolOptionsBar: View {
 
     /// A feather, grow or shrink being tried: its size on a slider, the
     /// canvas showing the result as it changes.
+    private func refineValue(_ key: WritableKeyPath<SelectionEditDraft, Double>) -> Binding<Double> {
+        Binding(get: { state.selectionEditDraft?[keyPath: key] ?? 0 }, set: { value in
+            state.selectionEditDraft?[keyPath: key] = value
+            state.updateSelectionEditPreview()
+        })
+    }
+
     private func selectionEditOptions(_ draft: SelectionEditDraft) -> some View {
         Group {
             GlassGroup(scrollsHorizontally: true) {
-                Label(draft.modification.label, systemImage: draft.modification.symbolName)
+                Label(draft.refining ? "Select.RefineEdge" : draft.modification.label, systemImage: draft.refining ? "wand.and.sparkles" : draft.modification.symbolName)
                     .labelStyle(.iconOnly)
                     .frame(width: EditorToolbarMetrics.controlSize, height: EditorToolbarMetrics.controlSize)
-                    .help(Text(draft.modification.label))
+                    .help(Text(draft.refining ? "Select.RefineEdge" : draft.modification.label))
                 OptionSlider(
                     value: Binding(get: { draft.size }, set: { state.setSelectionEditSize($0.rounded()) }),
                     range: 0...draft.limit, label: "Select.Radius",
@@ -329,12 +349,45 @@ struct ToolOptionsBar: View {
                     )
                 )
                 .accessibilityIdentifier("selectionEditSize")
+                if draft.refining {
+                    Label("Refine.Brush", systemImage: "paintbrush").font(.caption)
+                    OptionSlider(value: refineValue(\.brushSize), range: 1...50, label: "Refine.BrushSize",
+                                 valueText: "\(Int(draft.brushSize))%")
+                    GlassIconButton(symbol: "arrow.uturn.backward", label: "Refine.UndoBrush") {
+                        guard state.selectionEditDraft?.brushes.isEmpty == false else { return }
+                        state.selectionEditDraft?.brushes.removeLast()
+                        state.updateSelectionEditPreview()
+                    }.disabled(draft.brushes.isEmpty)
+                    GlassMenuButton(symbol: "circle.lefthalf.filled", label: "Refine.View") {
+                        Picker("Refine.View", selection: Binding(get: { draft.view }, set: { view in
+                            state.selectionEditDraft?.view = view
+                            state.updateSelectionEditPreview()
+                        })) {
+                            ForEach(["Overlay", "Matte", "White", "Black"], id: \.self) { view in
+                                Text(LocalizedStringKey("Refine." + view)).tag(view)
+                            }
+                        }
+                    }
+                    OptionSlider(value: refineValue(\.feather), range: 0...100, label: "Select.Feather", valueText: "\(Int(draft.feather)) px")
+                    OptionSlider(value: refineValue(\.contrast), label: "Adjust.Contrast", valueText: "\(Int(draft.contrast * 100))%")
+                    OptionSlider(value: refineValue(\.shift), range: -100...100, label: "LayerFilter.Offset", valueText: "\(Int(draft.shift)) px")
+                }
             }
             GlassGroup(scrollsHorizontally: true) {
                 GlassIconButton(symbol: "xmark", label: "Common.Cancel") {
                     state.closeSelectionEditDraft()
                 }
                 .accessibilityIdentifier("selectionEditCancel")
+                if draft.refining, let layer = state.activeLayer, layer.mask == nil, !state.composition.isLocked(layer) {
+                    if layer.text == nil, layer.vector == nil, layer.smartObject == nil, layer.adjustment == nil, layer.missingLink == nil {
+                        GlassIconButton(symbol: "paintbrush.pointed.fill", label: "Refine.CleanCopy") {
+                            state.applyRefinedMask(cleanColors: true)
+                        }.disabled(draft.size <= 0)
+                    }
+                    GlassIconButton(symbol: "rectangle.inset.filled", label: "Mask.AddFromSelection") {
+                        state.applyRefinedMask()
+                    }.disabled(draft.size <= 0)
+                }
                 GlassIconButton(symbol: "checkmark", label: "Select.Apply", isOn: true) {
                     state.applySelectionEditDraft()
                 }
@@ -1252,23 +1305,156 @@ struct LabeledSlider: View {
 
 /// What can be done with the selection.
 struct SelectionMenu: View {
+    @State private var showsChannels = false
     @Bindable var state: EditorState
 
     var body: some View {
         GlassMenuButton(symbol: "ellipsis", label: "Options.SelectionActions") {
-            SelectionMenuItems(state: state)
+            SelectionMenuItems(showsChannels: $showsChannels, state: state)
         }
         .accessibilityIdentifier("selectionMenu")
+        .sheet(isPresented: $showsChannels) { ChannelPanel(state: state) }
+    }
+}
+
+private struct ChannelPanel: View {
+    @Bindable var state: EditorState
+    @Environment(\.dismiss) private var dismiss
+    @State private var previews: [String: CGImage] = [:]
+    @State private var name = ""
+    @State private var renaming: SavedChannel?
+    @State private var renameText = ""
+    @State private var spot = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(["red", "green", "blue", "alpha"], id: \.self) { key in
+                        row(key, Text(LocalizedStringKey(key == "alpha" ? "Channels.Alpha" : "Color." + key.capitalized)))
+                    }
+                }
+                if !state.composition.channels.isEmpty {
+                    Section {
+                        ForEach(state.composition.channels) { channel in
+                            row(channel.id.uuidString, Text(verbatim: channel.name), isSpot: channel.isSpot)
+                                .contextMenu {
+                                    Button("Layers.Rename", systemImage: "pencil") {
+                                        renameText = channel.name
+                                        renaming = channel
+                                    }
+                                    Button("Channels.Delete", systemImage: "trash", role: .destructive) {
+                                        state.update { $0.channels.removeAll { $0.id == channel.id } }
+                                    }
+                                }
+                                .swipeActions {
+                                    Button("Channels.Delete", systemImage: "trash", role: .destructive) {
+                                        state.update { $0.channels.removeAll { $0.id == channel.id } }
+                                    }
+                                    Button("Layers.Rename", systemImage: "pencil") {
+                                        renameText = channel.name
+                                        renaming = channel
+                                    }
+                                    .tint(.indigo)
+                                }
+                        }
+                    }
+                }
+                if let selection = state.selection {
+                    Section {
+                        TextField("Channels.Name", text: $name)
+                        Toggle("Channels.Spot", isOn: $spot)
+                        Button("Channels.Save", systemImage: "plus") {
+                            state.update { $0.saveChannel(selection, name: name, spot: spot ? state.color : nil) }
+                            name = ""
+                        }
+                    }
+                }
+            }
+            .panelListStyle()
+            .navigationTitle("Channels.Title")
+            .inlineNavigationTitle()
+            .navigationBarBackButtonHidden()
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(role: .confirm) { dismiss() }
+                }
+            }
+            .alert("Channels.Rename.Title", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+                TextField("Channels.Name", text: $renameText)
+                Button("Common.Cancel", role: .cancel) { renaming = nil }
+                Button("Layers.Rename.Confirm") {
+                    if let renaming {
+                        let trimmed = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty { state.update { $0.renameChannel(renaming.id.uuidString, to: trimmed) } }
+                    }
+                    renaming = nil
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 360, idealWidth: 400, minHeight: 420, idealHeight: 480)
+        #endif
+        .task(id: state.composition.channels.map(\.id)) {
+            let snapshot = state.composition
+            let images = await Task.detached { snapshot.channelPreviews() }.value
+            if !Task.isCancelled { previews = images }
+        }
+    }
+
+    private func row(_ id: String, _ title: Text, isSpot: Bool = false) -> some View {
+        Button {
+            if let selection = state.composition.channelSelection(id) { state.select(selection) }
+            else if state.selectionMode == .replace { state.deselect() }
+            dismiss()
+        } label: {
+            HStack(spacing: 12) {
+                if let image = previews[id] {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 48, height: 36)
+                        .clipShape(.rect(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.secondary.opacity(0.3)))
+                }
+                title
+                if isSpot {
+                    Image(systemName: "circle.inset.filled")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .tint(.primary)
     }
 }
 
 struct SelectionMenuItems: View {
+    @Binding var showsChannels: Bool
     @Bindable var state: EditorState
 
     var body: some View {
         let hasSelection = state.selection != nil
         Section {
             Button("Select.All", systemImage: "selection.pin.in.out") { state.selectAll() }
+            Menu("Slices.Title", systemImage: "rectangle.dashed") {
+                Button("Slices.Save") {
+                    if let selection = state.selection { state.update { $0.saveSlice(selection) } }
+                }.disabled(!hasSelection || state.composition.slices.count >= 256)
+                ForEach(state.composition.slices) { slice in
+                    Button(slice.name) { state.selection = Selection(shape: .rectangle(slice.rect)) }
+                }
+                if !state.composition.slices.isEmpty {
+                    Menu("Slices.Delete") {
+                        ForEach(state.composition.slices) { slice in
+                            Button(slice.name, role: .destructive) { state.update { $0.slices.removeAll { $0.id == slice.id } } }
+                        }
+                    }
+                }
+            }
+            Button("Channels.Title", systemImage: "square.stack.3d.up") { showsChannels = true }
             Button("Select.Subject", systemImage: "person.and.background.dotted") { state.selectObject(at: nil) }
             Button("Select.ColorRange", systemImage: "eyedropper.halffull") { state.selectColorRange(state.color) }
             Button("Select.Deselect", systemImage: "xmark.square") { state.deselect() }
@@ -1359,6 +1545,10 @@ private struct PathOperationsMenu: View {
 
     var body: some View {
         GlassMenuButton(symbol: "square.dashed.inset.filled", label: "Vector.PathOperations") {
+            Button("Vector.AddFill") { state.updateVectorStyle { $0.addPaint(state.color, width: nil) } }
+            Button("Vector.AddStroke") { state.updateVectorStyle { $0.addPaint(state.color, width: max(1, $0.strokeWidth / 2)) } }
+            Button("Vector.RemovePaint") { state.updateVectorStyle { $0.removePaint() } }
+                .disabled(state.styledVectorPath?.paints?.isEmpty != false)
             Button("Vector.OffsetPath", systemImage: "square.on.square.dashed") {
                 let size = state.composition.size
                 offsetText = "\(Int(max(4, (max(size.width, size.height) / 200).rounded())))"

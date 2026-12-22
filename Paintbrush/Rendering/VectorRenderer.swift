@@ -11,10 +11,7 @@ package enum VectorRenderer {
             return (content, Bitmap.empty, .zero)
         }
         let rect = bounds.integral
-        let size = CGSize(
-            width: min(max(rect.width, 1), Double(Bitmap.maximumDimension)),
-            height: min(max(rect.height, 1), Double(Bitmap.maximumDimension))
-        )
+        let size = Bitmap.boundedLayerSize(rect.size)
         let moved = content.offset(by: CGPoint(x: -rect.minX, y: -rect.minY))
         let image = Bitmap.render(size: size) { draw(moved, in: $0) }
         return (moved, image, rect.origin)
@@ -23,7 +20,7 @@ package enum VectorRenderer {
     package static func draw(_ content: VectorContent, in context: CGContext) {
         context.setLineJoin(.round)
         context.setLineCap(.round)
-        for path in content.paths where !path.nodes.isEmpty {
+        for path in content.paths.flatMap(\.appearances) where !path.nodes.isEmpty {
             let cgPath = path.cgPath
             if let pattern = path.fillPattern, path.fill != nil, path.isClosed {
                 context.saveGState()
@@ -78,6 +75,20 @@ extension Layer {
         let rendered = VectorRenderer.render(content)
         let size = CGSize(width: rendered.image.width, height: rendered.image.height)
         let center = CGPoint(x: rendered.origin.x + size.width / 2, y: rendered.origin.y + size.height / 2)
+        if rendered.origin != .zero || size != image.size {
+            let oldRect = CGRect(x: -rendered.origin.x, y: -rendered.origin.y, width: image.size.width, height: image.size.height)
+            func reposition(_ mask: LayerMask) -> LayerMask {
+                let bitmap = Bitmap.render(size: size) { context in
+                    context.setFillColor(RGBAColor.white.cgColor)
+                    context.fill(CGRect(origin: .zero, size: size))
+                    context.clear(oldRect)
+                    Bitmap.draw(mask.image.cgImage, in: oldRect, context: context)
+                }
+                return LayerMask(image: LayerImage(bitmap), isEnabled: mask.isEnabled)
+            }
+            mask = mask.map(reposition)
+            filterMask = filterMask.map(reposition)
+        }
         vector = rendered.content
         image = LayerImage(rendered.image)
         transform.position = center.applying(oldAffine)

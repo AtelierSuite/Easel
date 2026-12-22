@@ -92,10 +92,15 @@ struct EditorView<Actions: View>: View {
             .animation(.snappy(duration: 0.3), value: state.missingLinkNames + state.missingMapNames)
             .modifier(InspectorPresentation(isEnabled: !isCompact, isPresented: $state.isInspectorPresented) {
                 let panel = state.presentedPanel ?? .layers
-                EditorPanelContent(panel: panel, state: state, history: history)
-                    .environment(\.panelPlacement, .inspector)
-                    .environment(\.panelTitle, panel.title)
-                    .inspectorColumnWidth(min: 300, ideal: 340, max: 420)
+                InspectorNavigation(
+                    content: EditorPanelContent(panel: panel, state: state, history: history)
+                        .navigationTitle(panel.title)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .environment(\.panelPlacement, .inspector)
+                )
+                .id(panel)
+                .ignoresSafeArea()
+                .inspectorColumnWidth(min: 300, ideal: 340, max: 420)
             })
             .sheet(item: Binding(
                 get: { isCompact ? state.presentedPanel : nil },
@@ -131,13 +136,13 @@ struct EditorView<Actions: View>: View {
             ) { result in
                 guard case .success(let urls) = result else { return }
                 Task {
-                    let loaded = await ImageImport.load(urls)
-                    state.addImageLayers(loaded.images)
+                    let loaded = await ImageImport.loadLayers(urls)
+                    state.addSourceLayers(loaded.images)
                     if loaded.failed { state.errorMessage = String(localized: "Error.ImportFailed") }
                 }
             }
             .dropDestination(for: DroppedImage.self) { items, _ in
-                Task { state.addImageLayers(await ImageImport.load(items)) }
+                Task { state.addSourceLayers(await ImageImport.loadLayers(items)) }
                 return true
             }
             .onPencilDoubleTap { _ in
@@ -164,6 +169,9 @@ struct EditorView<Actions: View>: View {
         let state = state
         let history = history
         state.edited = { history.record(from: $0, to: $1, tool: state.tool) }
+        state.actionSelectionChanged = { [weak state] before, after in
+            history.recordSelection(from: before, to: after) { [weak state] in state?.selection = $0 }
+        }
         // Always the editor's own undo manager; see `CompositionHistory`.
         history.attach(
             to: nil,
@@ -362,6 +370,24 @@ private struct ScreenshotFocus: ViewModifier {
     }
 }
 #endif
+
+/// A navigation bar for the inspector alone: a `NavigationStack` there takes
+/// the document's toolbar away.
+private struct InspectorNavigation<Content: View>: UIViewControllerRepresentable {
+    let content: Content
+
+    func makeUIViewController(context: Context) -> UINavigationController {
+        let host = UIHostingController(rootView: content)
+        host.view.backgroundColor = .clear
+        let navigation = UINavigationController(rootViewController: host)
+        navigation.view.backgroundColor = .clear
+        return navigation
+    }
+
+    func updateUIViewController(_ navigation: UINavigationController, context: Context) {
+        (navigation.viewControllers.first as? UIHostingController<Content>)?.rootView = content
+    }
+}
 
 /// The inspector beside the canvas, only where there is room for one. On
 /// iPhone the panels are sheets, and an inspector there — even a closed one —

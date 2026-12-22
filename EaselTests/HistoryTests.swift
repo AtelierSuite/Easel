@@ -6,6 +6,101 @@ import Testing
 @MainActor
 @Suite("History")
 struct HistoryTests {
+    @Test func replayExistingLayersInAnotherDocument() throws {
+        var source = Composition.blank(size: CGSize(width: 16, height: 12))
+        let lower = source.layers[0].id
+        let rootID = source.duplicate(lower)
+        let root = try #require(rootID)
+        let upperID = source.duplicate(root)
+        let upper = try #require(upperID)
+        let state = EditorState()
+        state.attach(to: source) { _ in }
+        state.recordingLayer = root
+        state.update { picture in
+            picture[lower]?.opacity = 0.2
+            picture[root]?.opacity = 0.4
+            picture[upper]?.opacity = 0.6
+        }
+        state.finishAction(save: true)
+        let saved = try CompositionArchive.composition(fromZip: CompositionArchive.zipped(state.composition))
+        let action = try #require(saved.recordedAction)
+        #expect(action.count == 3)
+        #expect(!action.acceptsFlatImages)
+        var target = Composition.blank(size: CGSize(width: 24, height: 18))
+        let bottom = target.layers[0].id
+        let centerID = target.duplicate(bottom)
+        let center = try #require(centerID)
+        let topID = target.duplicate(center)
+        let top = try #require(topID)
+        target.recordedAction = action
+        target.playAction(on: bottom, batch: false)
+        #expect(target.layers.allSatisfy { $0.opacity == 1 })
+        target[top]?.isLocked = true
+        target.playAction(on: center, batch: false)
+        #expect(target.layers.allSatisfy { $0.opacity == 1 })
+        target[top]?.isLocked = false
+        target.playAction(on: center, batch: false)
+        #expect(target.layers.map(\.opacity) == [0.2, 0.4, 0.6])
+    }
+
+    @Test(arguments: [true, false])
+    func recordedLayerOrderIsRelative(drag: Bool) throws {
+        var document = Composition.blank(size: CGSize(width: 16, height: 16))
+        let root = document.layers[0].id
+        _ = document.duplicate(root)
+        _ = document.duplicate(root)
+        let state = EditorState()
+        state.attach(to: document) { _ in }
+        state.recordingLayer = root
+        if drag { state.moveLayers(fromDisplayed: [2], toDisplayed: 0) }
+        else { state.moveLayer(root, by: 1) }
+        state.finishAction(save: true)
+        let saved = try CompositionArchive.composition(fromZip: CompositionArchive.zipped(state.composition))
+        #expect(saved.recordedAction?.count == 1)
+        document.recordedAction = saved.recordedAction
+        let target = document.layers[1].id
+        document.playAction(on: target, batch: false)
+        #expect(document.layers.last?.id == target)
+    }
+
+    @Test(arguments: [true, false])
+    func recordedSelectionRestoresWithTheArtwork(editOpacity: Bool) throws {
+        let source = EditorState()
+        source.attach(to: Composition.blank(size: CGSize(width: 20, height: 10))) { _ in }
+        source.recordingLayer = source.composition.layers[0].id
+        source.selection = Selection(shape: .ellipse(CGRect(x: 1, y: 2, width: 5, height: 4)))
+        source.invertSelection()
+        if editOpacity { source.update { $0.layers[0].opacity = 0.25 } }
+        source.finishAction(save: true)
+        let saved = try CompositionArchive.composition(fromZip: CompositionArchive.zipped(source.composition))
+        var target = Composition.blank(size: CGSize(width: 40, height: 30))
+        target.recordedAction = try #require(saved.recordedAction)
+        #expect(target.recordedAction?.editsLayers == editOpacity)
+        let state = EditorState()
+        let history = CompositionHistory()
+        var published = target
+        state.attach(to: target) { published = $0 }
+        state.edited = { history.record(from: $0, to: $1) }
+        history.attach(to: nil, read: { state.read() }, write: { state.write($0) }, restored: { state.showRestored($0) })
+        state.actionSelectionChanged = { before, after in
+            history.recordSelection(from: before, to: after) { state.selection = $0 }
+        }
+        state.selectAll()
+        let original = state.selection
+        state.playAction(on: target.layers[0].id, batch: false)
+        let expected = Selection(shape: .ellipse(CGRect(x: 2, y: 6, width: 10, height: 12)), isInverted: true)
+        #expect(state.selection == expected)
+        #expect(published.layers[0].opacity == (editOpacity ? 0.25 : 1))
+        #expect(history.position == 1)
+        history.undo()
+        #expect(state.selection == original)
+        #expect(published == target)
+        history.redo()
+        #expect(state.selection == expected)
+        #expect(published.layers[0].opacity == (editOpacity ? 0.25 : 1))
+    }
+
+
     @Test func aDragIsOneUndoStep() {
         let state = EditorState()
         let history = CompositionHistory()

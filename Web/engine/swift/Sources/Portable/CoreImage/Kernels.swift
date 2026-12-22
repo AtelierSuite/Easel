@@ -30,8 +30,10 @@ enum Kernels {
 
     /// Pixel by pixel on unpremultiplied colour; alpha passes through unless `f` changes it.
     static func color(_ input: CIImage, _ f: @escaping (SIMD4<Float>) -> SIMD4<Float>) -> CIImage {
-        map(input) { p in
-            guard p.w > 0 else { return .zero }
+        let clear = f(.zero)
+        let background = SIMD4(clear.x * clear.w, clear.y * clear.w, clear.z * clear.w, clear.w)
+        return map(input) { p in
+            guard p.w > 0 else { return background }
             let straight = SIMD4(p.x / p.w, p.y / p.w, p.z / p.w, p.w)
             let r = f(straight)
             return SIMD4(r.x * r.w, r.y * r.w, r.z * r.w, r.w)

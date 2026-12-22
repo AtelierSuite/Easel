@@ -4,7 +4,8 @@ import Paintbrush
 
 /// The page's tools, changing a layer's pixels as EditorState does in the Apple apps.
 enum Painting {
-    static func stroke(_ request: [String: Any], in composition: inout Composition, selection: Selection?) throws {
+    static func stroke(_ request: [String: Any], in composition: inout Composition, selection: Selection?,
+                       record: (([Stroke], RecordedStroke.Target, Bool) -> Void)? = nil) throws {
         let onMask = editsMask(request, in: composition)
         let layerID = try paintableLayer(request, in: composition, onMask: onMask)
         let flat = request["points"] as? [Double] ?? []
@@ -26,6 +27,7 @@ enum Painting {
         settings.softness = min(max(request["softness"] as? Double ?? 0, 0), 1)
         settings.color = color(request["color"])
         if let tip = (request["tip"] as? String).flatMap(BrushTip.init(rawValue:)) { settings.tip = tip }
+        settings.customTip = (request["customTip"] as? String).flatMap(UUID.init(uuidString:))
         if let pressure = request["usesPressure"] as? Bool { settings.usesPressure = pressure }
         if let dynamics = request["dynamics"] as? [String: Any] {
             settings.dynamics.taper = dynamics["taper"] as? Double ?? 0
@@ -56,6 +58,7 @@ enum Painting {
             // On a mask the brush hides and the eraser reveals.
             settings.color = .white
             let strokes = mirrored(Stroke(points: points, settings: settings, kind: .paint, clip: selection))
+            record?(strokes, request["filterMask"] as? Bool == true ? .filterMask : .mask, name == "paint")
             editMask(of: layerID, in: &composition, hides: name == "paint") { size in
                 Bitmap.render(size: size) { context in
                     for stroke in strokes { stroke.paint(in: context, canvasSize: size) }
@@ -64,6 +67,7 @@ enum Painting {
             return
         }
         if name == "liquify" || name == "smudge" {
+            record?([Stroke(points: points, settings: settings, kind: .paint, clip: selection)], name == "liquify" ? .liquify : .smudge, false)
             editPixels(of: layerID, in: &composition) { image in
                 guard let pixels = Bitmap.pixels(of: image) else { return nil }
                 var pusher: any PixelPusher = name == "liquify"
@@ -86,7 +90,8 @@ enum Painting {
         default: kind = .paint
         }
         let strokes = mirrored(Stroke(points: points, settings: settings, kind: kind, clip: selection))
-        editPixels(of: layerID, in: &composition) { image in
+        record?(strokes, .pixels, false)
+        editPixels(of: layerID, in: &composition, strokes: strokes) { image in
             strokes.reduce(image) { image, stroke in
                 switch kind {
                 case .paint, .erase: return Painter.paint(stroke, onto: image)
@@ -191,6 +196,45 @@ enum Painting {
         return nil
     }
 
+    private static func gradientValue(_ request: [String: Any], onMask: Bool) -> PaintGradient {
+        let flat = request["stops"] as? [Double] ?? []
+        let stops = stride(from: 0, to: flat.count - 4, by: 5).map {
+            PaintGradient.Stop(location: flat[$0], color: RGBAColor(red: flat[$0 + 1], green: flat[$0 + 2], blue: flat[$0 + 3], alpha: flat[$0 + 4]))
+        }
+        let kind = PaintGradient.Kind(rawValue: request["gradient"] as? String ?? "") ?? .linear
+        if onMask { return .fading(.white, kind: kind) }
+        return stops.count >= 2 ? PaintGradient(kind: kind, stops: stops) : PaintGradient.fading(color(request["color"]), kind: kind)
+    }
+
+    static func recordedFill(_ request: [String: Any], in composition: Composition) -> RecordedFill.Operation? {
+        let color = color(request["color"])
+        func tile() -> PatternChoice? {
+            pattern(request, color: color)?.carryingTile(from: composition.patterns)
+        }
+        switch request["op"] as? String {
+        case "clear": return .clear
+        case "fill":
+            let seed = CGPoint(x: request["x"] as? Double ?? 0, y: request["y"] as? Double ?? 0)
+            let tolerance = min(max(request["tolerance"] as? Double ?? 0.1, 0), 1)
+            return .bucket(seed, tolerance: tolerance, color, tile())
+        case "gradient":
+            guard let line = request["line"] as? [Double], line.count == 4 else { return nil }
+            let target: RecordedStroke.Target = request["filterMask"] as? Bool == true ? .filterMask
+                : editsMask(request, in: composition) ? .mask : .pixels
+            let gradient = gradientValue(request, onMask: target != .pixels)
+            let opacity = min(max(request["opacity"] as? Double ?? 1, 0), 1)
+            return .gradient(gradient, CGPoint(x: line[0], y: line[1]), CGPoint(x: line[2], y: line[3]), opacity: opacity, target: target)
+        case "withSelection":
+            switch request["action"] as? String {
+            case "stroke": return .border(color, max(1, request["width"] as? Double ?? 2))
+            case "fill": return .fill(color, tile())
+            case "surroundings": return .heal
+            default: return nil
+            }
+        default: return nil
+        }
+    }
+
     static func gradient(_ request: [String: Any], in composition: inout Composition, selection: Selection?) throws {
         let onMask = editsMask(request, in: composition)
         let layerID = try paintableLayer(request, in: composition, onMask: onMask)
@@ -198,22 +242,17 @@ enum Painting {
         guard line.count == 4 else { return }
         if onMask {
             // On a mask, a gradient fades the layer out from where it starts.
-            let kind = PaintGradient.Kind(rawValue: request["gradient"] as? String ?? "") ?? .linear
+            let gradient = gradientValue(request, onMask: true)
             let opacity = min(max(request["opacity"] as? Double ?? 1, 0), 1)
             editMask(of: layerID, in: &composition, hides: true) { size in
                 Painter.gradient(
-                    PaintGradient.fading(.white, kind: kind), from: CGPoint(x: line[0], y: line[1]), to: CGPoint(x: line[2], y: line[3]),
+                    gradient, from: CGPoint(x: line[0], y: line[1]), to: CGPoint(x: line[2], y: line[3]),
                     opacity: opacity, clip: selection, onto: Bitmap.solid(size: size, color: .clear)
                 )
             }
             return
         }
-        let flat = request["stops"] as? [Double] ?? []
-        let stops = stride(from: 0, to: flat.count - 4, by: 5).map {
-            PaintGradient.Stop(location: flat[$0], color: RGBAColor(red: flat[$0 + 1], green: flat[$0 + 2], blue: flat[$0 + 3], alpha: flat[$0 + 4]))
-        }
-        let kind = PaintGradient.Kind(rawValue: request["gradient"] as? String ?? "") ?? .linear
-        let gradient = stops.count >= 2 ? PaintGradient(kind: kind, stops: stops) : PaintGradient.fading(color(request["color"]), kind: kind)
+        let gradient = gradientValue(request, onMask: false)
         let opacity = min(max(request["opacity"] as? Double ?? 1, 0), 1)
         editPixels(of: layerID, in: &composition) { image in
             Painter.gradient(
@@ -254,7 +293,7 @@ enum Painting {
 
     private static func editMask(of id: Layer.ID, in composition: inout Composition, hides: Bool, coverage: (CGSize) -> CGImage?) {
         guard let layer = composition[id], let mask = layer.mask, let painted = coverage(composition.size) else { return }
-        composition[id]?.mask?.image = LayerImage(Painter.apply(coverage: painted, toMask: mask.image.cgImage, of: layer, hides: hides))
+        composition[id]?.mask?.image = Painter.apply(coverage: painted, toMask: mask.image, of: layer, hides: hides)
     }
 
     /// The layer named in the request, if it can be painted on; otherwise why not.
@@ -271,11 +310,15 @@ enum Painting {
         return id
     }
 
-    private static func editPixels(of id: Layer.ID, in composition: inout Composition, _ edit: (CGImage) -> CGImage?) {
+    private static func editPixels(of id: Layer.ID, in composition: inout Composition, strokes: [Stroke] = [], _ edit: (CGImage) -> CGImage?) {
         guard let layer = composition[id] else { return }
         var aligned = layer.aligned(in: composition.size)
-        guard let image = edit(aligned.image.cgImage) else { return }
-        aligned.image = LayerImage(image)
+        if let image = aligned.image.precision?.painting(strokes, width: aligned.image.width, height: aligned.image.height) {
+            aligned.image = image
+        } else {
+            guard let image = edit(aligned.image.cgImage) else { return }
+            aligned.image = LayerImage(image)
+        }
         aligned.text = nil
         aligned.vector = nil
         aligned.smartObject = nil
@@ -286,28 +329,44 @@ enum Painting {
 /// Each document's earlier and undone states, as whole compositions: their
 /// pixels are shared between states until a layer is painted.
 struct History {
-    private(set) var undos: [Composition] = []
-    private(set) var redos: [Composition] = []
+    struct Snapshot {
+        let composition: Composition
+        let restoresSelection: Bool
+        let selection: Selection?
+    }
+
+    private(set) var undos: [Snapshot] = []
+    private(set) var redos: [Snapshot] = []
     private static let limit = 50
 
     var canUndo: Bool { !undos.isEmpty }
     var canRedo: Bool { !redos.isEmpty }
 
-    mutating func record(_ composition: Composition) {
-        undos.append(composition)
+    private(set) var labels = ["History.Opened"]
+
+    mutating func record(_ composition: Composition, label: String, restoresSelection: Bool = false, selection: Selection? = nil) {
+        labels = Array(labels.prefix(undos.count + 1)) + [label]
+        if labels.count > Self.limit + 1 { labels.removeFirst() }
+        undos.append(Snapshot(composition: composition, restoresSelection: restoresSelection, selection: selection))
         if undos.count > Self.limit { undos.removeFirst() }
         redos.removeAll()
     }
 
-    mutating func undo(_ current: Composition) -> Composition? {
+    mutating func undo(_ current: Composition, selection: inout Selection?) -> Composition? {
         guard let previous = undos.popLast() else { return nil }
-        redos.append(current)
-        return previous
+        redos.append(Snapshot(composition: current, restoresSelection: previous.restoresSelection,
+                              selection: previous.restoresSelection ? selection : nil))
+        if previous.restoresSelection { selection = previous.selection }
+        else if current.size != previous.composition.size { selection = nil }
+        return previous.composition
     }
 
-    mutating func redo(_ current: Composition) -> Composition? {
+    mutating func redo(_ current: Composition, selection: inout Selection?) -> Composition? {
         guard let next = redos.popLast() else { return nil }
-        undos.append(current)
-        return next
+        undos.append(Snapshot(composition: current, restoresSelection: next.restoresSelection,
+                              selection: next.restoresSelection ? selection : nil))
+        if next.restoresSelection { selection = next.selection }
+        else if current.size != next.composition.size { selection = nil }
+        return next.composition
     }
 }

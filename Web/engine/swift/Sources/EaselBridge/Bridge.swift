@@ -10,18 +10,28 @@ import Paintbrush
 final class Bridge {
     static let shared = Bridge()
 
+    private var recordings: [Int: (layer: UUID, draft: RecordedAction)] = [:]
     private var documents: [Int: Composition] = [:]
+    private var pixelmatorSources: [Int: Data] = [:]
     private var histories: [Int: History] = [:]
     private var selections: [Int: Selection] = [:]
     /// Each document as it was opened or last saved by the page, and as
     /// it was last exported, which the page may yet save.
     private var saved: [Int: Composition] = [:]
     private var exported: [Int: Composition] = [:]
+    private var checkpoints: [Int: [String: Composition]] = [:]
     private var nextID = 1
 
     struct Failure: LocalizedError {
         let message: String
         var errorDescription: String? { message }
+    }
+
+    private func dimension(_ value: Double) throws -> Double {
+        guard value.isFinite, (1...Double(Bitmap.maximumDimension)).contains(value) else {
+            throw Failure(message: "Expected a canvas dimension between 1 and \(Bitmap.maximumDimension) pixels")
+        }
+        return value.rounded()
     }
 
     func handle(_ request: Data, payload: Data?) -> (Data, Data?) {
@@ -55,19 +65,26 @@ final class Bridge {
             guard let payload else { throw Failure(message: "Nothing to open") }
             let name = request["name"] as? String ?? ""
             let composition = try Documents.open(payload, name: name, isPackage: request["package"] as? Bool ?? false)
+            if payload.starts(with: [0x50, 0x4b]), composition.layers.contains(where: { $0.pixelmator != nil }) {
+                pixelmatorSources[nextID] = payload
+            }
             return add(composition)
 
         case "new":
-            let width = max(1, min(request["width"] as? Double ?? 2048, Double(Bitmap.maximumDimension)))
-            let height = max(1, min(request["height"] as? Double ?? 1536, Double(Bitmap.maximumDimension)))
-            let fill = (request["fill"] as? [Double]).map { RGBAColor(red: $0[0], green: $0[1], blue: $0[2], alpha: $0[3]) } ?? .white
+            let width = try dimension(request["width"] as? Double ?? 2048)
+            let height = try dimension(request["height"] as? Double ?? 1536)
+            guard Bitmap.fits(width: Int(width), height: Int(height)) else { throw Failure(message: "Canvas exceeds 67,108,864 pixels") }
+            let fill = (request["fill"] as? [Double]).flatMap { $0.count == 4 ? RGBAColor(red: $0[0], green: $0[1], blue: $0[2], alpha: $0[3]) : nil } ?? RGBAColor.white
             return add(Composition.blank(size: CGSize(width: width, height: height), fill: fill))
 
         case "sample":
             return add(Sample.composition())
 
         case "close":
+            recordings[try id(request)] = nil
+            pixelmatorSources[try id(request)] = nil
             documents[try id(request)] = nil
+            checkpoints[try id(request)] = nil
             histories[try id(request)] = nil
             selections[try id(request)] = nil
             saved[try id(request)] = nil
@@ -77,6 +94,67 @@ final class Bridge {
         case "describe":
             _ = try document(request)
             return describe(try id(request))
+
+        case "openSmartObject", "updateSmartObject":
+            let composition = try document(request)
+            guard let layerID = (request["layer"] as? String).flatMap(UUID.init(uuidString:)),
+                  var layer = composition[layerID], let object = layer.smartObject else {
+                throw Failure(message: String(localized: "Error.NoLayer"))
+            }
+            guard !composition.isLocked(layer) else { throw Failure(message: String(localized: "Error.LayerLocked")) }
+            if op == "openSmartObject" { return add(object.contents) }
+            guard let child = request["child"] as? Int, let contents = documents[child] else {
+                throw Failure(message: "No such document")
+            }
+            layer.setSmartObjectContents(contents)
+            return try edit(request) { $0[layerID] = layer }
+
+        case "styles":
+            let composition = try document(request)
+            guard let id = (request["layer"] as? String).flatMap(UUID.init(uuidString:)),
+                  let layer = composition[id] else { throw Failure(message: "No such layer") }
+            return [
+                "filters": layer.filters.map(LayerActions.describe),
+                "effects": layer.effects.map(StyleControls.describe),
+                "filterKinds": LayerFilter.Kind.groups.flatMap { $0 }.filter { $0 != .look }.map { ["id": $0.rawValue, "label": $0.label] },
+                "effectKinds": LayerEffect.Kind.allCases.map { ["id": $0.rawValue, "label": $0.label] },
+                "looks": FilterPreset.allCases.map { ["id": $0.rawValue, "label": $0.label] },
+            ]
+
+        case "board":
+            let composition = try document(request)
+            guard let board = composition.artboards.first(where: { $0.id.uuidString == request["id"] as? String }),
+                  board.rect.width > 0, board.rect.height > 0,
+                  Bitmap.fits(board.rect.size) else { throw Failure(message: "Invalid artboard") }
+            output = try ImageCodec.encode(composition.render(board), as: .png)
+            return [:]
+
+        case "region":
+            let composition = try document(request)
+            guard let x = request["x"] as? Int, let y = request["y"] as? Int,
+                  let width = request["width"] as? Int, let height = request["height"] as? Int,
+                  x >= 0, y >= 0, width > 0, height > 0,
+                  x <= Int(composition.size.width) - width, y <= Int(composition.size.height) - height
+            else { throw Failure(message: "Invalid canvas region") }
+            let board = Artboard(name: "", rect: CGRect(x: x, y: y, width: width, height: height))
+            output = Pixels.straight(composition.render(board))
+            return ["width": width, "height": height]
+
+        case "previewEdit":
+            let key = try id(request)
+            var picture = try document(request)
+            let selection = selections[key]
+            switch request["operation"] as? String {
+            case "shape": _ = Arranging.shape(request, in: &picture)
+            case "place": try Arranging.place(request, in: &picture)
+            case "gradient": try Painting.gradient(request, in: &picture, selection: selection)
+            case "stroke": try Painting.stroke(request, in: &picture, selection: selection)
+            case "transform": try Transforming.apply(request, in: &picture)
+            default: throw Failure(message: "Unsupported preview")
+            }
+            let image = CompositionRenderer.thumbnail(picture, maxPixelSize: 1400)
+            output = Pixels.straight(image)
+            return ["width": image.width, "height": image.height]
 
         case "render":
             let composition = try document(request)
@@ -105,28 +183,140 @@ final class Bridge {
                 "key": split.key, "rendered": rendered,
             ]
 
+        case "copy":
+            let composition = try document(request)
+            guard let id = (request["layer"] as? String).flatMap(UUID.init(uuidString:)),
+                  var layer = composition[id] else { throw Failure(message: "No such layer") }
+            layer.isVisible = true
+            layer.blendMode = .normal
+            layer.isClipped = false
+            let selection = selections[try self.id(request)]
+            let bounds = selection?.bounds(in: composition.size).integral ?? CGRect(origin: .zero, size: composition.size)
+            guard !bounds.isEmpty else { throw Failure(message: "Empty selection") }
+            let image = Bitmap.render(size: bounds.size) { context in
+                context.translateBy(x: -bounds.minX, y: -bounds.minY)
+                selection?.clip(context, canvasSize: composition.size)
+                CompositionRenderer.draw([layer], in: context)
+            }
+            output = try ImageCodec.encode(image, as: .png)
+            return [:]
+
+        case "refinePreview":
+            let composition = try document(request)
+            guard let selection = selections[try id(request)] else { throw Failure(message: "Empty selection") }
+            let picture = CompositionRenderer.thumbnail(composition, maxPixelSize: 640)
+            let width = picture.width, height = picture.height
+            let size = CGSize(width: width, height: height)
+            let scale = min(1, 640 / max(composition.size.width, composition.size.height))
+            let small = selection.applying(CGAffineTransform(scaleX: size.width / composition.size.width,
+                                                             y: size.height / composition.size.height), canvasSize: size)
+            let refined = small.refined(along: picture, radius: min(250, max(1, request["radius"] as? Double ?? 4)) * scale,
+                                        feather: (request["feather"] as? Double ?? 0) * scale,
+                                        contrast: request["contrast"] as? Double ?? 0, shift: (request["shift"] as? Double ?? 0) * scale, brushes: request["brushes"] as? [[[Double]]] ?? [])
+            let bytes = refined?.coverage(width: width, height: height) ?? [UInt8](repeating: 0, count: width * height)
+            guard let preview = Selection.refinementPreview(picture, coverage: bytes, view: request["view"] as? String ?? "Overlay")
+            else { throw Failure(message: "Empty preview") }
+            output = try ImageCodec.encode(preview, as: .png)
+            return [:]
+
+        case "channelPreviews":
+            let previews = try document(request).channelPreviews()
+            return ["previews": try previews.mapValues { try ImageCodec.encode($0, as: .png).base64EncodedString() }]
+
         case "thumbnail":
             let composition = try document(request)
             let size = request["size"] as? Int ?? 96
             guard let layerID = (request["layer"] as? String).flatMap(UUID.init(uuidString:)),
                   let layer = composition.layers.first(where: { $0.id == layerID }) else { throw Failure(message: "No such layer") }
-            let image = Thumbnails.image(of: layer, in: composition, size: size)
+            let image: CGImage
+            if request["mask"] as? Bool == true, let mask = layer.mask {
+                image = mask.preview(maxPixelSize: size)
+            } else {
+                image = Thumbnails.image(of: layer, in: composition, size: size)
+            }
             output = Pixels.straight(image)
             return ["width": image.width, "height": image.height]
 
         case "update":
             return try edit(request, undoable: request["expanded"] == nil) { Edits.apply(request, to: &$0) }
 
+        case "actionImage":
+            guard let action = try document(request).recordedAction, let payload else { throw ImageCodec.Failure.unwritable }
+            output = try action.png(from: payload)
+            return [:]
+
         case "layers":
-            let selection = selections[try id(request)]
+            let key = try id(request)
+            switch request["action"] as? String {
+            case "recordAction":
+                guard let id = (request["layer"] as? String).flatMap(UUID.init(uuidString:)),
+                      let picture = documents[key], let layer = picture[id], !picture.isLocked(layer), !layer.isAdjustment
+                else { throw Failure(message: String(localized: "Error.LayerLocked")) }
+                recordings[key] = (id, RecordedAction(recording: id, in: picture))
+                return describe(key)
+            case "playAction", "batchAction":
+                guard recordings[key] == nil, let layer = (request["layer"] as? String).flatMap(UUID.init(uuidString:)) else { return describe(key) }
+                let before = try document(request)
+                let previous = selections[key]
+                var composition = before
+                composition.playAction(on: layer, batch: request["action"] as? String == "batchAction", selection: &selections[key])
+                let changed = previous != selections[key]
+                if changed || before != composition {
+                    histories[key, default: History()].record(before, label: "Action.Play", restoresSelection: changed,
+                                                             selection: changed ? previous : nil)
+                    documents[key] = composition
+                }
+                return describe(key)
+            case "cancelAction":
+                recordings[key] = nil
+                return describe(key)
+            case "stopAction":
+                guard let draft = recordings.removeValue(forKey: key)?.draft, draft.count > 0 else { return describe(key) }
+                return try edit(request) { $0.recordedAction = draft.finished() }
+            default: break
+            }
+            let selection = selections[key]
             var picked: UUID?
             var result = try edit(request) { picked = try LayerActions.perform(request, in: &$0, selection: selection, payload: payload) }
+            if let root = recordings[key]?.layer, let parent = (request["layer"] as? String).flatMap(UUID.init(uuidString:)) {
+                let action = request["action"] as? String
+                if action == "delete", documents[key]?[parent] == nil {
+                    recordings[key]?.draft.removeCreated(parent)
+                } else if let picked {
+                    let kind: RecordedAction.Creation?
+                    switch action {
+                    case "duplicate": kind = .duplicate
+                    case "add": kind = .blank
+                    case "addAdjustment": kind = documents[key]?[picked]?.adjustment.map { .adjustment($0.kind) }
+                    case "group": kind = .group
+                    default: kind = nil
+                    }
+                    if let kind { recordings[key]?.draft.create(kind, id: picked, above: parent, root: root) }
+                }
+                result["actionSteps"] = recordings[key]?.draft.count
+            }
             result["added"] = picked?.uuidString
             return result
 
         case "stroke":
-            let selection = selections[try id(request)]
-            return try edit(request) { try Painting.stroke(request, in: &$0, selection: selection) }
+            let key = try id(request)
+            let selection = selections[key]
+            guard let layer = (request["layer"] as? String).flatMap(UUID.init(uuidString:)),
+                  let recording = recordings[key], recording.draft.tracks(layer, root: recording.layer) else {
+                return try edit(request) { try Painting.stroke(request, in: &$0, selection: selection) }
+            }
+            var recorded: RecordedStroke?
+            let response = try edit(request) { picture in
+                let size = picture.size
+                try Painting.stroke(request, in: &picture, selection: selection) { strokes, target, hides in
+                    recorded = RecordedStroke(strokes, canvas: size, target: target, hides: hides)
+                }
+            }
+            guard let recorded else { return response }
+            recordings[key]?.draft.record(recorded, on: layer)
+            var updated = response
+            updated["actionSteps"] = recordings[key]?.draft.count
+            return updated
 
         case "fill":
             let selection = selections[try id(request)]
@@ -159,15 +349,18 @@ final class Bridge {
             selections[documentID] = selection
             return describe(documentID).merging(result) { mine, _ in mine }
 
+        case "enlarge":
+            let documentID = try id(request)
+            _ = try edit(request) { $0 = try $0.enlarged() }
+            selections[documentID] = nil
+            return describe(documentID)
+
         case "resize":
             let documentID = try id(request)
-            let limit = Double(Bitmap.maximumDimension)
-            let size = CGSize(
-                width: max(1, min((request["width"] as? Double ?? 0).rounded(), limit)),
-                height: max(1, min((request["height"] as? Double ?? 0).rounded(), limit))
-            )
+            let size = try CGSize(width: dimension(request["width"] as? Double ?? 0), height: dimension(request["height"] as? Double ?? 0))
+            guard Bitmap.fits(size) else { throw Failure(message: "Canvas exceeds 67,108,864 pixels") }
             let result = try edit(request) { composition in
-                if request["canvas"] as? Bool == true { composition.resizeCanvas(to: size) } else { composition.resizeImage(to: size) }
+                if request["canvas"] as? Bool == true { composition.resizeCanvas(to: size, extend: request["extend"] as? Bool == true) } else { composition.resizeImage(to: size) }
             }
             selections[documentID] = nil
             return describe(documentID).merging(result) { mine, _ in mine }
@@ -241,22 +434,100 @@ final class Bridge {
         case "select":
             let documentID = try id(request)
             let composition = try document(request)
-            selections[documentID] = Arranging.select(request, in: composition, current: selections[documentID])
+            let previous = selections[documentID]
+            if let shape = request["shape"] as? String, shape == "object" || shape == "subject" {
+                let point = shape == "object" ? CGPoint(x: request["x"] as? Double ?? 0, y: request["y"] as? Double ?? 0) : nil
+                let made = Selection(shape: .mask(try ObjectSelector.select(in: composition, at: point)))
+                let mode = SelectionMode(rawValue: request["mode"] as? String ?? "") ?? .replace
+                if let current = selections[documentID] {
+                    selections[documentID] = current.combined(with: made, mode: mode, canvasSize: composition.size)
+                } else { selections[documentID] = made }
+            } else {
+                selections[documentID] = Arranging.select(request, in: composition, current: selections[documentID])
+            }
+            recordings[documentID]?.draft.recordSelection(from: previous, to: selections[documentID], canvas: composition.size)
+            return describe(documentID)
+
+        #if os(Windows)
+        case "tips":
+            if let payload {
+                return ["id": try CustomBrushTips.add(ImageCodec.decode(payload)).uuidString]
+            }
+            return ["tips": CustomBrushTips.saved().map(\.uuidString)]
+        #endif
+
+        case "checkpoint":
+            let key = try id(request)
+            guard let name = request["name"] as? String, !name.isEmpty else { throw Failure(message: "Missing name") }
+            switch request["action"] as? String {
+            case "restore":
+                guard let state = checkpoints[key]?[name] else { throw Failure(message: "Missing checkpoint") }
+                selections[key] = nil
+                return try edit(request) { $0 = state }
+            case "remove": checkpoints[key]?[name] = nil
+            default: checkpoints[key, default: [:]][name] = try document(request)
+            }
+            return describe(key)
+
+        case "history":
+            let documentID = try id(request)
+            var current = try document(request)
+            var history = histories[documentID] ?? History()
+            if let target = request["index"] as? Int {
+                while target < history.undos.count, let prior = history.undo(current, selection: &selections[documentID]) { current = prior }
+                while target > history.undos.count, let next = history.redo(current, selection: &selections[documentID]) { current = next }
+            }
+            documents[documentID] = current
+            histories[documentID] = history
             return describe(documentID)
 
         case "undo", "redo":
             let documentID = try id(request)
             guard let current = documents[documentID] else { throw Failure(message: "No such document") }
             var history = histories[documentID] ?? History()
-            if let state = op == "undo" ? history.undo(current) : history.redo(current) { documents[documentID] = state }
+            if let state = op == "undo" ? history.undo(current, selection: &selections[documentID]) : history.redo(current, selection: &selections[documentID]) {
+                documents[documentID] = state
+            }
             histories[documentID] = history
             return describe(documentID)
 
         case "export":
             let composition = try document(request)
             let format = request["format"] as? String ?? "png"
-            output = try Documents.export(composition, as: format, quality: request["quality"] as? Double ?? 0.92)
-            exported[try id(request)] = composition
+            if format == "pxd" {
+                guard let data = pixelmatorSources[try id(request)], !composition.needsCopyBeforeEditing,
+                      composition.channels.isEmpty && composition.slices.isEmpty && composition.recordedAction == nil else { throw PXDReader.Failure.notPixelmator }
+                let original = FileWrapper(regularFileWithContents: data)
+                let file = try PXDWriter.fileWrapper(for: composition, original: original)
+                guard let bytes = file.regularFileContents else { throw PXDReader.Failure.notPixelmator }
+                _ = try PXDReader.composition(from: file)
+                output = bytes
+            } else if let parents = request["parents"] as? [[String: Any]], format == "easel", request["snapshot"] as? Bool == true {
+                var current = composition
+                for parent in parents {
+                    var container = try document(parent)
+                    guard let key = (parent["layer"] as? String).flatMap(UUID.init(uuidString:)), var layer = container[key],
+                          layer.smartObject != nil else { throw Failure(message: "Missing parent layer") }
+                    layer.setSmartObjectContents(current)
+                    container[key] = layer
+                    current = container
+                }
+                output = try CompositionArchive.zipped(current)
+            } else if let scale = request["scale"] as? Double, format == "png" || format == "jpeg" {
+                let background: RGBAColor? = switch request["background"] as? String {
+                case "white": .white
+                case "black": .black
+                default: nil
+                }
+                let original = CompositionRenderer.render(composition, background: background)
+                let side = max(original.width, original.height)
+                let target = max(1, Int((Double(side) * min(1, max(0, scale))).rounded()))
+                let image = target < side ? Bitmap.scaled(original, toFit: target) ?? original : original
+                output = try ImageCodec.encode(image, as: format == "jpeg" ? .jpeg : .png, quality: request["quality"] as? Double ?? 0.92)
+            } else {
+                output = try Documents.export(composition, as: format, quality: request["quality"] as? Double ?? 0.92)
+            }
+            if request["snapshot"] as? Bool != true { exported[try id(request)] = composition }
             return [:]
 
         case "saved":
@@ -297,9 +568,70 @@ final class Bridge {
         let documentID = try id(request)
         guard var composition = documents[documentID] else { throw Failure(message: "No such document") }
         let before = composition
-        try change(&composition)
+        if request["filterMask"] as? Bool == true {
+            let operation = request["op"] as? String
+            let action = request["action"] as? String ?? ""
+            guard operation == "stroke" || operation == "gradient" || operation == "fill" ||
+                    (operation == "layers" && ["maskSelection", "deleteMask", "enableMask", "invertMask"].contains(action)) else {
+                throw Failure(message: String(localized: "Error.MaskTool"))
+            }
+            guard let id = (request["layer"] as? String).flatMap(UUID.init(uuidString:)), let layer = composition[id],
+                  layer.filterMask != nil else { throw Failure(message: String(localized: "Error.MaskTool")) }
+            composition[id]?.mask = layer.filterMask
+            try change(&composition)
+            let modified = composition[id]?.mask
+            composition[id]?.filterMask = modified
+            composition[id]?.mask = layer.mask
+        } else {
+            try change(&composition)
+        }
         documents[documentID] = composition
-        if undoable { histories[documentID, default: History()].record(before) }
+        if undoable && composition != before {
+            if let recording = recordings[documentID], before.size == composition.size {
+                if let id = (request["layer"] as? String).flatMap(UUID.init(uuidString:)),
+                   recording.draft.tracks(id, root: recording.layer), let fill = Painting.recordedFill(request, in: before) {
+                    recordings[documentID]?.draft.record(fill, canvas: before.size, selection: selections[documentID], on: id)
+                }
+                recordings[documentID]?.draft.record(from: before, to: composition, root: recording.layer)
+                if request["op"] as? String == "layers" {
+                    switch request["action"] as? String {
+                    case "moveBy":
+                        if let id = (request["layer"] as? String).flatMap(UUID.init(uuidString:)), let offset = request["offset"] as? Int {
+                            recordings[documentID]?.draft.recordMove(id, by: offset, rows: false, root: recording.layer)
+                        }
+                    case "moveRow":
+                        let rows = before.layerListRows
+                        if let from = request["from"] as? Int, let to = request["to"] as? Int,
+                           rows.indices.contains(from), case .layer(let moved, _) = rows[from] {
+                            let offset = to - from - (to > from ? 1 : 0)
+                            recordings[documentID]?.draft.recordMove(moved.id, by: offset, rows: true, root: recording.layer)
+                        }
+                    default: break
+                    }
+                }
+            }
+            let label: String = switch request["op"] as? String {
+            case "stroke", "gradient", "fill", "clear", "withSelection": "History.EditPixels"
+            case "place", "move", "transform": "History.Move"
+            case "enlarge", "resize", "turnCanvas", "crop": "History.Canvas"
+            case "shape", "vector": "History.Shape"
+            case "text": "History.Text"
+            case "layers":
+                switch request["action"] as? String {
+                case "capture", "applyComp", "updateComp": "History.Comps"
+                case "board": "History.Artboards"
+                case "guide", "clearGuides": "History.Guides"
+                case "swatch": "History.Swatches"
+                case "textRun": "History.Text"
+                case "style": request["effect"] as? Bool == true ? "History.Effects" : "History.Filters"
+                case "add", "addImage", "duplicate": "History.AddLayer"
+                case "delete": "History.DeleteLayer"
+                default: "History.EditLayers"
+                }
+            default: "History.EditLayers"
+            }
+            histories[documentID, default: History()].record(before, label: label)
+        }
         return describe(documentID)
     }
 
@@ -316,6 +648,15 @@ final class Bridge {
         guard let composition = documents[documentID] else { return [:] }
         var result = describe(composition)
         let history = histories[documentID] ?? History()
+        result["canExportPXD"] = pixelmatorSources[documentID] != nil && !composition.needsCopyBeforeEditing && composition.channels.isEmpty && composition.slices.isEmpty && composition.recordedAction == nil
+        result["canEnlarge"] = composition.canEnlarge
+        result["actionEditsLayers"] = composition.recordedAction?.acceptsFlatImages ?? false
+        result["recordingAction"] = recordings[documentID] != nil
+        result["actionSteps"] = recordings[documentID]?.draft.count ?? composition.recordedAction?.count ?? 0
+        result["checkpoints"] = checkpoints[documentID]?.keys.sorted() ?? []
+        result["historyLabels"] = history.labels
+        result["historyIndex"] = history.undos.count
+        result["historyCount"] = history.undos.count + history.redos.count + 1
         result["canUndo"] = history.canUndo
         result["canRedo"] = history.canRedo
         result["edited"] = isEdited(documentID)
@@ -337,7 +678,15 @@ final class Bridge {
                     "kind": "layer", "id": layer.id.uuidString, "name": layer.name, "depth": depth,
                     "visible": layer.isVisible, "opacity": layer.opacity, "blendMode": layer.blendMode.rawValue,
                     "locked": layer.isLocked, "clipped": layer.isClipped, "masked": layer.mask != nil,
+                    "precision": layer.image.precision?.label ?? "",
+                    "components": layer.image.precision?.components ?? [],
+                    "gains": layer.image.precision?.gains ?? [],
+                    "exposure": layer.image.precision?.exposure ?? 0,
+                    "raw": layer.image.rawSource != nil, "rawExposure": layer.image.rawSource?.exposure ?? 0,
+                    "rawTemperature": layer.image.rawSource?.temperature ?? 5500,
                     "type": Self.type(of: layer), "effects": layer.effects.count, "filters": layer.filters.count,
+                    "filterMask": layer.filterMask != nil, "filterMaskEnabled": layer.filterMask?.isEnabled ?? false,
+                    "missingLink": layer.missingLink?.fileName ?? NSNull(),
                     "fillOpacity": layer.fillOpacity, "maskEnabled": layer.mask?.isEnabled ?? false,
                     "canClip": composition.canClip(layer.id), "canMergeDown": composition.canMergeDown(layer.id),
                     "groupID": layer.groupID?.uuidString ?? NSNull(), "groupLocked": composition.isLocked(layer),
@@ -349,11 +698,20 @@ final class Bridge {
         }
         return [
             "width": Double(composition.size.width), "height": Double(composition.size.height),
-            "resolution": composition.resolution ?? 72, "rows": rows,
+            "resolution": composition.resolution ?? 72, "rows": rows, "layerCount": composition.layers.count,
             "blendModes": LayerBlendMode.allCases.map { ["id": $0.rawValue, "label": $0.label] },
+            "comps": composition.layerComps.map { ["id": $0.id.uuidString, "name": $0.name] },
+            "hasSavedFilters": !composition.savedFilters.isEmpty,
+            "slices": composition.slices.map { ["id": $0.id.uuidString, "name": $0.name] },
+            "channels": composition.channels.map { ["id": $0.id.uuidString, "name": $0.name, "spot": $0.isSpot] as [String: Any] },
+            "boards": composition.artboards.map { ["id": $0.id.uuidString, "name": $0.name] },
+            "guides": composition.guides.map { ["axis": $0.axis.rawValue, "position": $0.position] },
+            "swatches": composition.swatches.map(\.hexString),
             "adjustmentKinds": LayerActions.adjustmentKinds,
-            "groups": composition.groups.map { ["id": $0.id.uuidString, "name": $0.name] },
+            "groups": composition.groups.map { ["id": $0.id.uuidString, "name": $0.name,
+                "layerCount": composition.layers(in: $0.id).count] as [String: Any] },
             "patterns": composition.patterns.map { ["id": $0.id.uuidString, "name": $0.name] },
+            "hasSmartObjects": composition.layers.contains { $0.isSmartObject || $0.missingLink != nil },
             "losses": WriteBackLoss.allCases.filter(composition.writeBackLosses.contains).map(\.label),
         ]
     }

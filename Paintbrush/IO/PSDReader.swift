@@ -40,7 +40,7 @@ package enum PSDReader {
         let width = Int(try reader.uint32())
         let depth = Int(try reader.uint16())
         let mode = ColorMode(rawValue: Int(try reader.uint16())) ?? .unsupported
-        guard width > 0, height > 0, [1, 8, 16, 32].contains(depth), mode != .unsupported else {
+        guard fitsBitmap(width: width, height: height), [1, 8, 16, 32].contains(depth), mode != .unsupported else {
             throw Failure.unsupported
         }
         let canvas = CGSize(width: width, height: height)
@@ -51,6 +51,7 @@ package enum PSDReader {
         let resourcesLength = Int(try reader.uint32())
         let resourcesEnd = reader.offset + resourcesLength
         let resources = (try? self.resources(&reader, end: resourcesEnd)) ?? PSDDocumentInfo.Resources()
+        format.profile = resources.colorProfile
         if mode == .rgb, let profile = resources.colorSpace {
             format.colorSpace = profile
         }
@@ -83,24 +84,64 @@ package enum PSDReader {
         losses.formUnion(extras.losses)
         guard reader.seek(to: layerSectionEnd) else { throw Failure.damaged }
 
-        if layers.isEmpty {
-            guard trustsMergedPicture || recordCount == 0 else { throw Failure.unsupported }
-            // No layers: the merged picture after the layer section.
-            let merged = try readMerged(&reader, width: width, height: height, channels: channelCount,
-                                        format: format, isLarge: isLarge)
-                ?? fallbackImage(data)
-            guard let merged else { throw Failure.damaged }
-            var composition = Composition(image: merged, name: String(localized: "Layer.DefaultName.Background"))
+        let colours = mode == .cmyk ? 4 : mode == .rgb ? 3 : 1
+        let extra = channelCount - colours
+        let names = channelNames(resources)
+        let named = !names.isEmpty && (names.count == extra - 1 || (names.count == extra && !extras.mergedAlpha))
+        let transparency = named ? names.count < extra : extra > 0
+        let displays = named ? channelDisplays(resources, count: names.count) : nil
+        if named { losses.insert(.extraChannels) }
+        var savedChannels: [SavedChannel] = []
+        var merged: CGImage?
+        var native: PrecisionRaster?
+        if layers.isEmpty || (named && displays != nil && channelCount <= 56 &&
+                              width <= Bitmap.maximumDimension && height <= Bitmap.maximumDimension &&
+                              width * height <= 64_000_000 / channelCount) {
+            if layers.isEmpty && !trustsMergedPicture && recordCount > 0 { throw Failure.unsupported }
+            do {
+                merged = try readMerged(&reader, width: width, height: height, channels: channelCount, format: format,
+                                        isLarge: isLarge, transparency: transparency, native: &native, savedChannels: &savedChannels)
+            } catch {
+                if layers.isEmpty { throw error }
+            }
+        }
+        var composition: Composition
+        let flat = layers.isEmpty
+        if flat {
+            guard let image = merged ?? fallbackImage(data) else { throw Failure.damaged }
+            composition = Composition(image: image, name: String(localized: "Layer.DefaultName.Background"))
+            if let native, native.matches(width: image.width, height: image.height) {
+                composition.layers[0].image = LayerImage(image, precision: native)
+            }
+            if recordCount > 0 { losses.insert(.layers) }
+        } else {
+            composition = Composition(size: canvas, layers: layers, groups: groups)
+        }
+        if merged != nil, let displays, savedChannels.count == names.count, names.count <= 52 {
+            for index in names.indices {
+                savedChannels[index].name = names[index]
+                savedChannels[index].displayInfo = displays[index]
+                if savedChannels[index].isSpot {
+                    let original = savedChannels[index].photoshopSamples
+                    savedChannels[index].photoshopSamples = nil
+                    savedChannels[index].samples = Data(savedChannels[index].samples.map { 255 - $0 })
+                    savedChannels[index].photoshopSamples = original
+                }
+            }
+            composition.channels = savedChannels
+            losses.remove(.extraChannels)
+        }
+        let kept = resources.kept.filter { composition.channels.isEmpty || ![1006, 1007, 1045, 1053, 1077].contains($0.id) }
+        if flat {
             composition.resolution = resources.resolution
             composition.guides = resources.guides
-            if recordCount > 0 { losses.insert(.layers) }
             composition.photoshop = PhotoshopDocumentExtras(
-                resources: resources.kept, colorProfile: mode == .rgb ? resources.colorProfile : nil, losses: losses
+                resources: kept, colorProfile: mode == .rgb ? resources.colorProfile : nil, losses: losses
             )
             composition.writeBackLosses = losses
+            if !losses.isEmpty { composition.sourcePhotoshop = data }
             return composition
         }
-        var composition = Composition(size: canvas, layers: layers, groups: groups)
         composition.patterns = patterns
         composition.resolution = resources.resolution
         composition.guides = resources.guides
@@ -119,11 +160,12 @@ package enum PSDReader {
             }
         }
         composition.photoshop = PhotoshopDocumentExtras(
-            resources: resources.kept, blocks: extras.globalBlocks, patternBlocks: extras.patternBlocks,
+            resources: kept, blocks: extras.globalBlocks, patternBlocks: extras.patternBlocks,
             colorProfile: mode == .rgb ? resources.colorProfile : nil, losses: losses, comps: keptComps
         )
         composition.normalizeGroups()
         composition.writeBackLosses = losses
+        if !losses.isEmpty { composition.sourcePhotoshop = data }
         return composition
     }
 
@@ -152,6 +194,7 @@ package enum PSDReader {
 
     /// What layer records say beyond the layers themselves.
     private struct LayerExtras {
+        var mergedAlpha = false
         /// Each layer's `cmls` settings, for its layer comps.
         var compSettings: [UUID: PSDDescriptor] = [:]
         /// Groups that are artboards.
@@ -232,7 +275,8 @@ package enum PSDReader {
         else { return ([], [], [], 0, LayerExtras()) }
         // Negative: the first alpha channel is the merged result's
         // transparency. The count is what matters.
-        let count = abs(Int(try reader.int16()))
+        let signedCount = Int(try reader.int16())
+        let count = abs(signedCount)
         // Layers that cannot be scaled down are bounded by the canvas cap,
         // before any is decoded.
         guard count == 0 || fitsBitmap(width: Int(canvas.width), height: Int(canvas.height)) else { throw Failure.unsupported }
@@ -260,6 +304,7 @@ package enum PSDReader {
         var layers: [Layer] = []
         var groups: [LayerGroup] = []
         var extras = LayerExtras()
+        extras.mergedAlpha = signedCount < 0
         extras.globalBlocks = shared.kept
         extras.patternBlocks = shared.patternBlocks
         // Records run bottom first: a group's divider, its layers, then the
@@ -268,15 +313,17 @@ package enum PSDReader {
         var dividers: [UUID: PhotoshopExtras.Divider] = [:]
         for record in records {
             var planes: [Int: [UInt8]] = [:]
+            var samples: [Int: Data] = [:]
             for channel in record.channels {
                 let end = reader.offset + channel.length
                 let mask = channel.id == -2 ? record.mask : channel.id == -3 ? record.realMask : nil
                 let w = channel.id < -1 ? (mask?.width ?? 0) : record.width
                 let h = channel.id < -1 ? (mask?.height ?? 0) : record.height
                 if channel.length >= 2, fitsBitmap(width: w, height: h) {
-                    planes[channel.id] = try? readChannel(
-                        &reader, length: channel.length, width: w, height: h, format: format, isLarge: isLarge
-                    )
+                    if let raw = try? readChannel(&reader, length: channel.length, width: w, height: h, format: format, isLarge: isLarge) {
+                        if format.retainsSamples && channel.id >= -3 { samples[channel.id] = Data(raw) }
+                        planes[channel.id] = toBytes(raw, width: w, height: h, format: format, linear: channel.id < 0)
+                    }
                 }
                 guard reader.seek(to: end) else { throw Failure.damaged }
             }
@@ -313,7 +360,7 @@ package enum PSDReader {
                 // Its mask covers the canvas, as an adjustment layer's does.
                 var whole = record
                 (whole.left, whole.top, whole.right, whole.bottom) = (0, 0, Int(canvas.width), Int(canvas.height))
-                if let mask = userMask(record, planes: planes, frame: whole, canvas: canvas) {
+                if let mask = userMask(record, planes: planes, frame: whole, canvas: canvas, samples: samples, depth: format.depth) {
                     groups[index].mask = GroupMask(
                         image: mask.image, transform: LayerTransform(position: CGPoint(x: canvas.width / 2, y: canvas.height / 2)),
                         isEnabled: mask.isEnabled
@@ -347,7 +394,7 @@ package enum PSDReader {
                     layer.isLocked = record.isLocked
                     layer.groupID = open.last
                     if let settings = record.blocks["shmd"].flatMap(PSDDocumentInfo.compSettings) { extras.compSettings[layer.id] = settings }
-                    layer.mask = userMask(record, planes: planes, frame: whole, canvas: canvas) ?? .revealingAll(size: canvas)
+                    layer.mask = userMask(record, planes: planes, frame: whole, canvas: canvas, samples: samples, depth: format.depth) ?? .revealingAll(size: canvas)
                     layer.photoshop = photoshopExtras(record, of: layer)
                     if filters.count == 1 {
                         // One filter stands for the whole record, kept as it was.
@@ -393,7 +440,7 @@ package enum PSDReader {
 
             var layer = Layer(
                 name: record.name.isEmpty ? String(localized: "Layer.DefaultName.Layer") : record.name,
-                image: LayerImage(image),
+                image: LayerImage(image, precision: format.native(samples)),
                 transform: LayerTransform(position: CGPoint(
                     x: Double(record.left) + Double(record.width) / 2, y: Double(record.top) + Double(record.height) / 2
                 )),
@@ -401,7 +448,43 @@ package enum PSDReader {
                 blendMode: blendMode(record.blendKey),
                 isVisible: !record.isHidden
             )
-            layer.mask = userMask(record, planes: planes, frame: record, canvas: canvas)
+            func editableShape() -> VectorPath? {
+                guard format.depth == 8, format.mode == .rgb,
+                      record.mask == nil || (planes[-2] != nil && planes[-3] == nil && record.extras.maskParameters == nil),
+                      record.blocks["SoLd"] == nil, record.blocks["SoLE"] == nil else { return nil }
+                let mask = record.blocks["vmsk"] ?? record.blocks["vsms"]
+                let style = record.extras.blocks.first { $0.key == "vstk" }
+                let content = record.extras.blocks.first { $0.key == "vscg" }
+                if style != nil || content != nil {
+                    guard let style, let content, let mask else { return nil }
+                    return PSDVectorMask.strokedPath(Array(style.data), fill: Array(content.data), mask: mask, canvas: canvas)
+                }
+                if let gradient = record.blocks["GdFl"] {
+                    return PSDVectorMask.gradientPath(gradient, mask: mask, canvas: canvas)
+                }
+                guard let color = record.blocks["SoCo"].flatMap(solidColor) else { return nil }
+                return PSDVectorMask.solidPath(mask, color: color, canvas: canvas)
+            }
+            if let path = editableShape() {
+                let shape = Layer.vector([path], name: layer.name)
+                layer.vector = shape.vector
+                layer.image = shape.image
+                layer.transform = shape.transform
+                if let mask = record.mask {
+                    var frame = LayerRecord()
+                    frame.left = Int(shape.bounds.minX.rounded())
+                    frame.top = Int(shape.bounds.minY.rounded())
+                    frame.right = frame.left + shape.image.width
+                    frame.bottom = frame.top + shape.image.height
+                    layer.mask = makeMask(mask, plane: planes[-2], layer: frame)
+                }
+            } else {
+                layer.mask = userMask(record, planes: planes, frame: record, canvas: canvas, samples: samples, depth: format.depth)
+            }
+            if layer.vector == nil, record.blocks["SoLd"] == nil, record.blocks["SoLE"] == nil,
+               let type = record.extras.blocks.first(where: { $0.key == "TySh" }) {
+                layer.text = try? PSDText.read(Array(type.data))
+            }
             layer.groupID = open.last
             layer.isClipped = record.isClipped
             layer.fillOpacity = Double(record.fillOpacity) / 255
@@ -421,7 +504,7 @@ package enum PSDReader {
                     // corners sit. Ones Easel cannot place stay as pixels.
                     var whole = record
                     (whole.left, whole.top, whole.right, whole.bottom) = (0, 0, Int(canvas.width), Int(canvas.height))
-                    let canvasMask = userMask(record, planes: planes, frame: whole, canvas: canvas)
+                    let canvasMask = userMask(record, planes: planes, frame: whole, canvas: canvas, samples: samples, depth: format.depth)
                     let filterMask = placed.placedID.flatMap { shared.filterMasks[$0] }
                     if PSDSmartObjects.place(&layer, placed, contents: contents, filterMask: filterMask) {
                         layer.mask = canvasMask.map { mask in
@@ -714,6 +797,24 @@ package enum PSDReader {
         var mode: ColorMode
         var colorSpace: CGColorSpace?
 
+        var grayCurve: GrayToneCurve?
+        var press: CMYKProfile?
+        var profile: Data? {
+            didSet {
+                grayCurve = mode == .grayscale && depth <= 16 ? GrayToneCurve(profile) : nil
+                press = mode == .cmyk ? CMYKProfile(profile) : nil
+            }
+        }
+        var retainsSamples: Bool { depth > 8 || (depth == 8 && mode != .rgb) }
+
+        func native(_ raw: [Int: Data]) -> PrecisionRaster? {
+            guard retainsSamples else { return nil }
+            var samples = (0..<mode.rawValue).compactMap { raw[$0] }
+            guard samples.count == mode.rawValue else { return nil }
+            if let alpha = raw[-1] { samples.append(alpha) }
+            return PrecisionRaster(mode: mode.rawValue, depth: depth, planes: samples, profile: profile)
+        }
+
         var bytesPerSample: Int { depth == 1 ? 1 : depth / 8 }
     }
 
@@ -732,26 +833,74 @@ package enum PSDReader {
         case 2, 3:
             raw = try inflate(try reader.bytes(length - 2), expected: rowBytes * height)
             if compression == 3 {
-                return toBytes(unpredict(raw, width: width, height: height, format: format), width: width, height: height, format: format)
+                return unpredict(raw, width: width, height: height, format: format)
             }
         default:
             throw Failure.unsupported
         }
-        return toBytes(raw, width: width, height: height, format: format)
+        return raw
     }
 
-    /// The merged picture stored after the layers, for files without them.
+    private static func channelNames(_ resources: PSDDocumentInfo.Resources) -> [String] {
+        let unicode = resources.kept.first { $0.id == 1045 }
+        guard let data = (unicode ?? resources.kept.first { $0.id == 1006 })?.data else { return [] }
+        var reader = BigEndianReader(data)
+        var names: [String] = []
+        while reader.remaining > 0 {
+            guard names.count < 56 else { return [] }
+            if unicode != nil {
+                guard let count = try? reader.uint32(), count <= 65536,
+                      let bytes = try? reader.bytes(Int(count) * 2),
+                      let label = String(data: Data(bytes), encoding: .utf16BigEndian) else { return [] }
+                names.append(label.trimmingCharacters(in: .controlCharacters))
+            } else {
+                guard let count = try? reader.uint8(), let bytes = try? reader.bytes(Int(count)) else { return [] }
+                if bytes.allSatisfy({ $0 < 128 }) {
+                    names.append(String(decoding: bytes, as: UTF8.self))
+                } else if let label = String(data: Data(bytes), encoding: .macOSRoman) {
+                    names.append(label)
+                } else {
+                    return []
+                }
+            }
+        }
+        return names
+    }
+
+    private static func channelDisplays(_ resources: PSDDocumentInfo.Resources, count: Int) -> [Data?]? {
+        guard let data = resources.kept.first(where: { $0.id == 1077 })?.data else {
+            return resources.kept.contains(where: { $0.id == 1007 }) ? nil : Array(repeating: nil, count: count)
+        }
+        var reader = BigEndianReader(data)
+        guard (try? reader.uint32()) == 1, reader.remaining == count * 13 else { return nil }
+        var displays: [Data?] = []
+        for _ in 0..<count {
+            guard let bytes = try? reader.bytes(13), bytes[12] <= 2 else { return nil }
+            displays.append(Data(bytes))
+        }
+        return displays
+    }
+
     private static func readMerged(
-        _ reader: inout BigEndianReader, width: Int, height: Int, channels: Int, format: PixelFormat, isLarge: Bool
+        _ reader: inout BigEndianReader, width: Int, height: Int, channels: Int, format: PixelFormat, isLarge: Bool,
+        transparency: Bool, native: inout PrecisionRaster?, savedChannels: inout [SavedChannel]
     ) throws -> CGImage? {
-        guard width <= Bitmap.maximumDimension, height <= Bitmap.maximumDimension, reader.remaining >= 2 else { return nil }
+        guard fitsBitmap(width: width, height: height), reader.remaining >= 2 else { return nil }
         let compression = try reader.uint16()
         let rowBytes = format.depth == 1 ? (width + 7) / 8 : width * format.bytesPerSample
         var planes: [Int: [UInt8]] = [:]
+        let colours = format.mode == .cmyk ? 4 : format.mode == .rgb ? 3 : 1
+        var samples: [Int: Data] = [:]
+        func accept(_ raw: [UInt8], index: Int) {
+            if format.retainsSamples {
+                samples[index == colours && transparency ? -1 : index] = Data(raw)
+            }
+            planes[index] = toBytes(raw, width: width, height: height, format: format, linear: index >= colours)
+        }
         switch compression {
         case 0:
             for channel in 0..<channels {
-                planes[channel] = toBytes(try reader.bytes(rowBytes * height), width: width, height: height, format: format)
+                accept(try reader.bytes(rowBytes * height), index: channel)
             }
         case 1:
             // Every channel's row counts come first, then all the rows.
@@ -766,14 +915,19 @@ package enum PSDReader {
                 for row in 0..<height {
                     raw += unpackBits(try reader.bytes(counts[channel * height + row]), expected: rowBytes)
                 }
-                planes[channel] = toBytes(raw, width: width, height: height, format: format)
+                accept(raw, index: channel)
             }
         default:
             return nil
         }
-        // The extra channel after the colours, if any, is transparency.
-        let colours = format.mode == .cmyk ? 4 : format.mode == .rgb ? 3 : 1
-        if channels > colours { planes[-1] = planes[colours] }
+        native = format.native(samples)
+        if transparency { planes[-1] = planes[colours] }
+        let first = colours + (transparency ? 1 : 0)
+        if channels > first {
+            savedChannels = (first..<channels).compactMap { index in
+                planes[index].map { SavedChannel(name: "", samples: Data($0), photoshopSamples: format.depth > 8 ? samples[index] : nil) }
+            }
+        }
         return makeImage(planes, width: width, height: height, format: format)
     }
 
@@ -862,8 +1016,16 @@ package enum PSDReader {
     }
 
     /// Samples of any depth as bytes, one per pixel.
-    private static func toBytes(_ raw: [UInt8], width: Int, height: Int, format: PixelFormat) -> [UInt8] {
+    private static func toBytes(_ raw: [UInt8], width: Int, height: Int, format: PixelFormat, linear: Bool = false) -> [UInt8] {
         let count = width * height
+        if !linear, let curve = format.grayCurve, format.depth == 8 || format.depth == 16 {
+            let stride = format.bytesPerSample
+            guard raw.count >= count * stride else { return [] }
+            return (0..<count).map { i in
+                let sample = stride == 1 ? Double(raw[i]) / 255 : Double(Int(raw[2 * i]) * 256 + Int(raw[2 * i + 1])) / 65535
+                return UInt8((curve.srgb(sample) * 255).rounded())
+            }
+        }
         switch format.depth {
         case 1:
             let rowBytes = (width + 7) / 8
@@ -884,12 +1046,26 @@ package enum PSDReader {
                 let bits = UInt32(raw[index * 4]) << 24 | UInt32(raw[index * 4 + 1]) << 16
                     | UInt32(raw[index * 4 + 2]) << 8 | UInt32(raw[index * 4 + 3])
                 let value = Float(bitPattern: bits)
-                // 32-bit files are linear; brought back to display gamma.
+                guard value.isFinite else { return 0 }
+                if linear { return UInt8((min(1, max(0, value)) * 255).rounded()) }
                 return UInt8(min(max(pow(max(value, 0), 1 / 2.2), 0), 1) * 255)
             }
         default:
             return raw.count >= count ? Array(raw.prefix(count)) : raw + [UInt8](repeating: 0, count: count - raw.count)
         }
+    }
+
+    static func preview(_ source: PrecisionRaster, width: Int, height: Int) -> CGImage? {
+        guard let mode = ColorMode(rawValue: source.mode) else { return nil }
+        var format = PixelFormat(depth: source.depth, mode: mode)
+        format.profile = source.profile
+        if mode == .rgb, let data = source.profile { format.colorSpace = CGColorSpace(iccData: data as CFData) }
+        var planes: [Int: [UInt8]] = [:]
+        for (index, raw) in source.developed().enumerated() {
+            let alpha = index == source.mode
+            planes[alpha ? -1 : index] = toBytes(raw, width: width, height: height, format: format, linear: alpha)
+        }
+        return makeImage(planes, width: width, height: height, format: format)
     }
 
     /// Channels put together into an image: 0, 1, 2 the colours (or 0 grey,
@@ -912,7 +1088,13 @@ package enum PSDReader {
         bytes.withUnsafeMutableBufferPointer { out in
             for index in 0..<count {
                 var r = Int(first[index]), g = Int(second[index]), b = Int(third[index])
-                if cmyk {
+                if let press = format.press {
+                    let samples = SIMD4(Double(r), Double(g), Double(b), Double(black[index]))
+                    let color = press.srgb(ink: 1 - samples / 255)
+                    r = Int((color.red * 255).rounded())
+                    g = Int((color.green * 255).rounded())
+                    b = Int((color.blue * 255).rounded())
+                } else if cmyk {
                     // Stored inverted: 255 is no ink.
                     let k = Int(black[index])
                     r = r * k / 255; g = g * k / 255; b = b * k / 255
@@ -925,6 +1107,12 @@ package enum PSDReader {
                 out[offset + 3] = UInt8(a)
             }
         }
+        #if os(WASI) || os(Windows) || os(Linux)
+        if format.mode == .rgb, let profile = RGBMatrixProfile(format.profile) {
+            profile.convert(&bytes, toSRGB: true)
+            return PixelBuffer(width: width, height: height, bytes: bytes).makeImage()
+        }
+        #endif
         // In the file's own profile, or sRGB; drawn into the app's own
         // layout from there.
         guard let provider = CGDataProvider(data: Data(bytes) as CFData),
@@ -940,7 +1128,8 @@ package enum PSDReader {
 
     /// A Photoshop user mask as an Easel mask over the layer's pixels:
     /// the mask's own rectangle, and its default colour everywhere else.
-    private static func makeMask(_ mask: MaskRecord, plane: [UInt8]?, layer: LayerRecord) -> LayerMask? {
+    private static func makeMask(_ mask: MaskRecord, plane: [UInt8]?, layer: LayerRecord,
+                                 raw: Data? = nil, depth: Int = 8) -> LayerMask? {
         let size = CGSize(width: layer.width, height: layer.height)
         let outside = RGBAColor.white.withAlpha(Double(mask.defaultColor) / 255)
         let image = Bitmap.render(size: size) { context in
@@ -964,17 +1153,43 @@ package enum PSDReader {
             context.clear(rect)
             Bitmap.draw(maskImage, in: rect, context: context)
         }
-        return LayerMask(image: LayerImage(image), isEnabled: !mask.isDisabled)
+        var precision: PrecisionRaster?
+        if let raw, depth > 8, fitsBitmap(width: mask.width, height: mask.height),
+           raw.count == mask.width * mask.height * (depth / 8) {
+            var source = PrecisionRaster(mode: 1, depth: depth, planes: [raw], profile: nil)
+            let x = mask.left - layer.left, y = mask.top - layer.top
+            if x != 0 || y != 0 || mask.width != layer.width || mask.height != layer.height {
+                let stride = depth / 8
+                var bytes = [UInt8](repeating: 0, count: layer.width * layer.height * stride)
+                if mask.defaultColor > 0 {
+                    let outside = Double(mask.defaultColor) / 255
+                    for i in 0..<(layer.width * layer.height) { source.store(outside, in: &bytes, at: i) }
+                }
+                let first = max(0, x), last = min(layer.width, x + mask.width)
+                if first < last {
+                    let length = (last - first) * stride
+                    for row in 0..<layer.height where row >= y && row < y + mask.height {
+                        let from = ((row - y) * mask.width + first - x) * stride
+                        let to = (row * layer.width + first) * stride
+                        bytes.replaceSubrange(to..<(to + length), with: raw[from..<(from + length)])
+                    }
+                }
+                source = PrecisionRaster(mode: 1, depth: depth, planes: [Data(bytes)], profile: nil)
+            }
+            precision = source
+        }
+        return LayerMask(image: LayerImage(image, precision: precision), isEnabled: !mask.isDisabled)
     }
 
     /// A layer's masks as one, over `frame`: its user mask, and its vector
     /// mask drawn out. Photoshop keeps the two together as well, when it
     /// has both, which is taken as it is.
-    private static func userMask(_ record: LayerRecord, planes: [Int: [UInt8]], frame: LayerRecord, canvas: CGSize) -> LayerMask? {
+    private static func userMask(_ record: LayerRecord, planes: [Int: [UInt8]], frame: LayerRecord, canvas: CGSize,
+                                 samples: [Int: Data] = [:], depth: Int = 8) -> LayerMask? {
         if let real = record.realMask, let plane = planes[-3] {
-            return makeMask(real, plane: plane, layer: frame)
+            return makeMask(real, plane: plane, layer: frame, raw: samples[-3], depth: depth)
         }
-        let user = record.mask.flatMap { makeMask($0, plane: planes[-2], layer: frame) }
+        let user = record.mask.flatMap { makeMask($0, plane: planes[-2], layer: frame, raw: samples[-2], depth: depth) }
         guard let block = record.blocks["vmsk"] ?? record.blocks["vsms"],
               let coverage = PSDVectorMask.coverage(block, width: Int(canvas.width), height: Int(canvas.height))
         else { return user }
@@ -1026,7 +1241,7 @@ package enum PSDReader {
     /// would ask for more memory than a damaged file deserves, and their
     /// product could overflow.
     package static func fitsBitmap(width: Int, height: Int) -> Bool {
-        (1...Bitmap.maximumDimension).contains(width) && (1...Bitmap.maximumDimension).contains(height)
+        Bitmap.fits(width: width, height: height)
     }
 
     package static func blendMode(_ key: String) -> LayerBlendMode {

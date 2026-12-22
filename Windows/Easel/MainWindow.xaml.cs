@@ -41,11 +41,17 @@ public sealed partial class MainWindow : Window
 
         TitleBarArea.SizeChanged += (_, _) => PlaceTitle();
         TitleStack.SizeChanged += (_, _) => PlaceTitle();
+        FinishObject.Content = Loc.T("Common.Done");
+        DiscardObject.Content = Loc.T("Common.Cancel");
+        FinishObject.Click += async (_, _) => await FinishContents(true);
+        DiscardObject.Click += async (_, _) => await CancelContents();
         BuildMenus();
         BuildToolbar();
         BuildTools();
         canvas.ZoomChanged += ShowZoom;
+        canvas.ViewChanged += RefreshTiles;
         canvas.ContextRequestedAt += ShowCanvasMenu;
+        Root.PreviewKeyDown += OnLayerShortcut;
         Root.KeyDown += OnKeyDown;
         Root.KeyUp += (_, e) =>
         {
@@ -53,13 +59,20 @@ public sealed partial class MainWindow : Window
         };
         AppWindow.Closing += (sender, e) =>
         {
-            if (closeConfirmed || !dirty) return;
+            if (writing) { e.Cancel = true; return; }
+            if (closeConfirmed || (!dirty && parents.Count == 0 && !switchingDocument)) return;
             e.Cancel = true;
-            _ = ConfirmClose();
+            if (!switchingDocument) _ = ConfirmClose();
         };
+        Closed += (_, _) => ClearRecovery();
         ShowTitle();
         ShowUndo();
-        _ = Start(openPath);
+        Root.Loaded += StartWhenReady;
+        void StartWhenReady(object sender, RoutedEventArgs args)
+        {
+            Root.Loaded -= StartWhenReady;
+            DispatcherQueue.TryEnqueue(() => _ = Start(openPath));
+        }
     }
 
     async Task Start(string? openPath)
@@ -67,8 +80,9 @@ public sealed partial class MainWindow : Window
         var strings = new JsonObject();
         foreach (var (key, value) in Loc.Table) strings[key] = value;
         await engine.Call("strings", new JsonObject { ["table"] = strings });
+        EnableRecovery();
         if (openPath != null && (File.Exists(openPath) || Directory.Exists(openPath))) await Open(openPath);
-        else await Load(() => engine.Call("sample"), "Easel", null);
+        else if (!await Recover()) await Load(() => engine.Call("sample"), "Easel", null);
     }
 
     // MARK: - Menus
@@ -92,7 +106,13 @@ public sealed partial class MainWindow : Window
     MenuFlyoutItem Command(string key, string command, string? shortcut = null, VirtualKeyModifiers modifiers = VirtualKeyModifiers.None, VirtualKey accelerator = VirtualKey.None) =>
         Item(Loc.T(key), () => Run(command), shortcut, modifiers, accelerator);
 
+    readonly Dictionary<string, MenuFlyoutItem> layerCommands = new();
+
+    MenuFlyoutItem LayerCommand(string key, string command) =>
+        layerCommands[command] = Command(key, command);
+
     readonly List<MenuFlyoutItem> documentItems = new(), selectionItems = new();
+    MenuFlyoutSubItem precisionMenu = null!;
     MenuFlyoutItem undoItem = null!, redoItem = null!;
 
     MenuFlyoutItem NeedsSelection(MenuFlyoutItem item)
@@ -120,7 +140,7 @@ public sealed partial class MainWindow : Window
 
         var file = Bar("Menu.File",
             Command("Launch.NewImage", "new", "Ctrl+N", Ctrl, VirtualKey.N), Command("Menu.Open", "open", "Ctrl+O", Ctrl, VirtualKey.O),
-            Item(Loc.T("Web.Menu.OpenPackage"), () => _ = OpenPackage()), Item(Loc.T("Web.Menu.OpenSample"), () => Run("sample")), Line(),
+            RecentMenu(), Item(Loc.T("Web.Menu.OpenPackage"), () => _ = OpenPackage()), Item(Loc.T("Web.Menu.OpenSample"), () => Run("sample")), Line(),
             Command("Menu.Save", "save", "Ctrl+S", Ctrl, VirtualKey.S), Command("Windows.Menu.SaveAs", "saveAs", "Ctrl+Shift+S", Ctrl | Shift, VirtualKey.S),
             Command("Menu.RevertToSaved", "revert"), Line(),
             Command("Menu.ImportImage", "import", "Ctrl+Alt+I", Ctrl | Alt, VirtualKey.I),
@@ -136,25 +156,41 @@ public sealed partial class MainWindow : Window
             Command("Select.All", "selectAll", "Ctrl+A", Ctrl, VirtualKey.A));
 
         var image = Bar("Menu.Image",
-            Command("Canvas.ImageSize", "imageSize"), Line(),
+            LayerCommand("Canvas.SuperResolution", "enlarge"),
+            Command("Windows.ImageSize", "imageSize"), Item(Loc.T("Panel.ImageSize.Title"), () => _ = ImageSize(true)),
+            Item(Loc.T("Windows.Histogram"), () => _ = Histogram()), Line(),
             Command("Canvas.RotateLeft", "rotateLeft"), Command("Canvas.RotateRight", "rotateRight"),
             Command("Canvas.FlipHorizontal", "flipHorizontal"), Command("Canvas.FlipVertical", "flipVertical"), Line(),
             Command("Layers.Flatten", "flatten"));
 
+        precisionMenu = Sub(Loc.T("Adjust.Exposure"));
+        var raw = Sub("RAW");
+        foreach (var (command, label) in new[] { ("rawDarker", "−0.5 EV"), ("rawBrighter", "+0.5 EV"),
+            ("rawCooler", "−500 K"), ("rawWarmer", "+500 K"), ("rawReset", Loc.T("Adjust.Reset")) })
+        {
+            layerCommands[command] = Item(label, () => Run(command));
+            raw.Items.Add(layerCommands[command]);
+        }
         var adjustment = Sub(Loc.T("Layers.NewAdjustment"));
         adjustmentMenu = adjustment;
         var layer = Bar("Menu.Layer",
             Command("Layers.NewLayer", "newLayer", "Ctrl+Shift+N", Ctrl | Shift, VirtualKey.N), adjustment,
-            Command("Layers.Duplicate", "duplicate", "Ctrl+J", Ctrl, VirtualKey.J), Command("Layers.Delete", "deleteLayer"), Line(),
+            Command("Layers.Duplicate", "duplicate", "Ctrl+J", Ctrl, VirtualKey.J), LayerCommand("Layers.Delete", "deleteLayer"), Line(),
             Command("Layers.MergeDown", "mergeDown", "Ctrl+E", Ctrl, VirtualKey.E), Command("Groups.Group", "group", "Ctrl+G", Ctrl, VirtualKey.G),
-            Command("Layers.Rasterize", "rasterize"), Line(),
-            Command("Mask.Add", "addMask"), Command("Mask.Apply", "applyMask"), Command("Mask.Invert", "invertMask"), Command("Mask.Delete", "deleteMask"), Line(),
+            LayerCommand("Action.Record", "recordAction"), LayerCommand("Action.Stop", "stopAction"),
+            LayerCommand("Action.Files", "actionFiles"),
+            LayerCommand("Action.Cancel", "cancelAction"), LayerCommand("Action.Play", "playAction"), LayerCommand("Action.Batch", "batchAction"), Line(),
+            raw, precisionMenu, LayerCommand("Filters.AutoNoise", "autoNoise"), LayerCommand("Filters.SaveAction", "saveFilters"),
+            LayerCommand("Filters.Replay", "replayFilters"), LayerCommand("Filters.Batch", "batchFilters"), Line(),
+            LayerCommand("Trace.Title", "trace"), LayerCommand("Mask.RemoveBackground", "removeBackground"), Line(),
+            LayerCommand("Windows.Relink", "relink"), LayerCommand("Layers.Rasterize", "rasterize"), Line(),
+            LayerCommand("Mask.Add", "addMask"), LayerCommand("Mask.Apply", "applyMask"), LayerCommand("Mask.Invert", "invertMask"), LayerCommand("Mask.Delete", "deleteMask"), Line(),
             Command("Layers.MoveUp", "moveUp", "Ctrl+]"), Command("Layers.MoveDown", "moveDown", "Ctrl+["),
             Command("Layers.SelectAbove", "selectAbove", "Alt+]"), Command("Layers.SelectBelow", "selectBelow", "Alt+["), Line(),
             Command("Layers.Hide", "toggleVisible", "Ctrl+,"), Command("Layers.Lock", "toggleLock", "Ctrl+/"));
 
         var select = Bar("Menu.Select",
-            Command("Select.All", "selectAll"), NeedsSelection(Command("Select.Deselect", "deselect", "Ctrl+D", Ctrl, VirtualKey.D)),
+            Command("Select.All", "selectAll"), Command("Select.Subject", "subject"), NeedsSelection(Command("Select.Deselect", "deselect", "Ctrl+D", Ctrl, VirtualKey.D)),
             NeedsSelection(Command("Select.Invert", "invertSelection", "Ctrl+Shift+I", Ctrl | Shift, VirtualKey.I)), Line(),
             NeedsSelection(Command("Select.CopyToLayer", "copyToLayer")), NeedsSelection(Command("Select.CutToLayer", "cutToLayer")),
             NeedsSelection(Command("Select.Fill", "fillSelection")), NeedsSelection(Command("Select.FillFromSurroundings", "fillFromSurroundings")),
@@ -163,10 +199,24 @@ public sealed partial class MainWindow : Window
 
         var zoomItems = new List<MenuFlyoutItemBase>
         {
-            Command("Menu.ZoomIn", "zoomIn", "Ctrl++", Ctrl, (VirtualKey)187), Command("Menu.ZoomOut", "zoomOut", "Ctrl+-", Ctrl, (VirtualKey)189),
+            Command("Menu.ZoomIn", "zoomIn", "Ctrl++"), Command("Menu.ZoomOut", "zoomOut", "Ctrl+-"),
             Command("Canvas.FitToScreen", "zoomFit", "Ctrl+0", Ctrl, VirtualKey.Number0), Command("Canvas.ActualSize", "zoomActual", "Ctrl+1", Ctrl, VirtualKey.Number1),
         };
         var view = Bar("Menu.View", zoomItems.ToArray());
+        var rulers = new ToggleMenuFlyoutItem { Text = Loc.T("Canvas.ShowRulers") };
+        rulers.Click += (_, _) =>
+        {
+            canvas.Rulers = rulers.IsChecked;
+            ToolPalette.Margin = new Thickness(canvas.Rulers ? 44 : 12, 12, 12, 12);
+            canvas.RefreshView();
+        };
+        view.Items.Add(rulers);
+        var snap = new ToggleMenuFlyoutItem { Text = Loc.T("Options.Snap") };
+        snap.Click += (_, _) => canvas.Snap = snap.IsChecked;
+        view.Items.Add(snap);
+        view.Items.Add(Item(Loc.T("Web.Guide.Vertical"), () => _ = AddGuide(true)));
+        view.Items.Add(Item(Loc.T("Web.Guide.Horizontal"), () => _ = AddGuide(false)));
+        view.Items.Add(Item(Loc.T("Canvas.ClearGuides"), () => LayerAction("clearGuides")));
         view.Items.Add(Line());
         var panels = new[] { ("layers", "Panel.Layers.Title"), ("adjustments", "Panel.Adjustments.Title"), ("filters", "Panel.Filters.Title"),
             ("effects", "Panel.Effects.Title"), ("text", "Panel.Text.Title"), ("history", "Panel.History.Title"), ("comps", "Panel.Comps.Title"),
@@ -205,11 +255,12 @@ public sealed partial class MainWindow : Window
 
     IEnumerable<MenuFlyoutItemBase> ExportItems()
     {
+        yield return Item(Loc.T("ExportPreset.Menu") + "…", () => _ = ExportPresets());
         foreach (var (key, format) in ExportFormats) yield return Item(Loc.T(key) + "…", () => _ = Export(format));
     }
 
     static readonly (string Key, string Format)[] ExportFormats =
-        [("Export.PNG", "png"), ("Export.JPEG", "jpeg"), ("Export.PSD", "psd"), ("Export.SVG", "svg"), ("Export.Easel", "easel")];
+        [("Export.Assets", "assets"), ("Export.PNG", "png"), ("Export.JPEG", "jpeg"), ("Export.PSD", "psd"), ("PSB", "psb"), ("Pixelmator Pro", "pxd"), ("Export.PDF", "pdf"), ("Export.SVG", "svg"), ("Export.Easel", "easel")];
 
     void BuildToolbar()
     {
@@ -247,7 +298,7 @@ public sealed partial class MainWindow : Window
         ShowInspectorButtons();
     }
 
-    void ShowPanel(string id)
+    internal void ShowPanel(string id)
     {
         SetInspectorShown(true);
         inspector.ShowPanel(id);
@@ -299,11 +350,50 @@ public sealed partial class MainWindow : Window
         menu.ShowAt(canvas, at);
     }
 
+    void OnLayerShortcut(object sender, KeyRoutedEventArgs e)
+    {
+        if (FocusManager.GetFocusedElement(Root.XamlRoot) is TextBox or NumberBox or ComboBox) return;
+        bool Down(VirtualKey key) => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        if (Down(VirtualKey.Shift)) return;
+        var command = (Down(VirtualKey.Control), Down(VirtualKey.Menu), (int)e.Key) switch
+        {
+            (true, false, 187) => "zoomIn", (true, false, 189) => "zoomOut",
+            (true, false, 221) => "moveUp", (true, false, 219) => "moveDown",
+            (false, true, 221) => "selectAbove", (false, true, 219) => "selectBelow",
+            (true, false, 188) => "toggleVisible", (true, false, 191) => "toggleLock",
+            _ => null,
+        };
+        if (command == null) return;
+        e.Handled = true;
+        Run(command);
+    }
+
     void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (FocusManager.GetFocusedElement(Root.XamlRoot) is TextBox or NumberBox or ComboBox) return;
         var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-        if (ctrl) return;
+        if (ctrl || Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down)) return;
+        if (tool == "crop" && e.Key is VirtualKey.Escape or VirtualKey.Enter)
+        {
+            if (e.Key == VirtualKey.Enter) ApplyCrop();
+            else ResetCrop();
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == VirtualKey.Escape && tool is "pen" or "nodes" or "transform")
+        {
+            RefreshHandles();
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == VirtualKey.Enter && (tool == "pen" || pendingDistortion))
+        {
+            if (tool == "pen") FinishPath(false);
+            else ApplyDistortion();
+            e.Handled = true;
+            return;
+        }
         if (e.Key == VirtualKey.Space)
         {
             canvas.SpaceHeld = true;
@@ -347,6 +437,60 @@ public sealed partial class MainWindow : Window
         var canRedo = Info is { } info2 && info2.TryGetProperty("canRedo", out var r) && r.GetBoolean();
         UndoButton.IsEnabled = undoItem.IsEnabled = canUndo;
         RedoButton.IsEnabled = redoItem.IsEnabled = canRedo;
+        var row = SelectedRow;
+        layerCommands["enlarge"].IsEnabled = Info is { } canvasInfo && canvasInfo.TryGetProperty("canEnlarge", out var canEnlarge) && canEnlarge.GetBoolean();
+        layerCommands["relink"].IsEnabled = CurrentLayer is { ValueKind: System.Text.Json.JsonValueKind.Object } selected &&
+            selected.TryGetProperty("missingLink", out var link) && link.ValueKind == System.Text.Json.JsonValueKind.String;
+        layerCommands["deleteLayer"].IsEnabled = CanDelete(row);
+        layerCommands["trace"].IsEnabled = row is { IsGroup: false, GroupLocked: false, Type: not "adjustment" };
+        bool recording = Info is { } actionInfo && actionInfo.TryGetProperty("recordingAction", out var active) && active.GetBoolean();
+        bool playable = Info is { } playbackInfo && playbackInfo.TryGetProperty("actionSteps", out var steps) && steps.GetInt32() > 0;
+        layerCommands["recordAction"].IsEnabled = !recording && layerCommands["trace"].IsEnabled;
+        layerCommands["stopAction"].IsEnabled = layerCommands["cancelAction"].IsEnabled = recording;
+        layerCommands["actionFiles"].IsEnabled = !recording && playable && Info is { } fileInfo
+            && fileInfo.TryGetProperty("actionEditsLayers", out var editsLayers) && editsLayers.GetBoolean();
+        layerCommands["playAction"].IsEnabled = layerCommands["batchAction"].IsEnabled = !recording && playable && layerCommands["trace"].IsEnabled;
+        precisionMenu.Items.Clear();
+        precisionMenu.Visibility = Visibility.Collapsed;
+        if (row is { IsGroup: false } && CurrentLayer is { } pixel &&
+            pixel.TryGetProperty("precision", out var format) && format.GetString() is { Length: > 0 } title)
+        {
+            precisionMenu.Text = $"{title} · {pixel.GetProperty("exposure").GetDouble():+0.0;-0.0;0} EV";
+            precisionMenu.Visibility = Visibility.Visible;
+            precisionMenu.IsEnabled = !row.GroupLocked && !row.Locked;
+            void AddSteps(MenuFlyoutSubItem target, int? channel)
+            {
+                foreach (double delta in new[] { -0.5, 0.5 })
+                {
+                    var label = (delta < 0 ? "−0.5" : "+0.5") + (channel == null ? " EV" : "");
+                    target.Items.Add(Item(label, () => LayerAction("precisionAdjust",
+                        new JsonObject { ["delta"] = delta, ["channel"] = channel })));
+                }
+            }
+            AddSteps(precisionMenu, null);
+            int index = 0;
+            foreach (var component in pixel.GetProperty("components").EnumerateArray())
+            {
+                var gain = pixel.GetProperty("gains")[index].GetDouble();
+                var part = new MenuFlyoutSubItem { Text = $"{component.GetString()} {gain:+0.0;-0.0;0}" };
+                AddSteps(part, index++);
+                precisionMenu.Items.Add(part);
+            }
+            precisionMenu.Items.Add(Item(Loc.T("Adjust.Reset"), () => LayerAction("precisionReset")));
+        }
+        var hasRaw = row is { GroupLocked: false, Locked: false } && CurrentLayer is { } rawLayer &&
+            rawLayer.TryGetProperty("raw", out var rawFlag) && rawFlag.GetBoolean();
+        foreach (var command in new[] { "rawBrighter", "rawDarker", "rawCooler", "rawWarmer", "rawReset" })
+            layerCommands[command].IsEnabled = hasRaw;
+        layerCommands["autoNoise"].IsEnabled = layerCommands["trace"].IsEnabled;
+        layerCommands["saveFilters"].IsEnabled = layerCommands["batchFilters"].IsEnabled = row?.Filters > 0;
+        layerCommands["replayFilters"].IsEnabled = layerCommands["trace"].IsEnabled && Info is { } filterInfo && filterInfo.GetProperty("hasSavedFilters").GetBoolean();
+        layerCommands["removeBackground"].IsEnabled = layerCommands["trace"].IsEnabled && row?.Masked == false;
+        layerCommands["rasterize"].IsEnabled = row is { Type: "text" or "vector" or "smart", GroupLocked: false };
+        layerCommands["addMask"].IsEnabled = row is { IsGroup: false, GroupLocked: false, Masked: false };
+        layerCommands["invertMask"].IsEnabled = row is { IsGroup: false, GroupLocked: false, Masked: true };
+        layerCommands["applyMask"].IsEnabled = layerCommands["deleteMask"].IsEnabled =
+            layerCommands["invertMask"].IsEnabled && row?.Type != "adjustment";
         foreach (var item in selectionItems) item.IsEnabled = HasSelection;
         ExportButton.IsEnabled = ShareButton.IsEnabled = doc != null;
     }

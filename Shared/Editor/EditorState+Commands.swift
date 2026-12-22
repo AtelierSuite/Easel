@@ -6,8 +6,9 @@ import SwiftUI
 
 extension EditorState {
     func addEmptyLayer() {
-        let layer = read().emptyLayer()
+        let layer = read().emptyLayer(inheritPrecision: true)
         update { $0.insert(layer, above: activeLayerID) }
+        actionDraft.create(.blank, id: layer.id, above: activeLayerID, root: recordingLayer)
         activeLayerID = layer.id
     }
 
@@ -16,6 +17,7 @@ extension EditorState {
     func addAdjustmentLayer(_ kind: LayerFilter.Kind) {
         let layer = read().adjustmentLayer(kind)
         update { $0.insert(layer, above: activeLayerID) }
+        actionDraft.create(.adjustment(kind), id: layer.id, above: activeLayerID, root: recordingLayer)
         activeLayerID = layer.id
     }
 
@@ -26,6 +28,7 @@ extension EditorState {
     func deleteLayer(_ id: Layer.ID) {
         guard canDelete(id), let index = read().index(of: id) else { return }
         update { $0[id] = nil }
+        actionDraft.removeCreated(id)
         if activeLayerID == id {
             let layers = read().layers
             activeLayerID = layers[max(0, min(index - 1, layers.count - 1))].id
@@ -35,7 +38,10 @@ extension EditorState {
     func duplicateLayer(_ id: Layer.ID) {
         var newID: Layer.ID?
         update { newID = $0.duplicate(id) }
-        if let newID { activeLayerID = newID }
+        if let newID {
+            actionDraft.create(.duplicate, id: newID, above: id, root: recordingLayer)
+            activeLayerID = newID
+        }
     }
 
     func mergeDown(_ id: Layer.ID) {
@@ -56,14 +62,21 @@ extension EditorState {
     }
 
     func moveLayer(_ id: Layer.ID, by offset: Int) {
+        let before = composition
         update { $0.move(id, by: offset) }
+        if before != composition { actionDraft.recordMove(id, by: offset, rows: false, root: recordingLayer) }
     }
 
     /// Reorders from a list shown top layer first, the reverse of the order
     /// layers are stored in.
     func moveLayers(fromDisplayed source: IndexSet, toDisplayed destination: Int) {
-        guard let first = source.first else { return }
+        let before = composition
+        let rows = before.layerListRows
+        guard let first = source.first, rows.indices.contains(first), case .layer(let layer, _) = rows[first] else { return }
         update { $0.moveLayer(fromRow: first, toRow: destination) }
+        if before != composition {
+            actionDraft.recordMove(layer.id, by: destination - first - (destination > first ? 1 : 0), rows: true, root: recordingLayer)
+        }
     }
 
     func setVisibility(_ isVisible: Bool, of id: Layer.ID) {
@@ -90,11 +103,63 @@ extension EditorState {
     /// has drawn on yet takes the first picture's size and the picture in
     /// place of its empty background, the way opening it would.
     func addImageLayers(_ images: [(image: CGImage, name: String)]) {
+        addSourceLayers(images.map { (LayerImage($0.image), $0.name) })
+    }
+
+    func adjustSamples(_ layer: Layer, delta: Double = 0, channel: Int? = nil, reset: Bool = false) {
+        guard let source = layer.image.precision, !composition.isLocked(layer) else { return }
+        enqueue({
+            source.adjusting(width: layer.image.width, height: layer.image.height, delta: delta, channel: channel, reset: reset)
+        }, apply: { [weak self] result in
+            self?.update { composition in
+                guard let current = composition[layer.id], current.image === layer.image, !composition.isLocked(current) else { return }
+                composition[layer.id]?.image = result
+            }
+        })
+    }
+
+    func setSamples(_ layer: Layer, exposure: Double? = nil, channel: Int? = nil, value: Double? = nil) {
+        guard let source = layer.image.precision else { return }
+        if let exposure {
+            adjustSamples(layer, delta: exposure - source.exposure)
+        } else if let channel, let value, source.gains.indices.contains(channel) {
+            adjustSamples(layer, delta: value - source.gains[channel], channel: channel)
+        }
+    }
+
+    func developRaw(_ layer: Layer, exposure: Float = 0, temperature: Float = 0, reset: Bool = false) {
+        guard let source = layer.image.rawSource, !composition.isLocked(layer) else { return }
+        var next = source
+        next.exposure = reset ? 0 : min(5, max(-5, source.exposure + exposure))
+        next.temperature = reset ? nil : (source.temperature ?? 5500) + temperature
+        enqueue({ [next] in ImageImport.develop(next) }, apply: { [weak self] result in
+            self?.update { composition in
+                guard let current = composition[layer.id], current.image === layer.image, !composition.isLocked(current) else { return }
+                composition[layer.id]?.image = result
+            }
+        })
+    }
+
+    func setRaw(_ layer: Layer, exposure: Float? = nil, temperature: Float? = nil) {
+        guard let source = layer.image.rawSource, !composition.isLocked(layer) else { return }
+        var next = source
+        if let exposure { next.exposure = min(5, max(-5, exposure)) }
+        if let temperature { next.temperature = min(50000, max(2000, temperature)) }
+        enqueue({ [next] in ImageImport.develop(next) }, apply: { [weak self] result in
+            self?.update { composition in
+                guard let current = composition[layer.id], current.image === layer.image, !composition.isLocked(current) else { return }
+                composition[layer.id]?.image = result
+            }
+        })
+    }
+
+    func addSourceLayers(_ images: [(image: LayerImage, name: String)]) {
         guard !images.isEmpty else { return }
         var remaining = images[...]
         var lastID = activeLayerID
         if read().isUntouchedBlank, let first = remaining.popFirst() {
-            let replaced = Composition(image: first.image, name: first.name)
+            var replaced = Composition(image: first.image.cgImage, name: first.name)
+            replaced.layers[0].image = first.image
             let old = read().size
             let before = (read(), selection)
             write(replaced)
@@ -106,7 +171,8 @@ extension EditorState {
         }
         update { composition in
             for item in remaining {
-                let layer = composition.layer(showing: item.image, named: item.name)
+                var layer = composition.layer(showing: item.image.cgImage, named: item.name)
+                layer.image = item.image
                 composition.insert(layer, above: lastID)
                 lastID = layer.id
             }
@@ -132,18 +198,21 @@ extension EditorState {
 
     func updateTransform(_ change: (inout LayerTransform) -> Void) {
         guard !isActiveLayerLocked else { return }
-        updateActiveLayer { change(&$0.transform) }
+        if tool == .move, !movePeers.isEmpty, activeGroupID == nil {
+            let ids = arrangedLayerIDs
+            update { $0.transformTogether(ids, change: change) }
+        } else { updateActiveLayer { change(&$0.transform) } }
     }
 
     /// Back to the layer's own size, in the middle of the canvas.
     /// The layers aligning and distributing move: a picked group's, or the
     /// active layer.
-    private var arrangedLayerIDs: [Layer.ID] {
+    var arrangedLayerIDs: [Layer.ID] {
         if let groupID = activeGroupID {
             return read().layers(in: groupID).filter { !read().isLocked($0) }.map(\.id)
         }
         guard let layer = activeLayer, !read().isLocked(layer) else { return [] }
-        return [layer.id]
+        return [layer.id] + read().layers.filter { $0.id != layer.id && movePeers.contains($0.id) && !read().isLocked($0) }.map(\.id)
     }
 
     /// Lines the active layer up with the canvas's edge or middle, or a
@@ -168,12 +237,22 @@ extension EditorState {
 
     func resetTransform() {
         let center = CGPoint(x: read().size.width / 2, y: read().size.height / 2)
-        updateTransform { $0 = LayerTransform(position: center) }
+        if tool == .move, activeGroupID == nil, arrangedLayerIDs.count > 1 {
+            let ids = arrangedLayerIDs
+            update { $0.transformTogether(ids, reset: true) { $0 = LayerTransform(position: center) } }
+        } else {
+            updateTransform { $0 = LayerTransform(position: center) }
+        }
     }
 
     /// Scales the layer to just fit the canvas, centred.
     func fitLayerToCanvas() {
         guard let layer = activeLayer else { return }
+        if tool == .move, activeGroupID == nil, arrangedLayerIDs.count > 1 {
+            let ids = arrangedLayerIDs
+            update { $0.transformTogether(ids, fit: true) { _ in } }
+            return
+        }
         let size = read().size
         let scale = min(size.width / layer.image.size.width, size.height / layer.image.size.height)
         updateTransform {
@@ -244,6 +323,7 @@ extension EditorState {
             errorMessage = blocker
             return
         }
+        if actionDraft.tracks(layerID, root: recordingLayer) { actionDraft.record(.clear, canvas: composition.size, selection: selection, on: layerID) }
         editPixels(of: layerID) { image, size in
             Painter.clear(selection, in: image)
         }
@@ -257,6 +337,7 @@ extension EditorState {
             errorMessage = blocker
             return
         }
+        if actionDraft.tracks(layerID, root: recordingLayer) { actionDraft.record(.heal, canvas: composition.size, selection: selection, on: layerID) }
         editPixels(of: layerID) { image, _ in
             Healer.fill(image, selection: selection)
         }
@@ -269,6 +350,10 @@ extension EditorState {
             return
         }
         let color = color
+        if actionDraft.tracks(layerID, root: recordingLayer) {
+            let tile = fillsWithPattern ? currentFillPattern.carryingTile(from: composition.patterns) : nil
+            actionDraft.record(.fill(color, tile), canvas: composition.size, selection: selection, on: layerID)
+        }
         if fillsWithPattern {
             let pattern = currentFillPattern
             let swatches = composition.patterns
@@ -374,10 +459,29 @@ extension EditorState {
         afterCanvasChange()
     }
 
-    func resizeCanvas(to size: CGSize, mode: Composition.CanvasResize, anchor: CGPoint) {
+    func enlargeImage() {
+        let source = read(), previous = selection
+        guard source.canEnlarge, !isBusy else { return }
+        enqueue({ Result { try source.enlarged() } }, apply: { [weak self] outcome in
+            guard let self, self.read() == source else { return }
+            switch outcome {
+            case .success(let result):
+                self.write(result)
+                self.selection = previous?.applying(CGAffineTransform(scaleX: 2, y: 2), canvasSize: result.size)
+                self.noteCanvasChange(from: source, selection: previous)
+                self.afterCanvasChange()
+            case .failure(let error): self.errorMessage = error.localizedDescription
+            }
+        })
+    }
+
+    func resizeCanvas(to size: CGSize, mode: Composition.CanvasResize, anchor: CGPoint, extend: Bool = false) {
         let old = read().size
         let before = (read(), selection)
-        update { $0.resize(to: size, mode: mode, anchor: anchor) }
+        update { composition in
+            if extend && mode == .anchor { composition.resizeCanvas(to: size, anchor: anchor, extend: true) }
+            else { composition.resize(to: size, mode: mode, anchor: anchor) }
+        }
         // The selection follows the picture.
         selection = selection.map {
             $0.applying(Self.canvasMapping(from: old, to: size, mode: mode, anchor: anchor), canvasSize: size)
@@ -873,6 +977,7 @@ extension EditorState {
             composition.normalizeGroups()
             created = group
         }
+        if let created { actionDraft.create(.group, id: created.id, above: layer.id, root: recordingLayer) }
         activeGroupID = created?.id
     }
 
@@ -956,7 +1061,7 @@ extension EditorState {
             }
             inner.layers.removeAll { layer in !members.contains { $0.id == layer.id } }
             var merged = Layer(
-                name: group.name, image: LayerImage(CompositionRenderer.render(inner)), canvasSize: size
+                name: group.name, image: inner.mergedImage(), canvasSize: size
             )
             merged.opacity = group.opacity
             merged.blendMode = group.blendMode ?? .normal

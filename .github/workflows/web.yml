@@ -14,9 +14,9 @@ name: Web
 on:
   push:
     branches: [main]
-    paths: ["Web/**", "Paintbrush/**", "Shared/Support/Localizable.xcstrings", ".github/workflows/web.yml"]
+    paths: ["EaselTests/**", "Web/**", "Paintbrush/**", "Shared/Support/Localizable.xcstrings", ".github/workflows/web.yml"]
   pull_request:
-    paths: ["Web/**", "Paintbrush/**", "Shared/Support/Localizable.xcstrings", ".github/workflows/web.yml"]
+    paths: ["EaselTests/**", "Web/**", "Paintbrush/**", "Shared/Support/Localizable.xcstrings", ".github/workflows/web.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -39,8 +39,19 @@ jobs:
             ~/.swiftpm/swift-sdks
           key: swift-ubuntu24.04-${{ hashFiles('Web/deploy/ci-build.sh') }}
 
+      - name: Install browser test dependencies
+        working-directory: Web
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium webkit firefox
+
       - name: Build and test
         run: Web/deploy/ci-build.sh
+
+      - name: Test the editor in Chromium, WebKit and Firefox
+        working-directory: Web
+        run: |
+          npm run test:browsers
 
       - name: Check the design rules
         run: node Web/design/lint.mjs

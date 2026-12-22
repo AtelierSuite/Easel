@@ -5,8 +5,8 @@ import SwiftUI
 enum PanelPlacement {
     /// A sheet on iPhone, inside a navigation stack with a toolbar of its own.
     case sheet
-    /// The inspector beside the canvas on iPad and the Mac, which has no
-    /// toolbar to offer: the window's belongs to the document.
+    /// The inspector beside the canvas: under a navigation bar of its own on
+    /// iPad, and on the Mac with no toolbar, as the window's is the document's.
     case inspector
 }
 
@@ -52,33 +52,48 @@ extension View {
     }
 }
 
+extension View {
+    /// Gives a panel a menu to add to it and one of further actions.
+    func panelMenus(
+        moreIdentifier: String, @ViewBuilder add: () -> some View, @ViewBuilder more: () -> some View
+    ) -> some View {
+        let add = add(), more = more()
+        #if os(macOS)
+        return safeAreaInset(edge: .top, spacing: 0) {
+            InspectorAddBar { add } moreItems: { more }
+        }
+        #else
+        return toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                add
+                Menu {
+                    more
+                } label: {
+                    Label("Layers.More", systemImage: "ellipsis")
+                }
+                .accessibilityIdentifier(moreIdentifier)
+            }
+        }
+        #endif
+    }
+}
+
 private struct PanelActions: ViewModifier {
     let cancel: (() -> Void)?
     let confirm: (() -> Void)?
     let confirmDisabled: Bool
     let confirmIdentifier: String?
+    #if os(macOS)
     @Environment(\.panelPlacement) private var placement
     @Environment(\.panelTitle) private var title
+    #endif
 
     func body(content: Content) -> some View {
+        #if os(macOS)
         switch placement {
         case .sheet:
-            content.toolbar {
-                if let cancel {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(role: .cancel, action: cancel)
-                    }
-                }
-                if let confirm {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(role: .confirm, action: confirm)
-                            .disabled(confirmDisabled)
-                            .accessibilityIdentifier(confirmIdentifier ?? "panelConfirm")
-                    }
-                }
-            }
+            withToolbar(content)
         case .inspector:
-            #if os(macOS)
             // As a Mac inspector: its tab names the panel, and only a panel
             // with no tab, such as Image Size, has a title of its own.
             content
@@ -114,33 +129,26 @@ private struct PanelActions: ViewModifier {
                         .background(.bar)
                     }
                 }
-            #else
-            content.safeAreaInset(edge: .top, spacing: 0) {
-                HStack(spacing: 12) {
-                    if let cancel {
-                        Button(role: .cancel, action: cancel) {
-                            Label("Common.Cancel", systemImage: "xmark")
-                                .labelStyle(.iconOnly)
-                        }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.circle)
-                    }
-                    Text(title)
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, alignment: cancel == nil ? .leading : .center)
-                    if let confirm {
-                        Button(role: .confirm, action: confirm)
-                            .buttonStyle(.glassProminent)
-                            .buttonBorderShape(.circle)
-                            .disabled(confirmDisabled)
-                            .accessibilityIdentifier(confirmIdentifier ?? "panelConfirm")
-                    }
+        }
+        #else
+        withToolbar(content)
+        #endif
+    }
+
+    private func withToolbar(_ content: Content) -> some View {
+        content.toolbar {
+            if let cancel {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(role: .cancel, action: cancel)
                 }
-                .controlSize(.large)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
             }
-            #endif
+            if let confirm {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(role: .confirm, action: confirm)
+                        .disabled(confirmDisabled)
+                        .accessibilityIdentifier(confirmIdentifier ?? "panelConfirm")
+                }
+            }
         }
     }
 }

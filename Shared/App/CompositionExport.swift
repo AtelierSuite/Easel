@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 /// once a destination is picked.
 struct CompositionExport: Transferable, Sendable {
     enum Format: String, CaseIterable, Identifiable, Sendable {
-        case png, jpeg, heic, psd, svg, pdf, easel
+        case png, jpeg, heic, psd, svg, pdf, easel, assets
 
         var id: String { rawValue }
 
@@ -20,6 +20,7 @@ struct CompositionExport: Transferable, Sendable {
             case .psd: return .photoshopImage
             case .svg: return .svg
             case .pdf: return .pdf
+            case .assets: return .zip
             case .easel: return .easelImage
             }
         }
@@ -32,6 +33,7 @@ struct CompositionExport: Transferable, Sendable {
             case .psd: return "psd"
             case .svg: return "svg"
             case .pdf: return "pdf"
+            case .assets: return "zip"
             case .easel: return "easel"
             }
         }
@@ -44,6 +46,7 @@ struct CompositionExport: Transferable, Sendable {
             case .psd: return "Export.PSD"
             case .svg: return "Export.SVG"
             case .pdf: return "Export.PDF"
+            case .assets: return "Export.Assets"
             case .easel: return "Export.Easel"
             }
         }
@@ -61,6 +64,7 @@ struct CompositionExport: Transferable, Sendable {
         representation(for: .svg)
         representation(for: .pdf)
         representation(for: .easel)
+        representation(for: .assets)
     }
 
     private static func representation(for format: Format) -> some TransferRepresentation<CompositionExport> {
@@ -83,7 +87,9 @@ struct CompositionExport: Transferable, Sendable {
 
     /// Writes the composition in this format to `url`, replacing what is there.
     func write(to url: URL) throws {
-        if format == .easel {
+        if format == .assets {
+            try composition.assetArchive().write(to: url, options: .atomic)
+        } else if format == .easel {
             try CompositionArchive.fileWrapper(for: composition).write(to: url, options: .atomic, originalContentsURL: nil)
         } else if format == .psd {
             try PSDWriter.data(for: composition).write(to: url, options: .atomic)

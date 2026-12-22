@@ -5,7 +5,7 @@ import CoreImage.CIFilterBuiltins
 #endif
 
 /// What the Tone tool does where it is dragged.
-package enum ToneKind: String, CaseIterable, Identifiable, Sendable {
+package enum ToneKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case dodge, burn, saturate, desaturate, sharpen, soften
     /// Takes the red glare out of eyes lit by a flash.
     case redEye

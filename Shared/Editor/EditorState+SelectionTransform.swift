@@ -224,6 +224,13 @@ struct SelectionEditDraft: Equatable {
     var size: Double
     /// The largest size the slider goes to.
     var limit: Double
+    var refining = false
+    var brushSize = 10.0
+    var brushes: [[[Double]]] = []
+    var view = "Overlay"
+    var feather = 0.0
+    var contrast = 0.0
+    var shift = 0.0
 }
 
 /// A selection edit as it would come out, worked out small: the picture
@@ -236,12 +243,12 @@ struct SelectionEditPreview: @unchecked Sendable {
 }
 
 extension EditorState {
-    func beginSelectionEditDraft(_ modification: SelectionModification) {
+    func beginSelectionEditDraft(_ modification: SelectionModification, refining: Bool = false) {
         guard selection != nil else { return }
         let longest = max(composition.size.width, composition.size.height)
         let limit = min(250, max(10, (longest / 8).rounded()))
         selectionEditDraft = SelectionEditDraft(
-            modification: modification, size: min(defaultSize(for: .modify(modification)), limit), limit: limit
+            modification: modification, size: min(defaultSize(for: refining ? .refine : .modify(modification)), limit), limit: limit, refining: refining
         )
         updateSelectionEditPreview()
     }
@@ -262,11 +269,12 @@ extension EditorState {
             return
         }
         let size = composition.size
+        let source = draft.refining ? composition : nil
         selectionEditPreviewTask?.cancel()
         selectionEditPreviewTask = Task { @MainActor in
             let preview = await Task.detached(priority: .userInitiated) { () -> SelectionEditPreview? in
                 guard !Task.isCancelled else { return nil }
-                return Self.selectionEditPreview(of: selection, draft: draft, canvasSize: size)
+                return Self.selectionEditPreview(of: selection, draft: draft, canvasSize: size, source: source)
             }.value
             guard !Task.isCancelled, let preview, selectionEditDraft == draft else { return }
             selectionEditPreview = preview
@@ -274,16 +282,28 @@ extension EditorState {
     }
 
     nonisolated static func selectionEditPreview(
-        of selection: Selection, draft: SelectionEditDraft, canvasSize: CGSize
+        of selection: Selection, draft: SelectionEditDraft, canvasSize: CGSize, source: Composition? = nil
     ) -> SelectionEditPreview? {
         let scale = min(1, 1024 / max(canvasSize.width, canvasSize.height, 1))
         let small = CGSize(width: max(1, (canvasSize.width * scale).rounded()), height: max(1, (canvasSize.height * scale).rounded()))
         let shrunk = selection.applying(CGAffineTransform(scaleX: small.width / canvasSize.width, y: small.height / canvasSize.height), canvasSize: small)
-        let edited = draft.size > 0
-            ? shrunk.modified(draft.modification, radius: draft.size * scale, canvasSize: small)
-            : shrunk
+        let edited: Selection?
+        var picture: CGImage?
+        if let source, draft.size > 0 {
+            let image = CompositionRenderer.thumbnail(source, maxPixelSize: 1024)
+            picture = image
+            edited = shrunk.refined(along: image, radius: draft.size * scale, feather: draft.feather * scale,
+                                    contrast: draft.contrast, shift: draft.shift * scale, brushes: draft.brushes)
+        } else {
+            edited = draft.size > 0 ? shrunk.modified(draft.modification, radius: draft.size * scale, canvasSize: small) : shrunk
+        }
         let width = Int(small.width), height = Int(small.height)
         let coverage = edited?.coverage(width: width, height: height) ?? [UInt8](repeating: 0, count: width * height)
+        var back = CGAffineTransform(scaleX: canvasSize.width / small.width, y: canvasSize.height / small.height)
+        let outline = edited.flatMap { $0.path(in: small).copy(using: &back) } ?? CGMutablePath()
+        if let picture, let preview = Selection.refinementPreview(picture, coverage: coverage, view: draft.view) {
+            return SelectionEditPreview(shade: preview, outline: outline, draft: draft)
+        }
         // Darkened where unselected, partly where partly selected.
         var rgba = [UInt8](repeating: 0, count: width * height * 4)
         for index in coverage.indices {
@@ -297,19 +317,51 @@ extension EditorState {
                   provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent
               )
         else { return nil }
-        var back = CGAffineTransform(scaleX: canvasSize.width / small.width, y: canvasSize.height / small.height)
-        let outline = edited.flatMap { $0.path(in: small).copy(using: &back) } ?? CGMutablePath()
         return SelectionEditPreview(shade: shade, outline: outline, draft: draft)
+    }
+
+    func applyRefinedMask(cleanColors: Bool = false) {
+        guard let draft = selectionEditDraft, draft.refining, draft.size > 0, let selection,
+              let layer = activeLayer, layer.mask == nil, !composition.isLocked(layer) else { return }
+        let snapshot = composition
+        closeSelectionEditDraft()
+        enqueue({ () -> (Composition, UUID)? in
+            let picture = CompositionRenderer.render(snapshot)
+            guard let refined = selection.refined(along: picture, radius: draft.size, feather: draft.feather,
+                                                   contrast: draft.contrast, shift: draft.shift, brushes: draft.brushes) else { return nil }
+            let mask = LayerMask.revealing(refined, of: layer, canvasSize: snapshot.size)
+            var edited = snapshot
+            guard let id = edited.applyEdgeMask(mask, to: layer.id, cleanColors: cleanColors) else { return nil }
+            return (edited, id)
+        }, apply: { [weak self] result in
+            guard let self, composition == snapshot, activeLayer?.id == layer.id, self.selection == selection else { return }
+            write(result.0)
+            activeLayerID = result.1
+            isEditingMask = true
+        })
     }
 
     func applySelectionEditDraft() {
         guard let draft = selectionEditDraft else { return }
         closeSelectionEditDraft()
         guard draft.size > 0 else { return }
-        perform(.modify(draft.modification), size: draft.size)
+        perform(draft.refining ? .refine : .modify(draft.modification), size: draft.size,
+                feather: draft.feather, contrast: draft.contrast, shift: draft.shift, brushes: draft.brushes)
+    }
+
+    func finishEdgeStroke() {
+        defer { edgeStroke = [] }
+        guard !edgeStroke.isEmpty, let draft = selectionEditDraft, draft.refining else { return }
+        let size = composition.size
+        let samples = edgeStroke.map { point in
+            [Double(point.x / size.width), Double(point.y / size.height), draft.brushSize / 200]
+        }
+        selectionEditDraft?.brushes.append(samples)
+        updateSelectionEditPreview()
     }
 
     func closeSelectionEditDraft() {
+        edgeStroke = []
         selectionEditPreviewTask?.cancel()
         selectionEditDraft = nil
         selectionEditPreview = nil

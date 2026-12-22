@@ -2,6 +2,7 @@
 // picked layer's or group's settings, its mask, and the buttons that add,
 // copy, combine and delete layers, as the Apple apps' Layers panel has them.
 
+import { dismissSheet } from "../design/sheets.js";
 import { openMenu } from "../design/menus.js";
 import { t } from "./i18n.js";
 import { chooseFile, decodePicture } from "./files.js";
@@ -84,6 +85,57 @@ function parameterText(parameter, value) {
   }
 }
 
+export function styleSettings(item, prefix) {
+  let html = toggle(prefix + "enabled", t("LayerFilters.Show"), item.enabled);
+  const amount = item.opacity == null ? item.amount : { min: 0, max: 1, value: item.opacity };
+  if (amount) {
+    const label = item.opacity == null ? t("LayerFilters.Amount") : t("Layers.Opacity");
+    html += slider(prefix + "amount", label, amount.min, amount.max, amount.value, percent(amount.value), 0.01);
+  }
+  item.parameters?.forEach((parameter, index) => {
+    const key = prefix + "parameter-" + index;
+    if (parameter.style === "toggle") html += toggle(key, parameter.label, parameter.value >= 0.5);
+    else if (parameter.style === "choice") html += popup(key, parameter.label, parameter.choices.map((text, i) => [i, text]), Math.round(parameter.value));
+    else {
+      const step = ["percent", "decimal"].includes(parameter.style) ? 0.01 : 1;
+      html += slider(key, parameter.label, parameter.min, parameter.max, parameter.value, parameterText(parameter, parameter.value), step);
+    }
+  });
+  for (const field of item.fields) {
+    const key = prefix + "field-" + field.key;
+    const label = (field.hue == null ? "" : field.hue + "° · ") + t(field.label);
+    if (field.color) html += colorWell(key, label, field.color);
+    else if (field.choices) html += popup(key, label, field.choices, field.value);
+    else if (typeof field.value === "boolean") html += toggle(key, label, field.value);
+    else html += slider(key, label, field.min, field.max, field.value, String(+field.value.toFixed(2)), field.max > 100 ? 1 : 0.01);
+  }
+  return html;
+}
+
+export function styleChange(item, input, prefix) {
+  const key = input.dataset.setting.slice(prefix.length);
+  if (key === "enabled") return { enabled: input.checked };
+  if (key === "amount") return { value: input.valueAsNumber };
+  if (key.startsWith("parameter-")) {
+    return { parameter: Number(key.slice(10)), value: input.type === "checkbox" ? Number(input.checked) : Number(input.value) };
+  }
+  const field = key.slice(6);
+  let value = input.value;
+  if (input.type === "color") {
+    value = hexToColor(value);
+    value[3] = item.fields.find((entry) => entry.key === field).color[3];
+  } else if (input.type === "checkbox") value = input.checked;
+  else if (input.type === "range") value = input.valueAsNumber;
+  return { field, value };
+}
+
+export function styleValue(item, input, prefix) {
+  const key = input.dataset.setting.slice(prefix.length);
+  if (key === "amount") return percent(input.valueAsNumber);
+  if (key.startsWith("parameter-")) return parameterText(item.parameters[Number(key.slice(10))], input.valueAsNumber);
+  return input.value;
+}
+
 export class LayersInspector {
   constructor(win, aside) {
     this.window = win;
@@ -91,7 +143,7 @@ export class LayersInspector {
     aside.innerHTML = `
       <div class="ds-inspector__body app__layers-body">
         <h2 class="ds-heading-compact app__layers-title">${escapeHTML(t("Web.Layers.Title"))}</h2>
-        <div class="ds-source-list app__layers" role="listbox" aria-label="${escapeHTML(t("Web.Layers.Title"))}"></div>
+        <div class="ds-source-list app__layers" role="tree" aria-label="${escapeHTML(t("Web.Layers.Title"))}"></div>
         <div class="app__layer-settings"></div>
       </div>
       <div class="app__layer-actions" role="toolbar" aria-label="${escapeHTML(t("Web.Layers.Title"))}">
@@ -150,6 +202,8 @@ export class LayersInspector {
   render() {
     const focused = this.list.contains(document.activeElement);
     this.list.replaceChildren(...this.info.rows.map((row) => this.rowElement(row)));
+    for (const button of this.list.querySelectorAll("button")) button.tabIndex = -1;
+    if (!this.list.querySelector('[tabindex="0"]') && this.list.firstElementChild) this.list.firstElementChild.tabIndex = 0;
     if (focused) this.list.querySelector('[aria-selected="true"]')?.focus();
     this.renderSettings();
     this.renderActions();
@@ -160,7 +214,9 @@ export class LayersInspector {
     const item = document.createElement("div");
     const selected = row.id === this.window.selected;
     item.className = "ds-source-list__item app__layer";
-    item.setAttribute("role", "option");
+    item.setAttribute("role", "treeitem");
+    item.setAttribute("aria-level", row.depth + 1);
+    if (row.kind === "group") item.setAttribute("aria-expanded", row.expanded);
     item.dataset.id = row.id;
     item.tabIndex = selected ? 0 : -1;
     item.setAttribute("aria-selected", String(selected));
@@ -251,6 +307,9 @@ export class LayersInspector {
     this.settings.hidden = !row;
     if (!row) return;
     this.settings.innerHTML = row.kind === "group" ? this.groupSettings(row) : this.layerSettings(row);
+    if (row.adjustment && row.groupLocked) {
+      for (const control of this.settings.querySelectorAll('[data-setting^="adjustment-"]')) control.disabled = true;
+    }
   }
 
   layerSettings(row) {
@@ -277,21 +336,7 @@ export class LayersInspector {
   }
 
   adjustmentSettings(adjustment) {
-    let html = heading(`${t("Layers.Section.Adjustment")} · ${adjustment.label}`);
-    if (adjustment.amount) {
-      const { value, min, max } = adjustment.amount;
-      html += slider("amount", t("LayerFilters.Amount"), min * 100, max * 100, Math.round(value * 100), String(Math.round(value * 100)));
-    }
-    adjustment.parameters.forEach((parameter, index) => {
-      const key = `parameter-${index}`;
-      if (parameter.style === "toggle") html += toggle(key, parameter.label, parameter.value >= 0.5);
-      else if (parameter.style === "choice") html += popup(key, parameter.label, parameter.choices.map((text, i) => [i, text]), Math.round(parameter.value));
-      else {
-        const scale = parameter.style === "percent" ? 100 : parameter.style === "decimal" ? 100 : 1;
-        html += slider(key, parameter.label, parameter.min * scale, parameter.max * scale, Math.round(parameter.value * scale), parameterText(parameter, parameter.value));
-      }
-    });
-    return html;
+    return heading(`${t("Layers.Section.Adjustment")} · ${adjustment.label}`) + styleSettings(adjustment, "adjustment-");
   }
 
   /** A text layer's words and look, as the Text panel has them; styles on parts of the words stay as they are. */
@@ -302,6 +347,7 @@ export class LayersInspector {
     const width = this.window.info.width;
     let html = heading(t("Panel.Text.Title"))
       + button("editText", t("Options.EditText"), { disabled: locked })
+      + button("textRun", t("Text.Selection"), { disabled: locked })
       + `<label class="ds-form__label" for="inspector-text-fontName">${escapeHTML(t("Text.Font"))}</label><input class="ds-text-input ds-text-input--xs" id="inspector-text-fontName" data-setting="text-fontName" placeholder="${escapeHTML(t("Text.Font.System"))}" value="${escapeHTML(text.fontName ?? "")}">`
       + popup("text-design", t("Text.Design"), designs, text.design)
       + toggle("text-bold", t("Text.Bold"), text.bold) + toggle("text-italic", t("Text.Italic"), text.italic)
@@ -370,6 +416,104 @@ export class LayersInspector {
       + button("deleteGroup", t("Groups.Delete"), { disabled: this.layerCount() <= this.layersIn(row.id).length, destructive: true });
   }
 
+  characterPanel() {
+    const row = this.row(), doc = this.window.doc;
+    if (!row?.text || row.locked || row.groupLocked) return;
+    const text = row.text;
+    const fields = [["size", "Text.Size", 10, 800, 100, "%"], ["kerning", "Text.Selection.Kerning", -300, 1000, 1000, "‰"],
+      ["baseline", "Text.Selection.Baseline", -100, 100, 100, "%"]];
+    const backdrop = this.window.sheet(`
+      <form class="ds-sheet" role="dialog" aria-labelledby="character-title">
+        <div class="ds-sheet__body app__characters">
+          <h2 class="ds-sheet__title" id="character-title">${escapeHTML(t("Text.Selection"))}</h2>
+          <label>${escapeHTML(t("Text.SelectCharacters"))}
+            <textarea class="ds-text-input app__text-input" rows="3" readonly></textarea>
+          </label>
+          <fieldset>
+            <div class="app__character-preview" aria-live="polite"><span></span><mark></mark><span></span></div>
+            <input name="fontName" class="ds-text-input" aria-label="${escapeHTML(t("Text.Font"))}" placeholder="${escapeHTML(text.fontName || t("Text.Font.System"))}">
+            <div>
+              ${["bold", "italic", "underline"].map((key, i) => `<label><input name="${key}" type="checkbox">${escapeHTML(t(["Text.Bold", "Text.Italic", "Text.Underline"][i]))}</label>`).join("")}
+              <input name="color" type="color" class="ds-color-well" aria-label="${escapeHTML(t("Text.Color"))}">
+            </div>
+            <div>
+              ${["super", "sub", "normal"].map((key, i) => `<button type="button" class="ds-button ds-button--bordered" data-script="${key}" title="${escapeHTML(t(["Text.Super", "Text.Sub", "Text.NormalPosition"][i]))}">${["x²", "x₂", "x"][i]}</button>`).join("")}
+            </div>
+            ${fields.map(([key, label, min, max, , unit]) => `<label>${escapeHTML(t(label))} (${unit})
+              <input class="ds-text-input ds-numeric" name="${key}" type="number" min="${min}" max="${max}" step="any">
+            </label>`).join("")}
+            <button type="button" class="ds-button" data-clear>${escapeHTML(t("Text.Selection.Clear"))}</button>
+          </fieldset>
+        </div>
+        <div class="ds-sheet__buttons">
+          <button type="button" class="ds-button" data-cancel>${escapeHTML(t("Common.Cancel"))}</button>
+          <button class="ds-button ds-button--primary" type="submit">${escapeHTML(t("Select.Apply"))}</button>
+        </div>
+      </form>`);
+    const form = backdrop.querySelector("form"), box = form.querySelector("textarea");
+    const control = name => form.elements.namedItem(name);
+    box.value = text.string;
+    const [before, picked, after] = form.querySelector(".app__character-preview").children;
+    const preview = () => {
+      picked.style.fontFamily = control("fontName").value.replace(/[^\p{L}\p{N} ._-]/gu, "") || "inherit";
+      picked.style.fontWeight = control("bold").checked ? "bold" : "normal";
+      picked.style.fontStyle = control("italic").checked ? "italic" : "normal";
+      picked.style.textDecoration = control("underline").checked ? "underline" : "none";
+      picked.style.letterSpacing = Math.max(-300, Math.min(1000, Number(control("kerning").value))) / 1000 + "em";
+      picked.style.fontSize = Math.max(10, Math.min(800, Number(control("size").value))) + "%";
+      picked.style.verticalAlign = Math.max(-100, Math.min(100, Number(control("baseline").value))) * 0.2 + "px";
+    };
+    let changes, start, length;
+    const load = () => {
+      const next = box.selectionStart, count = box.selectionEnd - next;
+      if (next === start && count === length) return;
+      start = next;
+      length = count;
+      changes = {};
+      before.textContent = Array.from(box.value.slice(0, start)).slice(-6).join("");
+      picked.textContent = Array.from(box.value.slice(start, start + length)).slice(0, 64).join("");
+      after.textContent = Array.from(box.value.slice(start + length)).slice(0, 6).join("");
+      form.querySelector("fieldset").disabled = !length;
+      form.querySelector("[type=submit]").disabled = !length;
+      const run = text.runs.find(r => start >= r.start && start < r.start + r.length) ?? {};
+      control("fontName").value = run.fontName ?? "";
+      for (const key of ["bold", "italic", "underline"]) control(key).checked = run[key] ?? text[key] ?? false;
+      control("color").value = "#" + (run.color ?? text.color).slice(0, 3).map(v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, "0")).join("");
+      for (const [key, , , , scale] of fields) control(key).value = Math.round((run[key] ?? (key === "size" ? 1 : 0)) * scale);
+      preview();
+    };
+    box.addEventListener("select", load);
+    box.addEventListener("keyup", load);
+    box.addEventListener("pointerup", load);
+    form.addEventListener("input", ({ target }) => {
+      const key = target.name;
+      const field = fields.find(([k]) => k === key);
+      if (field) {
+        if (Number.isFinite(target.valueAsNumber)) changes[key] = target.valueAsNumber / field[4];
+        else delete changes[key];
+      } else if (key === "color") changes.color = hexToColor(target.value);
+      else if (key) changes[key] = target.type === "checkbox" ? target.checked : target.value;
+      preview();
+    });
+    for (const button of form.querySelectorAll("[data-script]")) button.onclick = () => {
+      changes.script = button.dataset.script;
+      delete changes.size;
+      delete changes.baseline;
+      control("size").value = changes.script === "normal" ? 100 : 65;
+      control("baseline").value = changes.script === "super" ? 36 : changes.script === "sub" ? -20 : 0;
+      preview();
+    };
+    const apply = values => {
+      if (!length || this.window.doc !== doc || this.row()?.id !== row.id) return;
+      dismissSheet(backdrop);
+      if (Object.keys(values).length) this.layers({ action: "textRun", start, length, ...values });
+    };
+    form.querySelector("[data-clear]").onclick = () => apply({ clear: true });
+    form.onsubmit = event => { event.preventDefault(); apply(changes); };
+    box.select();
+    load();
+  }
+
   async editText() {
     const row = this.row(), string = await this.window.askText(row.text.string);
     if (string?.trim() && string !== row.text.string) this.window.update({ text: { string } });
@@ -402,12 +546,10 @@ export class LayersInspector {
     const value = Number(input.value);
     if (TEXT_VALUES[key]) {
       shows.textContent = TEXT_VALUES[key](value);
-    } else if (key.startsWith("parameter-")) {
-      const parameter = this.row().adjustment.parameters[Number(key.slice(10))];
-      const scale = parameter.style === "percent" || parameter.style === "decimal" ? 100 : 1;
-      shows.textContent = parameterText(parameter, value / scale);
+    } else if (key.startsWith("adjustment-")) {
+      shows.textContent = styleValue(this.row().adjustment, input, "adjustment-");
     } else {
-      shows.textContent = key === "amount" ? String(value) : `${value}%`;
+      shows.textContent = `${value}%`;
     }
   }
 
@@ -429,18 +571,14 @@ export class LayersInspector {
         this.window.editingMask = value;
         this.render();
         return undefined;
-      case "amount": return this.window.update({ amount: Number(value) / 100 });
       default: {
         if (key.startsWith("text-")) {
           const change = this.textChange(key, value, row.text);
           return change ? this.window.update({ text: change }) : undefined;
         }
-        if (!key.startsWith("parameter-")) return undefined;
-        const index = Number(key.slice(10));
-        const parameter = row.adjustment.parameters[index];
-        let number = input.type === "checkbox" ? (value ? 1 : 0) : Number(value);
-        if (parameter.style === "percent" || parameter.style === "decimal") number /= 100;
-        return this.window.update({ parameter: index, value: number });
+        if (!key.startsWith("adjustment-")) return undefined;
+        const change = styleChange(row.adjustment, input, "adjustment-");
+        return this.window.update(key === "adjustment-amount" ? { amount: change.value } : change);
       }
     }
   }
@@ -451,6 +589,7 @@ export class LayersInspector {
         this.window.editingMask = true;
         return this.layers({ action: "addMask" });
       case "maskActions": return openMenu(this.maskItems(), target);
+      case "textRun": return this.characterPanel();
       case "editText": return this.editText();
       case "ungroup":
       case "mergeGroup":
@@ -543,6 +682,43 @@ export class LayersInspector {
         ? { label: t("Layers.ReleaseClipping"), action: () => this.layers({ ...at, action: "clip", clipped: false }, { select: false }) }
         : { label: t("Layers.ClipToBelow"), disabled: !row.canClip, action: () => this.layers({ ...at, action: "clip", clipped: true }, { select: false }) },
     ];
+    if (row.type !== "adjustment" && !row.locked) {
+      if (this.info.recordingAction) {
+        items.push({ label: t("Action.Stop") + " (" + this.info.actionSteps + ")", action: () => this.layers({ ...at, action: "stopAction" }) },
+          { label: t("Action.Cancel"), action: () => this.layers({ ...at, action: "cancelAction" }) });
+      } else {
+        items.push({ label: t("Action.Record"), action: () => this.layers({ ...at, action: "recordAction" }) },
+          { label: t("Action.Play"), disabled: !this.info.actionSteps, action: () => this.layers({ ...at, action: "playAction" }) },
+          { label: t("Action.Files"), disabled: !this.info.actionEditsLayers, action: () => this.window.actionFiles() },
+          { label: t("Action.Batch"), disabled: !this.info.actionSteps, action: () => this.layers({ ...at, action: "batchAction" }) });
+      }
+      if (row.precision) {
+        const changes = channel => [-0.5, 0.5].map(delta => ({
+          label: (delta > 0 ? "+" : "") + delta + (channel == null ? " EV" : ""),
+          action: () => this.layers({ ...at, action: "precisionAdjust", channel, delta }),
+        }));
+        items.push({
+          label: `${row.precision} · ${row.exposure} EV`, disabled: row.locked || row.groupLocked,
+          submenu: [...changes(), ...row.components.map((name, index) => ({
+            label: name + " " + row.gains[index], submenu: changes(index),
+          })), { label: t("Adjust.Reset"), action: () => this.layers({ ...at, action: "precisionReset" }) }],
+        });
+      }
+      if (row.raw) items.push({
+        label: `RAW · ${row.rawExposure} EV · ${row.rawTemperature} K`,
+        submenu: [["rawDarker", "−0.5 EV"], ["rawBrighter", "+0.5 EV"], ["rawCooler", "−500 K"], ["rawWarmer", "+500 K"],
+          ["rawReset", t("Adjust.Reset")]].map(([action, label]) => ({ label, action: () => this.layers({ ...at, action }) })),
+      });
+      items.push({ label: t("Filters.AutoNoise"), action: () => this.layers({ ...at, action: "autoNoise" }) },
+        { label: t("Filters.SaveAction"), disabled: !row.filters, action: () => this.layers({ ...at, action: "saveFilters" }) },
+        { label: t("Filters.Replay"), disabled: !this.info.hasSavedFilters, action: () => this.layers({ ...at, action: "replayFilters" }) },
+        { label: t("Filters.Batch"), disabled: !row.filters, action: () => this.layers({ ...at, action: "batchFilters" }) });
+      items.push({ label: t("Trace.Title"), action: async () => {
+        const value = await this.window.ask({ title: t("Trace.Title"), type: "number", value: "8", placeholder: "1–32" });
+        if (value && Number.isInteger(+value) && +value >= 1 && +value <= 32) this.layers({ ...at, action: "trace", colors: +value });
+      } });
+      if (!row.masked) items.push({ label: t("Mask.RemoveBackground"), action: () => this.layers({ ...at, action: "removeBackground" }) });
+    }
     if (["text", "vector", "smart"].includes(row.type)) items.push({ label: t("Layers.Rasterize"), action: () => this.layers({ ...at, action: "rasterize" }, { select: false }) });
     items.push({ separator: true }, { label: t("Groups.Group"), action: () => this.layers({ ...at, action: "group" }) });
     if (this.info.groups.length) {
@@ -593,7 +769,12 @@ export class LayersInspector {
   async addPicture(blob, name) {
     let bytes;
     try {
-      bytes = await decodePicture(blob);
+      if (/\.dng$/i.test(name) || blob.type === "image/x-adobe-dng") {
+        if (!/\.dng$/i.test(name)) name = (name || "RAW") + ".dng";
+        bytes = new Uint8Array(await blob.arrayBuffer());
+      } else {
+        bytes = await decodePicture(blob);
+      }
     } catch {
       this.window.alert(t("Error.ImportFailed"));
       return;
@@ -601,15 +782,13 @@ export class LayersInspector {
     await this.window.edit("layers", { action: "addImage", name }, { all: true, payload: bytes });
   }
 
-  async copy() {
+  async copy(cut = false) {
     const win = this.window;
-    const size = Math.max(this.info.width, this.info.height);
+    const doc = win.doc, layer = win.selected, info = win.info;
     try {
-      const { response, payload } = await win.engine.call("thumbnail", { doc: win.doc, layer: win.selected, size: Math.min(size, 8192) });
-      const canvas = new OffscreenCanvas(response.width, response.height);
-      canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(payload.buffer, payload.byteOffset, payload.byteLength), response.width, response.height), 0, 0);
-      const blob = await canvas.convertToBlob({ type: "image/png" });
-      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      const png = win.engine.call("copy", { doc, layer }).then(({ payload }) => new Blob([payload], { type: "image/png" }));
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+      if (cut && doc === win.doc && layer === win.selected && info === win.info && info.selection) await win.edit("clear", {});
     } catch (error) {
       win.alert(error.message);
     }
@@ -639,7 +818,28 @@ export class LayersInspector {
 
   key(event) {
     const rows = this.info?.rows ?? [];
-    const index = rows.findIndex((row) => row.id === this.window.selected);
+    const index = rows.findIndex((row) => row.id === event.target.closest(".app__layer")?.dataset.id);
+    const current = rows[index];
+    if (!current) return;
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+      event.preventDefault();
+      openMenu(this.rowItems(current), event.target.closest(".app__layer"));
+      return;
+    }
+    if (["Home", "End", "ArrowLeft", "ArrowRight"].includes(event.key)) {
+      event.preventDefault();
+      event.stopPropagation();
+      const right = event.key === "ArrowRight";
+      if (event.key === "Home" || event.key === "End") {
+        this.window.select(rows.at(event.key === "Home" ? 0 : -1).id, { focus: true });
+      } else if (current.kind === "group" && current.expanded !== right) {
+        this.window.update({ expanded: right }, current.id, { render: false });
+      } else {
+        const target = right ? rows[index + 1] : rows.slice(0, index).reverse().find((row) => row.depth < current.depth);
+        if (target && (!right || target.depth > current.depth)) this.window.select(target.id, { focus: true });
+      }
+      return;
+    }
     if ((event.key === " " || event.key === "Enter") && event.target.closest("button")) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();

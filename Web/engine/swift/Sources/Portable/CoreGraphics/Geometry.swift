@@ -71,6 +71,14 @@ public struct CGAffineTransform: Hashable, Codable, Sendable {
     }
 
     public init(rotationAngle angle: CGFloat) {
+        let quarter = (angle / (.pi / 2)).rounded()
+        if abs(angle - quarter * (.pi / 2)) <= CGFloat.ulpOfOne * 4,
+           let turns = Int(exactly: quarter.truncatingRemainder(dividingBy: 4)) {
+            let axis: [CGFloat] = [1, 0, -1, 0]
+            let c = axis[(turns + 4) % 4], s = axis[(turns + 3) % 4]
+            self.init(a: c, b: s, c: -s, d: c, tx: 0, ty: 0)
+            return
+        }
         let s = sin(angle), c = cos(angle)
         self.init(a: c, b: s, c: -s, d: c, tx: 0, ty: 0)
     }
