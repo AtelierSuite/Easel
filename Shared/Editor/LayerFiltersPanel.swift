@@ -664,14 +664,23 @@ struct FilterRow: View {
             }
             ForEach(others.reversed()) { layer in
                 Button(layer.name) {
-                    guard let pixels = PixelFilters.pixels(of: CIImage(cgImage: layer.renderedImage)) else { return }
-                    let statistics = LayerFilter.labStatistics(pixels)
-                    state.updateFilter(filter.id) { filter in
-                        for (index, value) in ([statistics.mean.x, statistics.mean.y, statistics.mean.z, statistics.spread.x,
-                                                statistics.spread.y, statistics.spread.z, 1] as [Double]).enumerated() {
-                            filter.setValue(value, at: 4 + index)
+                    let activeID = state.activeLayerID
+                    let filterID = filter.id
+                    state.enqueue({ () -> [Double]? in
+                        guard let pixels = PixelFilters.pixels(of: CIImage(cgImage: layer.renderedImage)) else { return nil }
+                        let statistics = LayerFilter.labStatistics(pixels)
+                        return [
+                            statistics.mean.x, statistics.mean.y, statistics.mean.z,
+                            statistics.spread.x, statistics.spread.y, statistics.spread.z, 1,
+                        ]
+                    }, apply: { [state] values in
+                        guard state.activeLayerID == activeID else { return }
+                        state.updateFilter(filterID) { filter in
+                            for (index, value) in values.enumerated() {
+                                filter.setValue(value, at: 4 + index)
+                            }
                         }
-                    }
+                    })
                 }
             }
         } label: {

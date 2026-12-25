@@ -74,8 +74,11 @@ extension EditorState {
         case .modify(let modification):
             replaceSelection { selection.modified(modification, radius: size, canvasSize: canvasSize) }
         case .refine:
-            let picture = CompositionRenderer.render(composition)
-            replaceSelection { selection.refined(along: picture, radius: size, feather: feather, contrast: contrast, shift: shift, brushes: brushes) }
+            let snapshot = composition
+            replaceSelection {
+                let picture = CompositionRenderer.render(snapshot)
+                return selection.refined(along: picture, radius: size, feather: feather, contrast: contrast, shift: shift, brushes: brushes)
+            }
         case .stroke:
             strokeSelection(width: size)
         }

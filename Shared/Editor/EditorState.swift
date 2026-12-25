@@ -169,6 +169,9 @@ final class EditorState {
     @ObservationIgnored private var edgeMapSource: Composition?
     /// The picture drawn out for the eyedropper, let go when it lifts.
     @ObservationIgnored private var colorSampler: ColorSampler?
+    @ObservationIgnored private var colorSamplerSource: Composition?
+    @ObservationIgnored private var pendingSamplePoint: CGPoint?
+    @ObservationIgnored private var isSamplingColor = false
     var cropAspect: CropAspect = .free {
         didSet { constrainCropRect() }
     }
@@ -1060,6 +1063,7 @@ final class EditorState {
                 beginCropDrag(at: point)
             }
         case .eyedropper:
+            isSamplingColor = true
             sampleColor(at: point)
         case .fill, .text:
             break
@@ -1301,7 +1305,12 @@ final class EditorState {
             guard isTap else { return }
             placeText(at: point)
         case .eyedropper:
-            colorSampler = nil
+            isSamplingColor = false
+            if colorSampler != nil {
+                colorSampler = nil
+                colorSamplerSource = nil
+                pendingSamplePoint = nil
+            }
         }
     }
 
@@ -1310,7 +1319,10 @@ final class EditorState {
     func toolCancelled() {
         edgeStroke = []
         activeStroke = nil
+        isSamplingColor = false
         colorSampler = nil
+        colorSamplerSource = nil
+        pendingSamplePoint = nil
         dockedEdge = nil
         smudge = nil
         draftSelection = nil
@@ -1383,12 +1395,28 @@ final class EditorState {
     // MARK: - Simple tool actions
 
     func sampleColor(at point: CGPoint) {
-        // Drawn out once and kept while the picture stays the same, so a
-        // drag samples without drawing every layer again.
         let composition = read()
-        if colorSampler?.composition != composition { colorSampler = ColorSampler(composition) }
-        guard let sampled = colorSampler?.color(at: point) else { return }
-        color = sampled
+        if let sampler = colorSampler, sampler.composition == composition {
+            if let sampled = sampler.color(at: point) { color = sampled }
+            return
+        }
+        pendingSamplePoint = point
+        guard colorSamplerSource != composition else { return }
+        colorSamplerSource = composition
+        colorSampler = nil
+        Task { @MainActor [weak self] in
+            let sampler = await Task.detached(priority: .userInitiated) { ColorSampler(composition) }.value
+            guard let self, self.colorSamplerSource == composition else { return }
+            self.colorSampler = sampler
+            if let pending = self.pendingSamplePoint, let sampled = sampler.color(at: pending) {
+                self.color = sampled
+            }
+            self.pendingSamplePoint = nil
+            if !self.isSamplingColor {
+                self.colorSampler = nil
+                self.colorSamplerSource = nil
+            }
+        }
     }
 
     /// Picks the topmost visible layer under the point, the way tapping an

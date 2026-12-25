@@ -89,6 +89,7 @@ struct KeyboardCommandTests {
         #expect(TestImages.isRed(copied, x: 5, y: 10))
         #expect(TestImages.isClear(published().layers[0].image.cgImage, x: 5, y: 10))
         state.pasteFromClipboard()
+        for _ in 0..<100 where state.isBusy { try await Task.sleep(for: .milliseconds(20)) }
         #expect(published().layers.count == 2)
     }
 

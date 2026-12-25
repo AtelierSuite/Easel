@@ -6,8 +6,15 @@ extension EditorState {
 
     /// Puts the selection, or the whole active layer, on the clipboard.
     func copyToClipboard() {
-        guard let image = copiedImage() else { return }
-        ImageImport.copyToPasteboard(image)
+        guard let layer = activeLayer else { return }
+        let size = read().size
+        let selection = selection
+        enqueue({ () -> Data? in
+            let image = Self.copiedImage(from: layer, size: size, selection: selection)
+            return try? ImageCodec.encode(image, as: .png)
+        }, apply: { data in
+            ImageImport.copyToPasteboard(data)
+        })
     }
 
     /// Copies the selection and clears it from the layer.
@@ -19,11 +26,18 @@ extension EditorState {
 
     /// Adds the picture on the clipboard as a layer of its own.
     func pasteFromClipboard() {
-        if let item = ImageImport.pasteboardImage() {
-            addImageLayers([item])
-        } else {
+        guard let payload = ImageImport.pasteboardPayload() else {
             errorMessage = String(localized: "Error.NothingToPaste")
+            return
         }
+        enqueue({ PasteResult(item: ImageImport.decodePasteboard(payload)) }, apply: { [weak self] result in
+            guard let self else { return }
+            if let item = result.item {
+                addImageLayers([item])
+            } else {
+                errorMessage = String(localized: "Error.NothingToPaste")
+            }
+        })
     }
 
     // MARK: - Keys
@@ -104,6 +118,10 @@ extension EditorState {
     func zoomPercent(displayScale: Double) -> Int {
         Int((viewport.scale * displayScale * 100).rounded())
     }
+}
+
+private struct PasteResult: @unchecked Sendable {
+    var item: ImageImport.Item?
 }
 
 /// The editor's keys: nudging with the arrows, brush size with the

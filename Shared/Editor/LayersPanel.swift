@@ -618,11 +618,7 @@ struct LayerActionsBar: View {
             Button("Layers.ImportPhotos", systemImage: "photo.on.rectangle") { isPickingPhotos = true }
             Button("Layers.ImportFiles", systemImage: "folder") { state.isImportingFiles = true }
             Button("Layers.Paste", systemImage: "doc.on.clipboard") {
-                if let item = ImageImport.pasteboardImage() {
-                    state.addImageLayers([item])
-                } else {
-                    state.errorMessage = String(localized: "Error.NothingToPaste")
-                }
+                state.pasteFromClipboard()
             }
     }
 
@@ -630,7 +626,7 @@ struct LayerActionsBar: View {
     private var moreItems: some View {
         let active = state.activeLayer
             Button("Layers.Copy", systemImage: "doc.on.doc") {
-                if let image = state.copiedImage() { ImageImport.copyToPasteboard(image) }
+                state.copyToClipboard()
             }
             .disabled(active == nil)
             Button("Groups.Group", systemImage: "folder.badge.plus") { state.groupActiveLayer() }

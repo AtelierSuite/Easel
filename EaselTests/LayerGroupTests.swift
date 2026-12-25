@@ -366,13 +366,14 @@ struct GroupCommandTests {
         #expect(group(layers[0]) == groupID)
     }
 
-    @Test func mergingAGroupLeavesOneLayer() throws {
+    @Test func mergingAGroupLeavesOneLayer() async throws {
         let state = editor()
         state.addEmptyLayer()
         state.groupActiveLayer()
         let groupID = try #require(state.activeGroupID)
         state.moveLayer(state.composition.layers[0].id, toGroup: groupID)
         state.mergeGroup(groupID)
+        for _ in 0..<100 where state.isBusy { try await Task.sleep(for: .milliseconds(20)) }
         #expect(state.composition.layers.count == 1)
         #expect(state.composition.groups.isEmpty)
     }

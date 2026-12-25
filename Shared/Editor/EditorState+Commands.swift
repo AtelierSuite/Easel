@@ -377,13 +377,20 @@ extension EditorState {
     /// Keeps the selected part of the active layer as a pattern tile, and
     /// starts filling with it.
     func definePattern() {
-        guard selection != nil, let image = copiedImage(), image.width > 1, image.height > 1 else { return }
-        let swatch = PatternSwatch(
-            name: String(localized: "Pattern.CustomName \(read().patterns.count + 1)"), image: LayerImage(image)
-        )
-        update { $0.patterns.append(swatch) }
-        fillPattern = PatternChoice(preset: nil, swatchID: swatch.id, scale: 1)
-        fillsWithPattern = true
+        guard let selection, let layer = activeLayer else { return }
+        let size = read().size
+        enqueue({ () -> CGImage? in
+            let image = Self.copiedImage(from: layer, size: size, selection: selection)
+            return image.width > 1 && image.height > 1 ? image : nil
+        }, apply: { [weak self] image in
+            guard let self else { return }
+            let swatch = PatternSwatch(
+                name: String(localized: "Pattern.CustomName \(read().patterns.count + 1)"), image: LayerImage(image)
+            )
+            update { $0.patterns.append(swatch) }
+            fillPattern = PatternChoice(preset: nil, swatchID: swatch.id, scale: 1)
+            fillsWithPattern = true
+        })
     }
 
     /// Lifts the selected part of the active layer onto a layer of its own,
@@ -429,7 +436,10 @@ extension EditorState {
     /// The selected part of the active layer, or all of it, for the clipboard.
     func copiedImage() -> CGImage? {
         guard let layer = activeLayer else { return nil }
-        let size = read().size
+        return Self.copiedImage(from: layer, size: read().size, selection: selection)
+    }
+
+    nonisolated static func copiedImage(from layer: Layer, size: CGSize, selection: Selection?) -> CGImage {
         let aligned = layer.rasterized(in: size)
         guard let selection else { return aligned.image.cgImage }
         let bounds = selection.bounds(in: size).integral
@@ -1042,17 +1052,15 @@ extension EditorState {
 
     /// Draws a group's layers into one, which takes the group's place.
     func mergeGroup(_ groupID: UUID) {
-        let size = composition.size
-        var mergedID: Layer.ID?
-        update { composition in
-            guard let group = composition.group(groupID) else { return }
-            let members = composition.layers(in: groupID)
-            guard let first = members.first, let position = composition.index(of: first.id) else { return }
-            // As the group shows them, groups above it left out.
-            var inner = composition
+        let snapshot = composition
+        guard let group = snapshot.group(groupID) else { return }
+        let members = snapshot.layers(in: groupID)
+        guard !members.isEmpty else { return }
+        enqueue({ () -> LayerImage? in
+            var inner = snapshot
             inner.groups = inner.groups.map { other in
                 var other = other
-                if other.id == groupID || composition.group(groupID, isInside: other.id) {
+                if other.id == groupID || snapshot.group(groupID, isInside: other.id) {
                     other.isVisible = true
                     other.opacity = 1
                     other.blendMode = nil
@@ -1060,20 +1068,27 @@ extension EditorState {
                 return other
             }
             inner.layers.removeAll { layer in !members.contains { $0.id == layer.id } }
-            var merged = Layer(
-                name: group.name, image: inner.mergedImage(), canvasSize: size
-            )
-            merged.opacity = group.opacity
-            merged.blendMode = group.blendMode ?? .normal
-            merged.isVisible = group.isVisible
-            merged.groupID = group.parentID
-            let doomed = Set(members.map(\.id))
-            composition.layers.removeAll { doomed.contains($0.id) }
-            composition.layers.insert(merged, at: min(position, composition.layers.count))
-            composition.normalizeGroups()
-            mergedID = merged.id
-        }
-        if let mergedID { activeLayerID = mergedID }
+            return inner.mergedImage()
+        }, apply: { [weak self] image in
+            guard let self else { return }
+            var mergedID: Layer.ID?
+            update { composition in
+                guard composition.group(groupID) == group,
+                      composition.layers(in: groupID) == members,
+                      let first = members.first, let position = composition.index(of: first.id) else { return }
+                var merged = Layer(name: group.name, image: image, canvasSize: composition.size)
+                merged.opacity = group.opacity
+                merged.blendMode = group.blendMode ?? .normal
+                merged.isVisible = group.isVisible
+                merged.groupID = group.parentID
+                let doomed = Set(members.map(\.id))
+                composition.layers.removeAll { doomed.contains($0.id) }
+                composition.layers.insert(merged, at: min(position, composition.layers.count))
+                composition.normalizeGroups()
+                mergedID = merged.id
+            }
+            if let mergedID { activeLayerID = mergedID }
+        })
     }
 }
 
