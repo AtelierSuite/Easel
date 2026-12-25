@@ -400,6 +400,7 @@ package struct LayerFilter: Identifiable, Codable, Hashable, Sendable {
     /// lets go of them.
     package var photoshopBrightness: Double?
     package var photoshopContrast: Double?
+    package var photoshopLegacyBrightnessContrast: Bool?
     /// Photoshop's own Hue/Saturation settings, from a Photoshop file: the
     /// master hue, saturation and lightness, then for each of its six
     /// ranges the four limits in degrees and its hue, saturation and
@@ -415,6 +416,7 @@ package struct LayerFilter: Identifiable, Codable, Hashable, Sendable {
         var copy = self
         copy.photoshopBrightness = nil
         copy.photoshopContrast = nil
+        copy.photoshopLegacyBrightnessContrast = nil
         copy.photoshopHueSaturation = nil
         copy.photoshopColorize = nil
         copy.photoshopFilter = nil

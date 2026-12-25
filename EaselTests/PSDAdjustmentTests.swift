@@ -93,6 +93,35 @@ struct PSDAdjustmentTests {
         #expect(abs(read.amount - 0.4) < 0.02)
     }
 
+    @Test func brightnessAndContrastCurvesMatchPhotoshopSamples() {
+        let cases: [(Double, Double, [(Int, Int)])] = [
+            (-95, -50, [(0, 0), (64, 45), (128, 82), (192, 119), (240, 170), (255, 255)]),
+            (-31, 47, [(0, 0), (64, 42), (128, 99), (192, 171), (255, 255)]),
+            (23, 70, [(0, 0), (64, 57), (128, 157), (192, 229), (255, 255)]),
+            (150, -21, [(0, 0), (32, 87), (64, 158), (128, 236), (192, 252), (255, 255)]),
+        ]
+        for (b, c, samples) in cases {
+            let curve = LayerFilter.photoshopBrightnessContrast(b, c)
+            var previous = -1.0
+            for step in 0...255 {
+                let value = curve(Double(step) / 255)
+                #expect(value >= previous - 1e-9)
+                previous = value
+            }
+            var totalError = 0.0
+            for (input, expected) in samples {
+                let error = abs(curve(Double(input) / 255) * 255 - Double(expected))
+                #expect(error <= 6.5)
+                totalError += error
+            }
+            #expect(totalError / Double(samples.count) < 2.5)
+        }
+        let legacy = LayerFilter.photoshopBrightnessContrast(20, 57, legacy: true)
+        for (input, expected) in [(64, 27), (96, 101), (128, 176), (160, 250)] {
+            #expect(abs(legacy(Double(input) / 255) * 255 - Double(expected)) <= 1)
+        }
+    }
+
     @Test func colorBalanceComesBack() throws {
         var filter = LayerFilter(kind: .colorBalance)
         filter.balance = [0.3, -0.2, 0.1]

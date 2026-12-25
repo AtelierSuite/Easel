@@ -121,22 +121,34 @@ extension LayerFilter {
         if kind == .hsl, let settings = photoshopHueSaturation, settings.count == 45 {
             return ColorTransforms.apply(input) { Self.photoshopHueSaturation(settings, $0) }
         }
-        let curve = Self.photoshopBrightnessContrast(photoshopBrightness ?? 0, photoshopContrast ?? 0)
+        let curve = Self.photoshopBrightnessContrast(
+            photoshopBrightness ?? 0, photoshopContrast ?? 0, legacy: photoshopLegacyBrightnessContrast == true
+        )
         return ColorTransforms.apply(input) { SIMD3(curve($0.x), curve($0.y), curve($0.z)) }
     }
 
-    /// Photoshop's curve-based Brightness/Contrast, which Adobe does not
-    /// publish: brightness bends the tones through the middle, then
-    /// contrast pulls them into an S. The bends were measured from
-    /// Photoshop's own renders of its sample files.
-    package static func photoshopBrightnessContrast(_ brightness: Double, _ contrast: Double) -> (Double) -> Double {
+    package static func photoshopBrightnessContrast(
+        _ brightness: Double, _ contrast: Double, legacy: Bool = false
+    ) -> (Double) -> Double {
+        if legacy {
+            let b = min(max(brightness, -100), 100), c = min(max(contrast, -100), 100)
+            let factor = c >= 0 ? 100 / max(100 - c, 1e-4) : (100 + c) / 100
+            return { value in
+                let shifted = value * 255 + b
+                return min(max((shifted - 127) * factor + 127, 0), 255) / 255
+            }
+        }
         let b = min(max(brightness, -150), 150), c = min(max(contrast, -50), 100)
-        func clamped(_ value: Double) -> Double { min(max(value, 0.5), 254.5) }
-        let lift = NaturalSpline([
-            (0, 0), (64, clamped(64 + 0.495 * b)), (128, clamped(128 + 0.725 * b)), (192, clamped(192 + 0.889 * b)), (255, 255),
-        ])
-        let spread = NaturalSpline([(0, 0), (64, clamped(64 - 0.388 * c)), (128, 128), (192, clamped(192 + 0.223 * c)), (255, 255)])
-        return { value in min(max(spread.value(at: lift.value(at: value * 255)), 0), 255) / 255 }
+        let gamma = 4.2018
+        let bias = exp(-4.0471 * b / 150)
+        let contrastScale = 0.1002 * c / 100
+        return { value in
+            let x = min(max(value, 0), 1)
+            let u = pow(x, gamma)
+            let denom = u + bias * (1 - u)
+            let lifted = denom > 0 ? pow(u / denom, 1 / gamma) : 0
+            return min(max(lifted - contrastScale * sin(2 * .pi * lifted), 0), 1)
+        }
     }
 
     /// How much a hue, in degrees, falls in a Photoshop hue range: fully

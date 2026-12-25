@@ -256,23 +256,25 @@ package enum PSDAdjustments {
     }
 
     private static func brightnessContrast(_ data: [UInt8], descriptor: [UInt8]?) -> [LayerFilter] {
-        var brightness = 0.0, contrast = 0.0
+        var brightness = 0.0, contrast = 0.0, legacy = false
         if let descriptor, descriptor.count > 4 {
             var reader = BigEndianReader(bytes: Array(descriptor.dropFirst(4)))
             if let settings = try? PSDDescriptor.read(&reader) {
                 brightness = settings["Brgh"]?.number ?? 0
                 contrast = settings["Cntr"]?.number ?? 0
+                legacy = settings["useLegacy"]?.bool ?? false
             }
         } else {
             var reader = BigEndianReader(bytes: data)
             brightness = Double((try? reader.int16()) ?? 0)
             contrast = Double((try? reader.int16()) ?? 0)
+            legacy = true
         }
-        // Kept as Photoshop set it, in one filter that draws both.
         var kept = LayerFilter(kind: brightness == 0 && contrast != 0 ? .contrast : .brightness)
         kept.amount = kept.kind == .brightness ? min(max(brightness / 150, -1), 1) : min(max(contrast / 100, -1), 1)
         kept.photoshopBrightness = brightness
         kept.photoshopContrast = contrast
+        if legacy { kept.photoshopLegacyBrightnessContrast = true }
         return [kept]
     }
 
@@ -416,7 +418,8 @@ package enum PSDAdjustments {
             out.uint8(0)
             let settings = PSDDescriptor(classID: "null", items: [
                 ("Vrsn", .integer(1)), ("Brgh", .integer(Int32(brightness))), ("Cntr", .integer(Int32(contrast))),
-                ("means", .integer(127)), ("Lab ", .bool(false)), ("useLegacy", .bool(false)), ("Auto", .bool(false)),
+                ("means", .integer(127)), ("Lab ", .bool(false)),
+                ("useLegacy", .bool(filter.photoshopLegacyBrightnessContrast == true)), ("Auto", .bool(false)),
             ])
             return ([("brit", out.data), ("CgEd", settings.versionedBytes)], 1)
         case .colorBalance:
