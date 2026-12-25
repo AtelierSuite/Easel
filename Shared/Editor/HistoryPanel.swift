@@ -43,6 +43,14 @@ enum HistoryNaming {
         case .other: return String(localized: "History.EditLayers")
         }
     }
+
+    static func selectionName(from old: Selection?, to new: Selection?) -> String {
+        guard let new else { return String(localized: "Select.Deselect") }
+        if let old, old.shape == new.shape, old.isInverted != new.isInverted {
+            return String(localized: "Select.Invert")
+        }
+        return String(localized: "Tool.Select")
+    }
 }
 
 /// The steps taken, newest last: tapping one goes back or forward to it.

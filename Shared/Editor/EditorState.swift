@@ -188,10 +188,23 @@ final class EditorState {
         didSet {
             if recordingLayer != nil { actionDraft.recordSelection(from: oldValue, to: selection, canvas: composition.size) }
             if selection == nil, selectionEditDraft != nil { closeSelectionEditDraft() }
+            if oldValue != selection, !isSuppressingSelectionHistory, unsaved == nil {
+                selectionEdited(oldValue, selection)
+            }
         }
     }
 
+    @ObservationIgnored var selectionEdited: (_ old: Selection?, _ new: Selection?) -> Void = { _, _ in }
+    @ObservationIgnored private var isSuppressingSelectionHistory = false
     @ObservationIgnored var actionSelectionChanged: (Selection?, Selection?) -> Void = { _, _ in }
+
+    func restoreSelection(_ selection: Selection?) {
+        isSuppressingSelectionHistory = true
+        defer { isSuppressingSelectionHistory = false }
+        self.selection = selection
+        selectionTransform = nil
+        selectionOutlinePreview = nil
+    }
 
     func playAction(on id: Layer.ID, batch: Bool) {
         guard let action = composition.recordedAction, recordingLayer == nil else { return }
@@ -554,7 +567,9 @@ final class EditorState {
         replaced = nil
         canvasSelections = []
         self.composition = composition
+        isSuppressingSelectionHistory = true
         selection = nil
+        isSuppressingSelectionHistory = false
         showRestored(composition)
     }
 
@@ -568,10 +583,14 @@ final class EditorState {
     private func keepHeldEdits() {
         guard let unsaved else { return }
         self.unsaved = nil
-        guard composition != unsaved.composition else { return }
-        recentlyPublished.append(composition)
-        publish(composition)
-        edited(unsaved.composition, composition)
+        if composition != unsaved.composition {
+            recentlyPublished.append(composition)
+            publish(composition)
+            edited(unsaved.composition, composition)
+        }
+        if selection != unsaved.selection {
+            selectionEdited(unsaved.selection, selection)
+        }
     }
 
     private func dropHeldEdits() {
@@ -579,7 +598,9 @@ final class EditorState {
         self.unsaved = nil
         replaced = nil
         composition = unsaved.composition
+        isSuppressingSelectionHistory = true
         selection = unsaved.selection
+        isSuppressingSelectionHistory = false
         activeLayerID = unsaved.activeLayerID
         activeGroupID = unsaved.activeGroupID
         showRestored(unsaved.composition)

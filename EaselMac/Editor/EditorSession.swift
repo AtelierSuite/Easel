@@ -16,6 +16,9 @@ final class EditorSession {
         state.edited = { [weak state, weak history] old, new in
             history?.record(from: old, to: new, tool: state?.tool)
         }
+        state.selectionEdited = { [weak state, weak history] before, after in
+            history?.recordSelection(from: before, to: after) { [weak state] in state?.restoreSelection($0) }
+        }
         // The editor's own undo manager, not the window's: text fields
         // register their typing with the window's, and those steps are not
         // the picture's.

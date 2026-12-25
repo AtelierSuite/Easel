@@ -199,6 +199,120 @@ struct HistoryTests {
         removed.layers[0].adjustment = nil
         #expect(!EditScope(from: before, to: removed).coalesces)
     }
+
+    private func selectionHost(size: CGSize = CGSize(width: 40, height: 20)) -> (EditorState, CompositionHistory) {
+        let state = EditorState()
+        let history = CompositionHistory()
+        var start = Composition.blank(size: size)
+        start.layers[0].image = LayerImage(TestImages.solid(RGBAColor(red: 1, green: 0, blue: 0), width: Int(size.width), height: Int(size.height)))
+        state.attach(to: start) { _ in }
+        state.viewportSize = CGSize(width: 400, height: 200)
+        state.edited = { history.record(from: $0, to: $1, tool: state.tool) }
+        state.selectionEdited = { before, after in
+            history.recordSelection(from: before, to: after) { state.restoreSelection($0) }
+        }
+        history.attach(to: nil, read: { state.read() }, write: { state.write($0) }, restored: { state.showRestored($0) })
+        return (state, history)
+    }
+
+    private func nextEvent() async throws {
+        try await Task.sleep(for: .milliseconds(20))
+    }
+
+    @Test func deselectAndInvertAreUndoable() async throws {
+        let (state, history) = selectionHost()
+        let rect = Selection(shape: .rectangle(CGRect(x: 4, y: 4, width: 12, height: 8)))
+        state.select(rect)
+        try await nextEvent()
+        state.invertSelection()
+        let inverted = state.selection
+        try await nextEvent()
+        state.deselect()
+        try await nextEvent()
+
+        #expect(state.selection == nil)
+        #expect(history.steps == [
+            String(localized: "History.Opened"),
+            String(localized: "Tool.Select"),
+            String(localized: "Select.Invert"),
+            String(localized: "Select.Deselect"),
+        ])
+
+        history.undo()
+        #expect(state.selection == inverted)
+        history.undo()
+        #expect(state.selection == rect)
+        history.undo()
+        #expect(state.selection == nil)
+        history.redo()
+        #expect(state.selection == rect)
+        history.redo()
+        #expect(state.selection == inverted)
+        history.redo()
+        #expect(state.selection == nil)
+    }
+
+    @Test func transformingASelectionIsUndoable() async throws {
+        let (state, history) = selectionHost()
+        state.tool = .select
+        let original = Selection(shape: .rectangle(CGRect(x: 4, y: 4, width: 10, height: 8)))
+        state.select(original)
+        try await nextEvent()
+
+        #expect(state.beginSelectionHandleDrag(at: CGPoint(x: 9, y: 8)))
+        state.continueSelectionHandleDrag(to: CGPoint(x: 19, y: 12))
+        state.endSelectionHandleDrag()
+        try await nextEvent()
+        let moved = try #require(state.selection)
+        #expect(moved != original)
+
+        history.undo()
+        #expect(state.selection == original)
+        history.redo()
+        #expect(state.selection == moved)
+    }
+
+    @Test func selectionUndoInterleavesWithClearAndCanvasEdits() async throws {
+        let (state, history) = selectionHost()
+        let selected = Selection(shape: .rectangle(CGRect(x: 0, y: 0, width: 10, height: 10)))
+        state.select(selected)
+        try await nextEvent()
+
+        state.clearSelection()
+        for _ in 0..<100 where state.isBusy { try await Task.sleep(for: .milliseconds(20)) }
+        try await nextEvent()
+        #expect(TestImages.isClear(state.composition.layers[0].image.cgImage, x: 5, y: 5))
+
+        state.rotateCanvas(clockwise: true)
+        let rotated = state.selection
+        try await nextEvent()
+        #expect(state.composition.size == CGSize(width: 20, height: 40))
+        #expect(history.steps.last == String(localized: "History.Canvas"))
+
+        state.deselect()
+        try await nextEvent()
+        #expect(state.selection == nil)
+
+        history.undo()
+        #expect(state.selection == rotated)
+        #expect(state.composition.size == CGSize(width: 20, height: 40))
+
+        history.undo()
+        #expect(state.selection == selected)
+        #expect(state.composition.size == CGSize(width: 40, height: 20))
+        #expect(TestImages.isClear(state.composition.layers[0].image.cgImage, x: 5, y: 5))
+
+        history.undo()
+        #expect(state.selection == selected)
+        #expect(TestImages.isRed(state.composition.layers[0].image.cgImage, x: 5, y: 5))
+
+        history.undo()
+        #expect(state.selection == nil)
+
+        history.jump(to: 3)
+        #expect(state.composition.size == CGSize(width: 20, height: 40))
+        #expect(state.selection == rotated)
+    }
 }
 
 @MainActor
