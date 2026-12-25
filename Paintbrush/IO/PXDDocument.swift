@@ -448,12 +448,17 @@ package enum PXDFormat {
             guard let a = corner("a"), let b = corner("b"), let c = corner("c"), let d = corner("d") else { return nil }
             let mesh = points.map { CGPoint(x: $0[0], y: $0[1]) }
             guard ([a, b, c, d] + mesh).allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else { return nil }
-            /// The cuts Pixelmator lists between patches, or even ones when
-            /// they do not add up.
             func cuts(_ key: String, count: Int) -> [Double] {
                 let listed = (warp[key] as? [Double]) ?? []
-                let inner = listed.count == count - 1
-                    && zip([0] + listed, listed + [1]).allSatisfy { $0 < $1 } ? listed
+                let candidate: [Double]
+                if listed.count == count + 1, listed.first == 0, listed.last == 1 {
+                    candidate = Array(listed.dropFirst().dropLast())
+                } else {
+                    candidate = listed
+                }
+                let inner = candidate.count == count - 1
+                    && candidate.allSatisfy(\.isFinite)
+                    && zip([0] + candidate, candidate + [1]).allSatisfy { $0 < $1 } ? candidate
                     : (1..<count).map { Double($0) / Double(count) }
                 return [0] + inner + [1]
             }
@@ -468,15 +473,13 @@ package enum PXDFormat {
             cutsUp = cuts("h", count: rows)
         }
 
-        /// The settings with the corners and the patches' points moved by
-        /// `move`, everything else as it was.
-        package static func moving(_ bytes: [UInt8], by move: (CGPoint) -> CGPoint) -> [UInt8]? {
+        package static func moving(_ bytes: [UInt8], corners: Bool = true, by move: (CGPoint) -> CGPoint?) -> [UInt8]? {
             func movedPoint(_ value: Any) -> Any? {
-                guard let point = value as? [Double], point.count == 2 else { return nil }
-                let moved = move(CGPoint(x: point[0], y: point[1]))
+                guard let point = value as? [Double], point.count == 2,
+                      let moved = move(CGPoint(x: point[0], y: point[1])),
+                      moved.x.isFinite, moved.y.isFinite else { return nil }
                 return [moved.x, moved.y]
             }
-            /// `object` with what lies at `path` in it changed.
             func updating(_ object: Any?, _ path: ArraySlice<String>, _ change: (Any) -> Any?) -> Any? {
                 guard let key = path.first else { return object.flatMap(change) }
                 guard var dictionary = object as? [String: Any],
@@ -485,9 +488,11 @@ package enum PXDFormat {
                 return dictionary
             }
             guard var root = try? JSONSerialization.jsonObject(with: Data(bytes)) as? [String: Any] else { return nil }
-            for corner in ["a", "b", "c", "d"] {
-                guard let updated = updating(root, ["c", "w", "c", "q", corner], movedPoint) as? [String: Any] else { return nil }
-                root = updated
+            if corners {
+                for corner in ["a", "b", "c", "d"] {
+                    guard let updated = updating(root, ["c", "w", "c", "q", corner], movedPoint) as? [String: Any] else { return nil }
+                    root = updated
+                }
             }
             guard let updated = updating(root, ["c", "w", "c", "w", "c", "s", "c", "p"], { points in
                       guard let points = points as? [Any] else { return nil }
@@ -502,8 +507,9 @@ package enum PXDFormat {
         /// `b` and `up` of the way from `a` to `d` is bent to.
         package func point(across: Double, up: Double) -> CGPoint {
             func patch(_ cuts: [Double], _ t: Double) -> (index: Int, local: Double) {
-                let index = min(max(cuts.lastIndex { $0 <= t } ?? 0, 0), cuts.count - 2)
-                return (index, (t - cuts[index]) / max(cuts[index + 1] - cuts[index], 1e-12))
+                let clamped = t.isFinite ? min(max(t, 0), 1) : 0
+                let index = min(max(cuts.lastIndex { $0 <= clamped } ?? 0, 0), cuts.count - 2)
+                return (index, (clamped - cuts[index]) / max(cuts[index + 1] - cuts[index], 1e-12))
             }
             func bernstein(_ t: Double) -> [Double] {
                 let s = 1 - t

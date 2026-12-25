@@ -19,7 +19,7 @@ struct LinkedFilesBanner: View {
         if let name = names.first, !isDismissed {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "link.badge.plus")
-                    .font(.system(size: 17, weight: .medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(.tint)
                     .padding(.top, 2)
                 VStack(alignment: .leading, spacing: 4) {
@@ -50,7 +50,7 @@ struct LinkedFilesBanner: View {
                     isDismissed = true
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 28, height: 28)
                         .contentShape(.rect)

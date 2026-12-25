@@ -44,6 +44,15 @@ package enum Painter {
         return LayerImage(preview, precision: edited)
     }
 
+    package static func apply(coverage: CGImage, toMask mask: GroupMask, canvasSize: CGSize, hides: Bool) -> GroupMask {
+        let centered = LayerTransform(position: CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2))
+        let aligned = mask.image.size == canvasSize && mask.transform == centered
+        let base = aligned ? mask.image : LayerImage(mask.canvasImage(size: canvasSize))
+        let placeholder = Layer(name: "", image: base, transform: centered)
+        let edited = apply(coverage: coverage, toMask: base, of: placeholder, hides: hides)
+        return GroupMask(image: edited, transform: centered, isEnabled: mask.isEnabled)
+    }
+
     /// Fills the selected area.
     package static func fill(_ selection: Selection, with color: RGBAColor, onto image: CGImage) -> CGImage {
         let size = CGSize(width: image.width, height: image.height)

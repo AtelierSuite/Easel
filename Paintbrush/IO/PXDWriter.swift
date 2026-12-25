@@ -454,15 +454,18 @@ private struct Patch {
         let change = composition.canvasChange.since(database.canvasChange())
         guard let source = layer.pixelmator, let standIn = source.standIn, structure.warps[source.identifier] != nil,
               !claimed.contains(source.identifier), let row = structure.row(source.identifier),
-              layer.image === source.image, change.isAffine,
-              Self.isSamePlacement(layer.transform, change.applied(to: standIn.transform)),
+              layer.image === source.image, change.canMapPoints,
+              let delta = standIn.baseline.map({ composition.canvasChange.since($0) }) ?? (change.isAffine ? change : nil),
+              delta.isAffine,
+              Self.isSamePlacement(layer.transform, delta.applied(to: standIn.transform)),
               layer.mask?.image === source.mask, layer.mask?.isEnabled == standIn.isMaskEnabled,
               !layer.isClipped, layer.adjustment == nil, !layer.hasActiveFilters, !layer.isStyled
         else { return nil }
         claimed.insert(source.identifier)
+        let maskChanged = !change.isAffine && layer.mask != nil
         return Planned(
             layer: layer, identifier: source.identifier, row: row, image: layer.image, imageChanged: false,
-            mask: nil, maskChanged: false, transform: layer.transform, keepsGroup: true
+            mask: maskChanged ? layer.mask : nil, maskChanged: maskChanged, transform: layer.transform, keepsGroup: true
         )
     }
 
@@ -650,6 +653,14 @@ private struct Patch {
                 blendMode: passes ? nil : layer.blendMode
             )
             updateGroup(group, rowID: rowID, isNew: false)
+            if plan.maskChanged {
+                let backing = info.backingScale
+                let centre = CGPoint(x: plan.transform.position.x / backing, y: (canvas.height - plan.transform.position.y) / backing)
+                var flags = flags(for: layer, info: info)
+                writeMask(plan, info: info, position: centre, angle: 0, moved: true, flags: &flags)
+                if flags != info.flags { set("flags", Value.makeUInt64(flags), rowID: rowID, old: info["flags"]) }
+                if let maskIdentifier = structure.masks[plan.identifier] { placedMasks.insert(maskIdentifier) }
+            }
             return
         }
 
@@ -1081,27 +1092,29 @@ private struct Patch {
         let change = composition.canvasChange.since(applied)
         // Measured from the bottom, content moves when only the canvas's
         // height changed, too.
-        if change.isAffine, !change.isIdentity || oldCanvas.height != canvas.height {
+        if change.canMapPoints, !change.isIdentity || oldCanvas.height != canvas.height {
             var remaining: Set<String> = []
             database.query("select identifier from document_layers") { statement in
                 if let identifier = PXDFormat.Database.text(statement, 0) { remaining.insert(identifier) }
             }
-            for row in structure.rows where remaining.contains(row.identifier) && row.type != PXDFormat.groupLayer {
-                guard let info = structure.info[row.id], !structure.layers.contains(row.identifier) else { continue }
-                // A bitmap mask Easel read is placed with its layer already.
-                if info.isMask, let parent = row.parent, structure.layers.contains(parent), structure.masks[parent] == row.identifier {
-                    continue
+            if change.isAffine {
+                for row in structure.rows where remaining.contains(row.identifier) && row.type != PXDFormat.groupLayer {
+                    guard let info = structure.info[row.id], !structure.layers.contains(row.identifier) else { continue }
+                    // A bitmap mask Easel read is placed with its layer already.
+                    if info.isMask, let parent = row.parent, structure.layers.contains(parent), structure.masks[parent] == row.identifier {
+                        continue
+                    }
+                    if placedMasks.contains(row.identifier) { continue }
+                    move(row, info: info, by: change)
                 }
-                if placedMasks.contains(row.identifier) { continue }
-                move(row, info: info, by: change)
             }
-            // Warp groups kept: their contents were moved above, and the
-            // patches they are bent onto go with them.
             for row in structure.rows where remaining.contains(row.identifier) && structure.warps[row.identifier] != nil {
                 guard let info = structure.info[row.id], let json = info[PXDFormat.Warp.key] else { continue }
                 let backing = info.backingScale
-                let moved = PXDFormat.Warp.moving(json) { point in
-                    let placed = CGPoint(x: point.x * backing, y: oldCanvas.height - point.y * backing).applying(change.positions)
+                let moved = PXDFormat.Warp.moving(json, corners: change.isAffine) { point in
+                    guard let placed = change.map(CGPoint(x: point.x * backing, y: oldCanvas.height - point.y * backing)) else {
+                        return nil
+                    }
                     return CGPoint(x: placed.x / backing, y: (canvas.height - placed.y) / backing)
                 }
                 if let moved { set(PXDFormat.Warp.key, moved, rowID: row.id, old: json) }

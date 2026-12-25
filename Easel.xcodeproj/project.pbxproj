@@ -17,6 +17,10 @@
 		EA5E10000000000000000209 /* Paintbrush.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = EA5E10000000000000000100 /* Paintbrush.framework */; };
 		EA5E1000000000000000020A /* Paintbrush.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = EA5E10000000000000000100 /* Paintbrush.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		EA5E10000000000000000210 /* EaselThumbnail.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = EA5E10000000000000000013 /* EaselThumbnail.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		EA5E10000000000000000216 /* EaselPhotoEditing.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = EA5E10000000000000000011 /* EaselPhotoEditing.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		EA5E10000000000000000306 /* Paintbrush.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = EA5E10000000000000000100 /* Paintbrush.framework */; };
+		EA5E1000000000000000030D /* EaselQuickLook.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = EA5E10000000000000000300 /* EaselQuickLook.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		EA5E10000000000000000310 /* EaselQuickLook.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = EA5E10000000000000000300 /* EaselQuickLook.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -83,6 +87,34 @@
 			remoteGlobalIDString = EA5E10000000000000000033;
 			remoteInfo = EaselThumbnail;
 		};
+		EA5E10000000000000000217 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EA5E10000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = EA5E10000000000000000031;
+			remoteInfo = EaselPhotoEditing;
+		};
+		EA5E10000000000000000308 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EA5E10000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = EA5E10000000000000000102;
+			remoteInfo = Paintbrush;
+		};
+		EA5E1000000000000000030E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EA5E10000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = EA5E10000000000000000303;
+			remoteInfo = EaselQuickLook;
+		};
+		EA5E10000000000000000311 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EA5E10000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = EA5E10000000000000000303;
+			remoteInfo = EaselQuickLook;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -94,6 +126,7 @@
 			files = (
 				EA5E10000000000000000050 /* EaselPhotoEditing.appex in Embed Foundation Extensions */,
 				EA5E10000000000000000051 /* EaselThumbnail.appex in Embed Foundation Extensions */,
+				EA5E1000000000000000030D /* EaselQuickLook.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -127,6 +160,8 @@
 			dstSubfolderSpec = 13;
 			files = (
 				EA5E10000000000000000210 /* EaselThumbnail.appex in Embed Foundation Extensions */,
+				EA5E10000000000000000216 /* EaselPhotoEditing.appex in Embed Foundation Extensions */,
+				EA5E10000000000000000310 /* EaselQuickLook.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -141,6 +176,7 @@
 		EA5E10000000000000000014 /* EaselUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = EaselUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		EA5E10000000000000000100 /* Paintbrush.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Paintbrush.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		EA5E10000000000000000200 /* Easel.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Easel.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		EA5E10000000000000000300 /* EaselQuickLook.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = EaselQuickLook.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -181,6 +217,13 @@
 				Support/AppShortcuts.xcstrings,
 			);
 			target = EA5E10000000000000000031 /* EaselPhotoEditing */;
+		};
+		EA5E10000000000000000302 /* Exceptions for "EaselQuickLook" folder in "EaselQuickLook" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = EA5E10000000000000000303 /* EaselQuickLook */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -240,6 +283,14 @@
 			path = EaselMac;
 			sourceTree = "<group>";
 		};
+		EA5E10000000000000000301 /* EaselQuickLook */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				EA5E10000000000000000302 /* Exceptions for "EaselQuickLook" folder in "EaselQuickLook" target */,
+			);
+			path = EaselQuickLook;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -290,6 +341,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		EA5E10000000000000000305 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EA5E10000000000000000306 /* Paintbrush.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -302,6 +361,7 @@
 				EA5E10000000000000000101 /* Paintbrush */,
 				EA5E10000000000000000022 /* EaselPhotoEditing */,
 				EA5E10000000000000000026 /* EaselThumbnail */,
+				EA5E10000000000000000301 /* EaselQuickLook */,
 				EA5E10000000000000000023 /* EaselTests */,
 				EA5E10000000000000000028 /* EaselUITests */,
 				EA5E10000000000000000003 /* Products */,
@@ -314,6 +374,7 @@
 				EA5E10000000000000000010 /* Easel.app */,
 				EA5E10000000000000000011 /* EaselPhotoEditing.appex */,
 				EA5E10000000000000000013 /* EaselThumbnail.appex */,
+				EA5E10000000000000000300 /* EaselQuickLook.appex */,
 				EA5E10000000000000000012 /* EaselTests.xctest */,
 				EA5E10000000000000000014 /* EaselUITests.xctest */,
 				EA5E10000000000000000100 /* Paintbrush.framework */,
@@ -341,6 +402,7 @@
 				EA5E10000000000000000114 /* PBXTargetDependency */,
 				EA5E10000000000000000062 /* PBXTargetDependency */,
 				EA5E10000000000000000065 /* PBXTargetDependency */,
+				EA5E1000000000000000030F /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				EA5E10000000000000000020 /* Easel */,
@@ -388,7 +450,6 @@
 			buildRules = (
 			);
 			dependencies = (
-				EA5E10000000000000000063 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				EA5E10000000000000000023 /* EaselTests */,
@@ -481,6 +542,8 @@
 			);
 			dependencies = (
 				EA5E10000000000000000213 /* PBXTargetDependency */,
+				EA5E10000000000000000218 /* PBXTargetDependency */,
+				EA5E10000000000000000312 /* PBXTargetDependency */,
 				EA5E1000000000000000020D /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
@@ -493,6 +556,29 @@
 			productName = Easel;
 			productReference = EA5E10000000000000000200 /* Easel.app */;
 			productType = "com.apple.product-type.application";
+		};
+		EA5E10000000000000000303 /* EaselQuickLook */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EA5E1000000000000000030A /* Build configuration list for PBXNativeTarget "EaselQuickLook" */;
+			buildPhases = (
+				EA5E10000000000000000304 /* Sources */,
+				EA5E10000000000000000305 /* Frameworks */,
+				EA5E10000000000000000307 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				EA5E10000000000000000309 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				EA5E10000000000000000301 /* EaselQuickLook */,
+			);
+			name = EaselQuickLook;
+			packageProductDependencies = (
+			);
+			productName = EaselQuickLook;
+			productReference = EA5E10000000000000000300 /* EaselQuickLook.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -527,6 +613,9 @@
 					EA5E10000000000000000202 = {
 						CreatedOnToolsVersion = 27.0;
 					};
+					EA5E10000000000000000303 = {
+						CreatedOnToolsVersion = 27.0;
+					};
 				};
 			};
 			buildConfigurationList = EA5E10000000000000000070 /* Build configuration list for PBXProject "Easel" */;
@@ -552,6 +641,7 @@
 				EA5E10000000000000000102 /* Paintbrush */,
 				EA5E10000000000000000031 /* EaselPhotoEditing */,
 				EA5E10000000000000000033 /* EaselThumbnail */,
+				EA5E10000000000000000303 /* EaselQuickLook */,
 				EA5E10000000000000000032 /* EaselTests */,
 				EA5E10000000000000000034 /* EaselUITests */,
 			);
@@ -602,6 +692,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		EA5E10000000000000000205 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EA5E10000000000000000307 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -660,6 +757,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		EA5E10000000000000000304 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -707,6 +811,26 @@
 			isa = PBXTargetDependency;
 			target = EA5E10000000000000000033 /* EaselThumbnail */;
 			targetProxy = EA5E10000000000000000212 /* PBXContainerItemProxy */;
+		};
+		EA5E10000000000000000218 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = EA5E10000000000000000031 /* EaselPhotoEditing */;
+			targetProxy = EA5E10000000000000000217 /* PBXContainerItemProxy */;
+		};
+		EA5E10000000000000000309 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = EA5E10000000000000000102 /* Paintbrush */;
+			targetProxy = EA5E10000000000000000308 /* PBXContainerItemProxy */;
+		};
+		EA5E1000000000000000030F /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = EA5E10000000000000000303 /* EaselQuickLook */;
+			targetProxy = EA5E1000000000000000030E /* PBXContainerItemProxy */;
+		};
+		EA5E10000000000000000312 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = EA5E10000000000000000303 /* EaselQuickLook */;
+			targetProxy = EA5E10000000000000000311 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -908,9 +1032,12 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = EaselPhotoEditing/EaselPhotoEditing.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "EaselPhotoEditing/EaselPhotoEditing-macOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = YYM4Z6MU8F;
+				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = EaselPhotoEditing/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Easel;
@@ -919,11 +1046,16 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.tsubuzaki.Easel.PhotoEditing;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
+				SDKROOT = auto;
 				SKIP_INSTALL = YES;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = YES;
@@ -938,9 +1070,12 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = EaselPhotoEditing/EaselPhotoEditing.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "EaselPhotoEditing/EaselPhotoEditing-macOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = YYM4Z6MU8F;
+				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = EaselPhotoEditing/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Easel;
@@ -949,11 +1084,16 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.tsubuzaki.Easel.PhotoEditing;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
+				SDKROOT = auto;
 				SKIP_INSTALL = YES;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = YES;
@@ -966,6 +1106,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				DEVELOPMENT_TEAM = YYM4Z6MU8F;
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -973,12 +1115,18 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.tsubuzaki.Easel.tests;
-				SDKROOT = iphoneos;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SUPPORTS_MACCATALYST = NO;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Easel.app/Easel";
+				"TEST_HOST[sdk=macosx*]" = "$(BUILT_PRODUCTS_DIR)/Easel.app/Contents/MacOS/Easel";
 			};
 			name = Debug;
 		};
@@ -986,6 +1134,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				DEVELOPMENT_TEAM = YYM4Z6MU8F;
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -993,12 +1143,18 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.tsubuzaki.Easel.tests;
-				SDKROOT = iphoneos;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
 				SUPPORTS_MACCATALYST = NO;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Easel.app/Easel";
+				"TEST_HOST[sdk=macosx*]" = "$(BUILT_PRODUCTS_DIR)/Easel.app/Contents/MacOS/Easel";
 			};
 			name = Release;
 		};
@@ -1211,7 +1367,7 @@
 					"@executable_path/../Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.tsubuzaki.Easel;
-				PRODUCT_MODULE_NAME = EaselForMac;
+				PRODUCT_MODULE_NAME = Easel;
 				PRODUCT_NAME = Easel;
 				SDKROOT = macosx;
 				SUPPORTED_PLATFORMS = macosx;
@@ -1238,11 +1394,87 @@
 					"@executable_path/../Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.tsubuzaki.Easel;
-				PRODUCT_MODULE_NAME = EaselForMac;
+				PRODUCT_MODULE_NAME = Easel;
 				PRODUCT_NAME = Easel;
 				SDKROOT = macosx;
 				SUPPORTED_PLATFORMS = macosx;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Release;
+		};
+		EA5E1000000000000000030B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = EaselQuickLook/EaselQuickLook.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "EaselQuickLook/EaselQuickLook-macOS.entitlements";
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = YYM4Z6MU8F;
+				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = EaselQuickLook/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Easel;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.tsubuzaki.Easel.QuickLook;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = auto;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		EA5E1000000000000000030C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = EaselQuickLook/EaselQuickLook.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "EaselQuickLook/EaselQuickLook-macOS.entitlements";
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = YYM4Z6MU8F;
+				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = EaselQuickLook/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Easel;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.tsubuzaki.Easel.QuickLook;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = auto;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
@@ -1317,6 +1549,15 @@
 			buildConfigurations = (
 				EA5E10000000000000000207 /* Debug */,
 				EA5E10000000000000000208 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		EA5E1000000000000000030A /* Build configuration list for PBXNativeTarget "EaselQuickLook" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EA5E1000000000000000030B /* Debug */,
+				EA5E1000000000000000030C /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

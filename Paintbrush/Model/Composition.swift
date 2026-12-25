@@ -519,12 +519,24 @@ package struct Composition: Equatable, Sendable {
             }
             return LayerImage(flattened(image.cgImage))
         }
+        var nextCanvasChange = canvasChange
+        nextCanvasChange.applyProjective(quad: quad, to: newSize)
         layers = layers.map { layer in
+            let keptStandIn = layer.pixelmator?.standIn != nil
+                && layer.image === layer.pixelmator?.image
+                && layer.mask?.image === layer.pixelmator?.mask
+                && layer.mask?.isEnabled == layer.pixelmator?.standIn?.isMaskEnabled
             var flat = layer.aligned(in: oldSize)
             flat.image = corrected(flat.image)
             if let mask = flat.mask { flat.mask?.image = corrected(mask.image, mask: true) }
             if let mask = flat.filterMask { flat.filterMask?.image = corrected(mask.image, mask: true) }
             flat.transform = LayerTransform(position: CGPoint(x: newSize.width / 2, y: newSize.height / 2))
+            if keptStandIn {
+                flat.pixelmator?.image = flat.image
+                flat.pixelmator?.mask = flat.mask?.image
+                flat.pixelmator?.standIn?.transform = flat.transform
+                flat.pixelmator?.standIn?.baseline = nextCanvasChange
+            }
             return flat
         }
         for index in groups.indices {
@@ -566,7 +578,7 @@ package struct Composition: Equatable, Sendable {
         }
         size = newSize
         guides = []
-        canvasChange.isAffine = false
+        canvasChange = nextCanvasChange
     }
 
     /// `image`, the size of a canvas of `canvasSize`, with `quad` pulled out

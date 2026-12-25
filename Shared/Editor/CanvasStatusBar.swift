@@ -23,9 +23,9 @@ struct CanvasStatusBar: View {
                     withAnimation(.snappy) { state.fitCanvas() }
                 } label: {
                     Text(verbatim: "\(state.zoomPercent(displayScale: displayScale))%")
-                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                        .font(.footnote.weight(.semibold).monospacedDigit())
                         .padding(.horizontal, 12)
-                        .frame(height: 32)
+                        .frame(minHeight: 32)
                 }
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: .capsule)
@@ -44,9 +44,9 @@ struct CanvasStatusBar: View {
                     } icon: {
                         Image(systemName: "rotate.right")
                     }
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.footnote.weight(.semibold))
                     .padding(.horizontal, 12)
-                    .frame(height: 32)
+                    .frame(minHeight: 32)
                 }
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: .capsule)
@@ -55,15 +55,15 @@ struct CanvasStatusBar: View {
                 .accessibilityValue(Text(verbatim: "\(Self.degrees(state.rotation))°"))
                 .accessibilityIdentifier("canvasRotation")
             }
-            if state.editsAnyMask, state.activeLayer?.isAdjustment != true {
+            if state.editsAnyMask, state.editsGroupMask || state.activeLayer?.isAdjustment != true {
                 Button {
                     state.isEditingMask = false
                     state.isEditingFilterMask = false
                 } label: {
                     Label(state.editsFilterMask ? "FilterMask.Editing" : "Mask.Editing", systemImage: "xmark.circle.fill")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.footnote.weight(.semibold))
                         .padding(.horizontal, 12)
-                        .frame(height: 32)
+                        .frame(minHeight: 32)
                 }
                 .buttonStyle(.plain)
                 .glassEffect(.regular.tint(.accentColor.opacity(0.3)).interactive(), in: .capsule)
@@ -75,6 +75,7 @@ struct CanvasStatusBar: View {
                     .glassEffect(.regular, in: .circle)
             }
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .animation(.snappy(duration: 0.2), value: state.isBusy)
         .animation(.snappy(duration: 0.2), value: state.editsAnyMask)
     }

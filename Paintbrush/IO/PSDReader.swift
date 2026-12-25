@@ -523,6 +523,33 @@ package enum PSDReader {
                 let origin = point.applying(layer.affineTransform.inverted())
                 for index in layer.effects.indices { layer.effects[index].patternOrigin = origin }
             }
+            if let easel = record.blocks[PSDEaselBlock.key],
+               let payload = PSDEaselBlock.decode(easel, left: record.left, top: record.top, right: record.right, bottom: record.bottom, planes: planes) {
+                if let restoredAdjustment = payload.adjustment {
+                    layer.adjustment = restoredAdjustment
+                    layer.image = LayerImage(Bitmap.solid(size: canvas, color: .clear))
+                    layer.transform = LayerTransform(position: CGPoint(x: canvas.width / 2, y: canvas.height / 2))
+                    var whole = record
+                    (whole.left, whole.top, whole.right, whole.bottom) = (0, 0, Int(canvas.width), Int(canvas.height))
+                    layer.mask = userMask(record, planes: planes, frame: whole, canvas: canvas, samples: samples, depth: format.depth) ?? .revealingAll(size: canvas)
+                } else if let restoredFilters = payload.filters {
+                    if let smartPSD = payload.smartObjectPSD, let contents = try? PSDReader.composition(from: smartPSD) {
+                        layer.transform = payload.transform ?? layer.transform
+                        layer.setSmartObjectContents(contents)
+                        if let points = payload.warpPoints {
+                            layer.setSmartObjectWarp(WarpShape(points: points))
+                        }
+                        layer.filters = restoredFilters
+                    } else if let sourcePNG = payload.sourcePNG, let sourceImage = try? ImageCodec.decode(sourcePNG) {
+                        layer.image = LayerImage(sourceImage)
+                        layer.transform = payload.transform ?? layer.transform
+                        layer.filters = restoredFilters
+                    }
+                    if let maskPNG = payload.filterMaskPNG, let maskImage = try? ImageCodec.decode(maskPNG) {
+                        layer.filterMask = LayerMask(image: LayerImage(maskImage), isEnabled: payload.filterMaskEnabled ?? true)
+                    }
+                }
+            }
             layer.photoshop = photoshopExtras(record, of: layer)
             keepOriginals(record, of: &layer, entries: shared.entries)
             layers.append(layer)
@@ -657,10 +684,10 @@ package enum PSDReader {
     private static let handledKeys = PSDAdjustments.keys.union(PSDAdjustments.adjustmentKeys).union([
         "luni", "lsct", "lsdk", "iOpa", "lfx2", "lmfx", "fxrp", "SoLd", "SoLE", "PlLd", "plLd", "shmd", "artb",
         // Ids, which copies of a layer would share.
-        "lyid",
+        "lyid", PSDEaselBlock.key,
     ])
 
-    private static let keptBlocks = PSDAdjustments.keys.union(PSDAdjustments.adjustmentKeys).union(["lfx2", "lmfx", "SoLd", "SoLE", "PlLd", "plLd", "fxrp", "shmd", "artb", "vmsk", "vsms", "SoCo", "GdFl", "PtFl"])
+    private static let keptBlocks = PSDAdjustments.keys.union(PSDAdjustments.adjustmentKeys).union(["lfx2", "lmfx", "SoLd", "SoLE", "PlLd", "plLd", "fxrp", "shmd", "artb", "vmsk", "vsms", "SoCo", "GdFl", "PtFl", PSDEaselBlock.key])
 
     private static func readRecord(_ reader: inout BigEndianReader, isLarge: Bool) throws -> LayerRecord {
         var record = LayerRecord()

@@ -17,10 +17,14 @@ import UniformTypeIdentifiers
 /// first edit.
 struct EditorView<Actions: View>: View {
     @Binding var composition: Composition
+    private let documentURL: URL?
     private let copyBeforeEditing: CopyBeforeEditing?
+    private let onExportWithPresets: (() -> Void)?
     private let actions: Actions
     @State private var state = EditorState()
     @State private var history = CompositionHistory()
+    @SceneStorage("editorViewState") private var sceneViewStateData: Data?
+    @State private var hasRestoredViewState = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.displayScale) private var displayScale
     @Namespace private var panelTransition
@@ -29,13 +33,17 @@ struct EditorView<Actions: View>: View {
     @State private var panelDetent: PresentationDetent = .medium
     @State private var bottomToolbarInset: CGFloat = 0
     @State private var isShowingUnsupportedFeatures = false
+    @AppStorage("drawWithApplePencilOnly") private var drawWithApplePencilOnly = false
 
     init(
-        composition: Binding<Composition>, copyBeforeEditing: CopyBeforeEditing? = nil,
+        composition: Binding<Composition>, documentURL: URL? = nil, copyBeforeEditing: CopyBeforeEditing? = nil,
+        onExportWithPresets: (() -> Void)? = nil,
         @ViewBuilder actions: () -> Actions
     ) {
         _composition = composition
+        self.documentURL = documentURL
         self.copyBeforeEditing = copyBeforeEditing
+        self.onExportWithPresets = onExportWithPresets
         self.actions = actions()
     }
 
@@ -49,7 +57,7 @@ struct EditorView<Actions: View>: View {
         )
         .allowsHitTesting(!state.isComparing)
             .background(Color.workspace.ignoresSafeArea())
-            .background { KeyboardCommands(state: state) }
+            .background { KeyboardCommands(state: state, onExportWithPresets: onExportWithPresets) }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if isCompact {
                     VStack(spacing: 8) {
@@ -86,7 +94,7 @@ struct EditorView<Actions: View>: View {
             .onChange(of: state.presentedPanel) { _, panel in
                 panelDetent = panel?.keepsCanvasVisible == false ? .large : .medium
                 updateInsets()
-                if !isCompact, panel != nil { state.isInspectorPresented = true }
+                if hasRestoredViewState, !isCompact, panel != nil { state.isInspectorPresented = true }
             }
             .animation(.snappy(duration: 0.3), value: state.canvasInsets)
             .animation(.snappy(duration: 0.3), value: state.missingLinkNames + state.missingMapNames)
@@ -146,7 +154,11 @@ struct EditorView<Actions: View>: View {
                 return true
             }
             .onPencilDoubleTap { _ in
-                state.tool = state.tool == .eraser ? .brush : .eraser
+                state.performPencilAction(EditorState.PencilAction(UIPencilInteraction.preferredTapAction))
+            }
+            .onPencilSqueeze { phase in
+                guard case .ended = phase else { return }
+                state.performPencilAction(EditorState.PencilAction(UIPencilInteraction.preferredSqueezeAction))
             }
             .sensoryFeedback(.selection, trigger: state.tool)
             .errorAlert(state, isActive: !isCompact || state.presentedPanel == nil)
@@ -156,6 +168,10 @@ struct EditorView<Actions: View>: View {
                 SmartObjectEditor(state: state, layerID: editing.layerID)
             }
             .onAppear(perform: attach)
+            .onDisappear(perform: persistViewState)
+            .onChange(of: currentViewState) { _, _ in
+                if hasRestoredViewState { persistViewState() }
+            }
             .onChange(of: composition) { _, new in state.sync(new) }
             #if DEBUG
             .modifier(ScreenshotFocus(state: state))
@@ -169,8 +185,8 @@ struct EditorView<Actions: View>: View {
         let state = state
         let history = history
         state.edited = { history.record(from: $0, to: $1, tool: state.tool) }
-        state.actionSelectionChanged = { [weak state] before, after in
-            history.recordSelection(from: before, to: after) { [weak state] in state?.selection = $0 }
+        state.selectionEdited = { [weak state] before, after in
+            history.recordSelection(from: before, to: after) { [weak state] in state?.restoreSelection($0) }
         }
         // Always the editor's own undo manager; see `CompositionHistory`.
         history.attach(
@@ -179,6 +195,26 @@ struct EditorView<Actions: View>: View {
             write: { state.write($0) },
             restored: { state.showRestored($0) }
         )
+        if !hasRestoredViewState {
+            let restored = documentURL.flatMap { DocumentViewStateStore.load(for: $0) }
+                ?? sceneViewStateData.flatMap { try? JSONDecoder().decode(DocumentViewState.self, from: $0) }
+            restored?.apply(to: state)
+            hasRestoredViewState = true
+        }
+    }
+
+    private var currentViewState: DocumentViewState {
+        DocumentViewState(from: state)
+    }
+
+    private func persistViewState() {
+        let snapshot = currentViewState
+        if let data = try? JSONEncoder().encode(snapshot) {
+            sceneViewStateData = data
+        }
+        if let documentURL {
+            DocumentViewStateStore.save(snapshot, for: documentURL)
+        }
     }
 
     /// Room kept clear for the bars over the canvas, so a fitted picture is
@@ -303,6 +339,7 @@ struct EditorView<Actions: View>: View {
                         set: { isOn in withAnimation(.snappy) { state.rotatesWithGestures = isOn } }
                     )
                 )
+                Toggle("Canvas.DrawWithApplePencilOnly", systemImage: "pencil.tip", isOn: $drawWithApplePencilOnly)
             }
             Section {
                 Toggle("Canvas.ShowRulers", systemImage: "ruler", isOn: $state.showsRulers)
@@ -310,6 +347,13 @@ struct EditorView<Actions: View>: View {
                     .disabled(composition.guides.isEmpty)
             }
             Section {
+                if Bundle.main.bundleURL.pathExtension != "appex", UIPrintInteractionController.isPrintingAvailable {
+                    Button("Toolbar.Print", systemImage: "printer") {
+                        printComposition()
+                    }
+                    .keyboardShortcut("p", modifiers: .command)
+                    .accessibilityIdentifier("print")
+                }
                 if !composition.writeBackLosses.isEmpty {
                     Button("Toolbar.UnsupportedFeatures", systemImage: "exclamationmark.triangle") {
                         isShowingUnsupportedFeatures = true
@@ -336,6 +380,37 @@ struct EditorView<Actions: View>: View {
         Button("Edit.Copy", systemImage: "doc.on.doc") { state.copyToClipboard() }
             .disabled(state.activeLayer == nil)
         Button("Edit.Paste", systemImage: "doc.on.clipboard") { state.pasteFromClipboard() }
+    }
+
+    private func printComposition() {
+        guard UIPrintInteractionController.isPrintingAvailable else { return }
+        let snapshot = state.composition
+        Task {
+            let rendered = await Task.detached(priority: .userInitiated) {
+                CompositionRenderer.render(snapshot)
+            }.value
+            let controller = UIPrintInteractionController.shared
+            let info = UIPrintInfo(dictionary: nil)
+            info.outputType = .photo
+            info.jobName = String(localized: "Export.DefaultName")
+            controller.printInfo = info
+            controller.printingItem = UIImage(cgImage: rendered)
+            controller.present(animated: true)
+        }
+    }
+}
+
+extension EditorState.PencilAction {
+    init(_ preferred: UIPencilPreferredAction) {
+        switch preferred {
+        case .ignore, .runSystemShortcut: self = .ignore
+        case .switchEraser: self = .switchEraser
+        case .switchPrevious: self = .switchPrevious
+        case .showColorPalette: self = .showColorPalette
+        case .showInkAttributes: self = .showInkAttributes
+        case .showContextualPalette: self = .showContextualPalette
+        @unknown default: self = .ignore
+        }
     }
 }
 

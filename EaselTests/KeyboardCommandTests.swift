@@ -1,6 +1,10 @@
 import CoreGraphics
 import Testing
+#if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 @testable import Easel
 @testable import Paintbrush
 
@@ -81,7 +85,11 @@ struct KeyboardCommandTests {
     @Test func cuttingCopiesTheSelectionAndClearsIt() async throws {
         let (state, published) = host()
         state.selection = Selection(shape: .rectangle(CGRect(x: 0, y: 0, width: 10, height: 20)))
+        #if canImport(UIKit)
         UIPasteboard.general.items = []
+        #elseif canImport(AppKit)
+        NSPasteboard.general.clearContents()
+        #endif
         state.cutToClipboard()
         for _ in 0..<100 where state.isBusy { try await Task.sleep(for: .milliseconds(20)) }
         let copied = try #require(ImageImport.pasteboardImage()?.image)
@@ -89,6 +97,7 @@ struct KeyboardCommandTests {
         #expect(TestImages.isRed(copied, x: 5, y: 10))
         #expect(TestImages.isClear(published().layers[0].image.cgImage, x: 5, y: 10))
         state.pasteFromClipboard()
+        for _ in 0..<100 where state.isBusy { try await Task.sleep(for: .milliseconds(20)) }
         #expect(published().layers.count == 2)
     }
 
@@ -98,6 +107,29 @@ struct KeyboardCommandTests {
         #expect(abs(state.zoom - 1.25) < 0.0001)
         state.zoomStep(larger: false)
         #expect(abs(state.zoom - 1) < 0.0001)
+    }
+
+    @Test func togglingVisibilityAndLockAppliesToActiveLayerOrGroup() {
+        let (state, published) = host()
+        state.toggleActiveLayerVisibility()
+        #expect(published().layers[0].isVisible == false)
+        state.toggleActiveLayerVisibility()
+        #expect(published().layers[0].isVisible == true)
+
+        state.toggleActiveLayerLock()
+        #expect(published().layers[0].isLocked == true)
+        state.toggleActiveLayerLock()
+        #expect(published().layers[0].isLocked == false)
+
+        state.groupActiveLayer()
+        #expect(state.activeGroupID != nil)
+        state.toggleActiveLayerVisibility()
+        #expect(published().groups[0].isVisible == false)
+        state.toggleActiveLayerLock()
+        #expect(published().groups[0].isLocked == true)
+        state.ungroupActive()
+        #expect(published().groups.isEmpty)
+        #expect(state.activeGroupID == nil)
     }
 }
 
@@ -126,5 +158,81 @@ struct HoverTests {
         state.toolBegan(at: CGPoint(x: 5, y: 6), pressure: 1)
         #expect(state.hoverPoint == nil)
         #expect(state.brushOutline == nil)
+    }
+}
+
+@MainActor
+@Suite("Apple Pencil")
+struct ApplePencilTests {
+    private func makeState() -> EditorState {
+        let state = EditorState()
+        state.attach(to: .blank(size: CGSize(width: 40, height: 20))) { _ in }
+        return state
+    }
+
+    @Test func pencilActionsFollowPreferredAction() {
+        let state = makeState()
+        state.tool = .brush
+        state.tool = .pen
+
+        state.performPencilAction(.switchEraser)
+        #expect(state.tool == .eraser)
+        state.performPencilAction(.switchEraser)
+        #expect(state.tool == .pen)
+
+        state.performPencilAction(.switchPrevious)
+        #expect(state.tool == .eraser)
+        state.performPencilAction(.switchPrevious)
+        #expect(state.tool == .pen)
+
+        state.performPencilAction(.showColorPalette)
+        #expect(state.isShowingColorPalette == true)
+        state.performPencilAction(.showColorPalette)
+        #expect(state.isShowingColorPalette == false)
+
+        state.performPencilAction(.showInkAttributes)
+        #expect(state.tool == .brush)
+        #expect(state.isShowingInkAttributes == true)
+
+        state.performPencilAction(.ignore)
+        #expect(state.tool == .brush)
+    }
+
+    @Test func predictedPointsStayProvisionalAndClearOnMoveOrEnd() {
+        let state = makeState()
+        state.tool = .brush
+        state.toolBegan(at: CGPoint(x: 4, y: 4), pressure: 0.5)
+        state.toolPredicted([StrokePoint(location: CGPoint(x: 10, y: 10), pressure: 0.5)])
+        #expect(state.predictedStrokePoints.count == 1)
+        #expect(state.activeStroke?.points.count == 1)
+
+        state.toolMoved(to: [StrokePoint(location: CGPoint(x: 8, y: 8), pressure: 0.6)])
+        #expect(state.predictedStrokePoints.isEmpty)
+        #expect(state.activeStroke?.points.count == 2)
+
+        state.toolPredicted([StrokePoint(location: CGPoint(x: 14, y: 14), pressure: 0.6)])
+        #expect(state.predictedStrokePoints.count == 1)
+        state.toolEnded(isTap: false, at: CGPoint(x: 8, y: 8))
+        #expect(state.predictedStrokePoints.isEmpty)
+    }
+
+    @Test func estimatedStrokePropertiesUpdateInPlace() {
+        let state = makeState()
+        state.tool = .brush
+        state.toolBegan(at: CGPoint(x: 4, y: 4), pressure: 0.2, azimuth: 0.1, altitude: 0.5, estimationIndex: 42)
+        state.toolMoved(
+            to: [StrokePoint(location: CGPoint(x: 10, y: 10), pressure: 0.3, azimuth: 0.2, altitude: 0.6)],
+            estimationIndices: [43]
+        )
+        state.updateEstimatedStrokePoints([
+            EditorState.EstimatedStrokeUpdate(index: 42, pressure: 0.85, azimuth: 0.4, altitude: 0.9),
+            EditorState.EstimatedStrokeUpdate(index: 43, pressure: 0.95, azimuth: 0.5, altitude: 1.0),
+        ])
+        #expect(state.activeStroke?.points[0].pressure == 0.85)
+        #expect(state.activeStroke?.points[0].azimuth == 0.4)
+        #expect(state.activeStroke?.points[0].altitude == 0.9)
+        #expect(state.activeStroke?.points[1].pressure == 0.95)
+        #expect(state.activeStroke?.points[1].azimuth == 0.5)
+        #expect(state.activeStroke?.points[1].altitude == 1.0)
     }
 }

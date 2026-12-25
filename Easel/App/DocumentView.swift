@@ -31,7 +31,12 @@ struct DocumentView: View {
     }
 
     var body: some View {
-        EditorView(composition: $document.composition, copyBeforeEditing: copyBeforeEditing) { exportMenu }
+        EditorView(
+            composition: $document.composition,
+            documentURL: fileURL,
+            copyBeforeEditing: copyBeforeEditing,
+            onExportWithPresets: { isExportingWithPresets = true }
+        ) { exportMenu }
             .navigationBarTitleDisplayMode(.inline)
             .toolbarTitleMenu { titleMenu }
             .alert(
@@ -124,6 +129,10 @@ struct DocumentView: View {
             }
         } label: {
             Label("Toolbar.Share", systemImage: "square.and.arrow.up")
+        }
+        .draggable(PictureDragItem(composition: document.composition, name: name)) {
+            Label(name, systemImage: "photo")
+                .padding(8)
         }
         .accessibilityIdentifier("export")
     }

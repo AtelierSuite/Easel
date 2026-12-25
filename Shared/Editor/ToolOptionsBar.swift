@@ -184,7 +184,7 @@ struct ToolOptionsBar: View {
         GlassGroup(scrollsHorizontally: true) {
             ColorWell(state: state)
             Text(state.color.hexString)
-                .font(.system(size: 15, weight: .medium).monospaced())
+                .font(.subheadline.weight(.medium).monospaced())
                 .padding(.trailing, 12)
                 .accessibilityIdentifier("sampledColor")
         }
@@ -483,13 +483,13 @@ struct ToolOptionsBar: View {
             ColorWell(state: state)
             if state.activeLayer?.isText == true {
                 Button("Options.EditText") { state.presentedPanel = .text }
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.subheadline.weight(.medium))
                     .padding(.horizontal, 12)
-                    .frame(height: EditorToolbarMetrics.controlSize)
+                    .frame(minHeight: EditorToolbarMetrics.controlSize)
                     .buttonStyle(.plain)
             } else {
                 Text("Options.TapToAddText")
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.subheadline.weight(.medium))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 12)
             }
@@ -532,7 +532,7 @@ struct ToolOptionsBar: View {
                 }
             } else {
                 Text("Options.TapToStartPath")
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.subheadline.weight(.medium))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 12)
             }
@@ -566,7 +566,7 @@ struct ToolOptionsBar: View {
                     .accessibilityIdentifier("shapeBuilderMerge")
             }
             Text("ShapeBuilder.Hint")
-                .font(.system(size: 15, weight: .medium))
+                .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 12)
         } else {
@@ -766,7 +766,7 @@ struct ToolOptionsBar: View {
             }
         } else {
             Text("Options.PickVectorLayer")
-                .font(.system(size: 15, weight: .medium))
+                .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 12)
         }
@@ -849,11 +849,12 @@ struct OptionSlider: View {
                 BarNumberField(value: entry.value, range: entry.range, suffix: entry.suffix, label: label)
             } else {
                 Text(valueText)
-                    .font(.system(size: 13, weight: .medium).monospacedDigit())
+                    .font(.footnote.weight(.medium).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .frame(minWidth: 46, alignment: .trailing)
             }
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .padding(.horizontal, 10)
         .frame(height: EditorToolbarMetrics.controlSize)
         .help(Text(label))
@@ -884,13 +885,13 @@ private struct BarNumberField: View {
             .numberKeyboard(.signed)
             .textFieldStyle(.plain)
             .multilineTextAlignment(.trailing)
-            .font(.system(size: 13, weight: .medium).monospacedDigit())
-            .frame(width: 40)
+            .font(.footnote.weight(.medium).monospacedDigit())
+            .frame(minWidth: 40)
             .padding(.vertical, 4)
             .padding(.horizontal, 4)
             .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
             Text(verbatim: suffix)
-                .font(.system(size: 13, weight: .medium))
+                .font(.footnote.weight(.medium))
                 .foregroundStyle(.secondary)
         }
         .fixedSize()
@@ -901,7 +902,6 @@ private struct BarNumberField: View {
 /// Everything about the brush or eraser that does not fit the bar.
 private struct BrushSettingsButton: View {
     @Bindable var state: EditorState
-    @State private var isPresented = false
     @State private var isNaming = false
     @State private var newName = ""
     @State private var isPickingTipPhoto = false
@@ -936,10 +936,10 @@ private struct BrushSettingsButton: View {
     }
 
     var body: some View {
-        GlassIconButton(symbol: "slider.horizontal.3", label: "Options.BrushSettings", isOn: isPresented) {
-            isPresented = true
+        GlassIconButton(symbol: "slider.horizontal.3", label: "Options.BrushSettings", isOn: state.isShowingInkAttributes) {
+            state.isShowingInkAttributes = true
         }
-        .popover(isPresented: $isPresented) {
+        .popover(isPresented: $state.isShowingInkAttributes) {
             Form {
                 if state.tool == .brush || state.tool == .eraser {
                     Section {

@@ -64,6 +64,9 @@ enum MainMenu {
         menu.addItem(export)
         menu.addItem(item(String(localized: "TitleMenu.ConvertToEasel"), #selector(EditorWindowController.convertToEasel(_:))))
         menu.addItem(item(String(localized: "Toolbar.UnsupportedFeatures"), #selector(EditorViewController.showUnsupportedFeatures(_:))))
+        menu.addItem(.separator())
+        menu.addItem(item(String(localized: "Menu.PageSetup"), #selector(NSDocument.runPageLayout(_:)), "p", [.command, .shift]))
+        menu.addItem(item(String(localized: "Menu.Print"), #selector(NSDocument.printDocument(_:)), "p"))
         return menu
     }
 
@@ -334,7 +337,10 @@ extension CompositionExport.Format {
         case .png: String(localized: "Export.PNG")
         case .jpeg: String(localized: "Export.JPEG")
         case .heic: String(localized: "Export.HEIC")
+        case .tiff: String(localized: "Export.TIFF")
+        case .webp: String(localized: "Export.WebP")
         case .psd: String(localized: "Export.PSD")
+        case .psb: String(localized: "Export.PSB")
         case .svg: String(localized: "Export.SVG")
         case .pdf: String(localized: "Export.PDF")
         case .assets: String(localized: "Export.Assets")

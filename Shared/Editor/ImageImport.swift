@@ -113,37 +113,56 @@ enum ImageImport {
         try? ImageCodec.decode(data)
     }
 
-    /// The picture on the clipboard, if there is one.
+    enum PasteboardPayload: @unchecked Sendable {
+        case data(Data)
+        case image(CGImage)
+    }
+
     @MainActor
-    static func pasteboardImage() -> Item? {
+    static func pasteboardPayload() -> PasteboardPayload? {
         #if os(iOS)
         let pasteboard = UIPasteboard.general
         for type in [UTType.png, .heic, .jpeg, .tiff, .image] {
-            if let data = pasteboard.data(forPasteboardType: type.identifier), let image = try? ImageCodec.decode(data) {
-                return (image, String(localized: "Layer.DefaultName.Pasted"))
+            if let data = pasteboard.data(forPasteboardType: type.identifier) {
+                return .data(data)
             }
         }
         if let image = pasteboard.image?.cgImage {
-            return (ImageCodec.normalized(image), String(localized: "Layer.DefaultName.Pasted"))
+            return .image(image)
         }
         #else
         let pasteboard = NSPasteboard.general
         for type in [UTType.png, .heic, .jpeg, .tiff, .image] {
-            if let data = pasteboard.data(forType: NSPasteboard.PasteboardType(type.identifier)),
-               let image = try? ImageCodec.decode(data) {
-                return (image, String(localized: "Layer.DefaultName.Pasted"))
+            if let data = pasteboard.data(forType: NSPasteboard.PasteboardType(type.identifier)) {
+                return .data(data)
             }
         }
         if let image = NSImage(pasteboard: pasteboard)?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-            return (ImageCodec.normalized(image), String(localized: "Layer.DefaultName.Pasted"))
+            return .image(image)
         }
         #endif
         return nil
     }
 
+    nonisolated static func decodePasteboard(_ payload: PasteboardPayload) -> Item? {
+        let name = String(localized: "Layer.DefaultName.Pasted")
+        switch payload {
+        case .data(let data):
+            guard let image = try? ImageCodec.decode(data) else { return nil }
+            return (image, name)
+        case .image(let image):
+            return (ImageCodec.normalized(image), name)
+        }
+    }
+
+    /// The picture on the clipboard, if there is one.
     @MainActor
-    static func copyToPasteboard(_ image: CGImage) {
-        guard let data = try? ImageCodec.encode(image, as: .png) else { return }
+    static func pasteboardImage() -> Item? {
+        pasteboardPayload().flatMap(decodePasteboard)
+    }
+
+    @MainActor
+    static func copyToPasteboard(_ data: Data) {
         #if os(iOS)
         UIPasteboard.general.setData(data, forPasteboardType: UTType.png.identifier)
         #else
@@ -151,6 +170,12 @@ enum ImageImport {
         pasteboard.clearContents()
         pasteboard.setData(data, forType: .png)
         #endif
+    }
+
+    @MainActor
+    static func copyToPasteboard(_ image: CGImage) {
+        guard let data = try? ImageCodec.encode(image, as: .png) else { return }
+        copyToPasteboard(data)
     }
 }
 

@@ -37,6 +37,7 @@ struct CustomBrushTipTests {
         #expect(TestImages.pixel(tip, x: 10, y: 10).alpha == 0)
     }
 
+    #if os(iOS)
     @Test @MainActor func anImportedTipIsKeptPaintedWithAndDeleted() throws {
         let library = CustomBrushTipLibrary()
         let id = try library.add(scannedRing)
@@ -58,4 +59,5 @@ struct CustomBrushTipTests {
         let after = Painter.paint(dab, onto: Bitmap.render(size: CGSize(width: 100, height: 100)) { _ in })
         #expect(TestImages.pixel(after, x: 50, y: 50).alpha > 200)
     }
+    #endif
 }

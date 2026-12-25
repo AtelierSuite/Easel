@@ -11,11 +11,19 @@ struct CanvasView: View {
     let composition: Composition
     @Bindable var state: EditorState
     var history: CompositionHistory
+    var showsChrome = true
     @Environment(\.displayScale) private var displayScale
+    #if os(iOS)
+    @AppStorage("drawWithApplePencilOnly") private var drawWithApplePencilOnly = false
+    #endif
 
+    @ViewBuilder
     var body: some View {
-        let viewport = state.viewport
-        ZStack(alignment: .topLeading) {
+        if !showsChrome {
+            layerStack(state.viewport)
+        } else {
+            let viewport = state.viewport
+            ZStack(alignment: .topLeading) {
             Color.workspace
 
             picture(viewport.level)
@@ -28,7 +36,7 @@ struct CanvasView: View {
                     state.toolBegan(
                         at: state.viewport.canvasPoint(sample.location), pressure: sample.pressure,
                         azimuth: sample.azimuth, altitude: sample.altitude, time: sample.time,
-                        modifiers: sample.modifiers
+                        modifiers: sample.modifiers, estimationIndex: sample.estimationIndex
                     )
                 },
                 moved: { samples in
@@ -38,7 +46,7 @@ struct CanvasView: View {
                             location: viewport.canvasPoint($0.location), pressure: $0.pressure,
                             azimuth: $0.azimuth, altitude: $0.altitude, time: $0.time
                         )
-                    })
+                    }, estimationIndices: samples.map(\.estimationIndex))
                 },
                 ended: { isTap, point in
                     state.toolEnded(isTap: isTap, at: state.viewport.canvasPoint(point))
@@ -58,7 +66,28 @@ struct CanvasView: View {
                 rulerTurned: { state.turnRuler(by: $0, around: $1) },
                 rulerResized: { state.resizeRuler(by: $0) }
             )
-            #if os(macOS)
+            #if os(iOS)
+            .typing(state.presentedPanel == .text)
+            .pencilOnly(drawWithApplePencilOnly && (state.tool.usesStrokes || state.tool == .liquify))
+            .predicted { samples in
+                let viewport = state.viewport
+                state.toolPredicted(samples.map {
+                    StrokePoint(
+                        location: viewport.canvasPoint($0.location), pressure: $0.pressure,
+                        azimuth: $0.azimuth, altitude: $0.altitude, time: $0.time
+                    )
+                })
+            }
+            .estimatedUpdated { samples in
+                state.updateEstimatedStrokePoints(samples.compactMap { sample in
+                    guard let index = sample.estimationIndex else { return nil }
+                    return EditorState.EstimatedStrokeUpdate(
+                        index: index, pressure: sample.pressure, azimuth: sample.azimuth, altitude: sample.altitude
+                    )
+                })
+            }
+            .contextMenu { canvasContextMenu() }
+            #elseif os(macOS)
             .drawingOwnCursor(state.tool.usesStrokes || state.tool == .liquify)
             .erasingWithEraserTip { state.useEraserTip($0) }
             #endif
@@ -86,6 +115,7 @@ struct CanvasView: View {
         .coordinateSpace(.named(Rulers.coordinateSpace))
         .clipped()
         .onGeometryChange(for: CGSize.self) { $0.size } action: { state.viewportSize = $0 }
+        }
     }
 
     /// Everything drawn on the canvas, laid out level on `viewport`.
@@ -246,12 +276,13 @@ struct CanvasView: View {
             guard item.isVisible else { return AnyView(EmptyView()) }
             var together = AnyView(stacked(inside[...], viewport).compositingGroup())
             if let mask = group.activeMask {
+                let strokes = groupMaskStrokes(on: group.id)
                 // The mask drawn at its place, as an adjustment layer's is.
                 together = AnyView(together.mask(alignment: .topLeading) {
                     LayerView(
                         layer: Layer(name: group.name, image: mask.image, transform: mask.transform),
                         displayed: mask.image.cgImage, masksItself: false,
-                        strokes: [], maskStrokes: [], retouch: nil,
+                        strokes: strokes, maskStrokes: [], retouch: nil,
                         canvasSize: composition.size, viewport: viewport, displayScale: displayScale
                     )
                 })
@@ -363,23 +394,24 @@ struct CanvasView: View {
     /// and the shader mixes them into the left half.
     private func blended(_ below: AnyView, _ top: some View, mode: LayerBlendMode, _ viewport: CanvasViewport) -> some View {
         let size = viewport.viewportSize
+        let width = size.width.rounded(.up)
         let canvas = viewport.canvasFrame
-        return ZStack(alignment: .topLeading) {
+        return HStack(spacing: 0) {
             below
-                .frame(width: size.width, height: size.height, alignment: .topLeading)
+                .frame(width: width, height: size.height, alignment: .topLeading)
                 .clipped()
             top
-                .frame(width: size.width, height: size.height, alignment: .topLeading)
+                .frame(width: width, height: size.height, alignment: .topLeading)
                 .clipped()
-                .offset(x: size.width)
         }
-        .frame(width: size.width * 2, height: size.height, alignment: .topLeading)
+        .frame(width: width * 2, height: size.height, alignment: .topLeading)
+        .drawingGroup()
         .layerEffect(
             ShaderLibrary.blendLayers(
-                .float(size.width), .float(Float(BlendModes.Custom(mode)?.rawValue ?? 0)),
+                .float(width), .float(Float(BlendModes.Custom(mode)?.rawValue ?? 0)),
                 .float2(canvas.minX, canvas.minY), .float(viewport.scale)
             ),
-            maxSampleOffset: CGSize(width: size.width, height: 0)
+            maxSampleOffset: CGSize(width: width, height: 0)
         )
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .clipped()
@@ -520,20 +552,35 @@ struct CanvasView: View {
         return runs
     }
 
+    private func displayStroke(_ active: Stroke) -> Stroke {
+        guard !state.predictedStrokePoints.isEmpty else { return active }
+        var combined = active
+        combined.points.append(contentsOf: state.predictedStrokePoints)
+        return combined
+    }
+
+    private func groupMaskStrokes(on groupID: UUID) -> [Stroke] {
+        var strokes = state.pendingStrokes.filter { $0.isGroupMask && $0.layerID == groupID && !$0.hasLanded }.map(\.stroke)
+        if let active = state.activeStroke, state.editsGroupMask, state.activeGroupID == groupID {
+            strokes.append(contentsOf: state.mirrored(displayStroke(active)))
+        }
+        return strokes
+    }
+
     private func strokes(on layerID: Layer.ID, mask: Bool) -> [Stroke] {
         // Strokes painted in show only until the layer shows them itself.
         let landedShow = composition[layerID].map { !state.showsCurrentPixels(of: $0) } ?? false
-        let pending = state.pendingStrokes.filter { $0.layerID == layerID && (!$0.hasLanded || landedShow) }
+        let pending = state.pendingStrokes.filter { !$0.isGroupMask && $0.layerID == layerID && (!$0.hasLanded || landedShow) }
         var strokes = pending.filter { $0.isMask == mask && !$0.isFilterMask }.map(\.stroke)
         if let active = state.activeStroke, state.activeLayerID == layerID, !state.editsFilterMask, state.editsMask == mask {
-            strokes.append(contentsOf: state.mirrored(active))
+            strokes.append(contentsOf: state.mirrored(displayStroke(active)))
         }
         guard !mask else { return strokes }
         // Strokes into the filter mask show as a tint over the layer until
         // the filters are worked out again.
         var onFilterMask = pending.filter(\.isFilterMask).map(\.stroke)
         if let active = state.activeStroke, state.activeLayerID == layerID, state.editsFilterMask {
-            onFilterMask.append(contentsOf: state.mirrored(active))
+            onFilterMask.append(contentsOf: state.mirrored(displayStroke(active)))
         }
         return strokes + onFilterMask.map { stroke in
             var tinted = stroke
@@ -543,6 +590,60 @@ struct CanvasView: View {
             return tinted
         }
     }
+
+    #if os(iOS)
+    private func canvasContextMenu() -> UIMenu {
+        let hasLayer = state.activeLayer != nil
+        let hasSelection = state.selection != nil
+        let canMergeDown = state.activeLayerID.flatMap { state.composition.index(of: $0) }.map { $0 > 0 } ?? false
+
+        func action(
+            _ key: String.LocalizationValue, symbol: String, enabled: Bool = true, handler: @escaping () -> Void
+        ) -> UIAction {
+            UIAction(
+                title: String(localized: key),
+                image: UIImage(systemName: symbol),
+                attributes: enabled ? [] : [.disabled]
+            ) { _ in handler() }
+        }
+
+        let clipboard = UIMenu(options: .displayInline, children: [
+            action("Edit.Cut", symbol: "scissors", enabled: hasSelection) { state.cutToClipboard() },
+            action("Edit.Copy", symbol: "doc.on.doc", enabled: hasLayer) { state.copyToClipboard() },
+            action("Edit.Paste", symbol: "doc.on.clipboard") { state.pasteFromClipboard() },
+        ])
+        let selection = UIMenu(options: .displayInline, children: [
+            action("Select.All", symbol: "selection.pin.in.out") { state.selectAll() },
+            action("Select.Deselect", symbol: "xmark.square", enabled: hasSelection) { state.deselect() },
+            action("Select.Invert", symbol: "square.on.square.intersection.dashed", enabled: hasSelection) {
+                state.invertSelection()
+            },
+            action("Select.CopyToLayer", symbol: "plus.square.on.square", enabled: hasSelection) {
+                state.copySelectionToNewLayer(cut: false)
+            },
+            action("Select.Fill", symbol: "drop.fill", enabled: hasSelection) { state.fillSelection() },
+            action("Select.CropToSelection", symbol: "crop", enabled: hasSelection) { state.cropToSelection() },
+        ])
+        let layers = UIMenu(options: .displayInline, children: [
+            action("Layers.NewLayer", symbol: "plus") { state.addEmptyLayer() },
+            action("Layers.Duplicate", symbol: "square.on.square", enabled: hasLayer) {
+                if let id = state.activeLayerID { state.duplicateLayer(id) }
+            },
+            action("Layers.MergeDown", symbol: "square.3.layers.3d.down.forward", enabled: canMergeDown) {
+                if let id = state.activeLayerID { state.mergeDown(id) }
+            },
+        ])
+        let view = UIMenu(options: .displayInline, children: [
+            action("Canvas.FitToScreen", symbol: "arrow.down.right.and.arrow.up.left") {
+                withAnimation(.snappy) { state.fitCanvas() }
+            },
+            action("Canvas.ActualSize", symbol: "1.magnifyingglass") {
+                withAnimation(.snappy) { state.zoomToActualSize(displayScale: displayScale) }
+            },
+        ])
+        return UIMenu(children: [clipboard, selection, layers, view])
+    }
+    #endif
 }
 
 /// Retouching shown over a layer before it is painted in.

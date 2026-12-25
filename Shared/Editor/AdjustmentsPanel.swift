@@ -24,7 +24,10 @@ struct AdjustmentsPanel: View {
     var body: some View {
         if placement.keepsChangesLive {
             form
-                .onDisappear { stopPickingNeutral() }
+                .onDisappear {
+                    state.isDraggingFilterSlider = false
+                    stopPickingNeutral()
+                }
                 .panelActions()
         } else {
             form
@@ -36,6 +39,7 @@ struct AdjustmentsPanel: View {
                     }
                 }
                 .onDisappear {
+                    state.isDraggingFilterSlider = false
                     if !isApplied { state.cancelPreview() }
                     stopPickingNeutral()
                 }
@@ -80,6 +84,13 @@ struct AdjustmentsPanel: View {
                             valueText: "\(Int((values.wrappedValue[key] * 100).rounded()))"
                         )
                         .typed(scale: 100)
+                        .onEditingChanged { editing in
+                            state.isDraggingFilterSlider = editing
+                            if !editing, !placement.keepsChangesLive, !adjustments.isIdentity {
+                                let current = adjustments
+                                state.preview { current.apply(to: $0) }
+                            }
+                        }
                         .accessibilityIdentifier("adjust.\(key.rawValue)")
                     }
                 }
@@ -173,6 +184,7 @@ struct LooksPanel: View {
         if placement.keepsChangesLive {
             grid
                 .task(id: state.activeLayerID) { await makeThumbnails() }
+                .onDisappear { state.isDraggingFilterSlider = false }
                 .panelActions()
         } else {
             grid
@@ -180,6 +192,7 @@ struct LooksPanel: View {
                 .onChange(of: preset) { _, _ in refreshPreview() }
                 .onChange(of: intensity) { _, _ in refreshPreview() }
                 .onDisappear {
+                    state.isDraggingFilterSlider = false
                     if !isApplied { state.cancelPreview() }
                 }
                 .interactiveDismissDisabled(preset != nil)
@@ -210,6 +223,10 @@ struct LooksPanel: View {
                         label: "Filters.Intensity", value: intensity,
                         valueText: "\(Int((intensity.wrappedValue * 100).rounded()))%"
                     )
+                    .onEditingChanged { editing in
+                        state.isDraggingFilterSlider = editing
+                        if !editing, !placement.keepsChangesLive { refreshPreview() }
+                    }
                     .padding(.horizontal, 4)
                     .accessibilityIdentifier("filterIntensity")
                 }
@@ -334,6 +351,7 @@ private struct LookStrip: View {
                     valueText: "\(Int(((state.lookFilter?.amount ?? 1) * 100).rounded()))%"
                 )
                 .typed(scale: 100, suffix: "%")
+                .onEditingChanged { state.isDraggingFilterSlider = $0 }
                 .accessibilityIdentifier("filterIntensity")
             }
         }

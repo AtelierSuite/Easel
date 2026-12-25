@@ -7,7 +7,13 @@ import CoreImage.CIFilterBuiltins
 /// Flattens layers into one image, the way the canvas shows them.
 package enum CompositionRenderer {
     package static func render(_ composition: Composition, background: RGBAColor? = nil) -> CGImage {
-        render(layers: drawnLayers(composition), size: composition.size, background: background)
+        Bitmap.render(size: composition.size) { context in
+            if let background {
+                context.setFillColor(background.cgColor)
+                context.fill(CGRect(origin: .zero, size: composition.size))
+            }
+            draw(composition.drawItems, in: context)
+        }
     }
 
     /// The layers to draw: the composition's as they show, with each group
@@ -67,6 +73,60 @@ package enum CompositionRenderer {
             }
             draw(layers, in: context)
         }
+    }
+
+    package static func draw(_ items: [DrawItem], in context: CGContext, scale: Double? = nil) {
+        var batch: [Layer] = []
+        func flush() {
+            guard !batch.isEmpty else { return }
+            draw(batch, in: context, scale: scale)
+            batch.removeAll(keepingCapacity: true)
+        }
+        for item in items {
+            switch item {
+            case .layer(let layer):
+                batch.append(layer)
+            case .group(let group, let inside):
+                flush()
+                guard group.isVisible, group.opacity > 0 else { continue }
+                guard let groupImage = offscreen(like: context, { groupContext in
+                    draw(inside, in: groupContext, scale: scale)
+                    if let mask = group.activeMask,
+                       let maskImage = offscreen(like: groupContext, { masked in
+                           masked.concatenate(mask.transform.affineTransform(for: mask.image.size))
+                           Bitmap.draw(mask.image.cgImage, in: CGRect(origin: .zero, size: mask.image.size), context: masked)
+                       }) {
+                        groupContext.saveGState()
+                        groupContext.setBlendMode(.destinationIn)
+                        drawInDeviceSpace(maskImage, in: groupContext)
+                        groupContext.restoreGState()
+                    }
+                }) else { continue }
+                put(group.blendMode ?? .normal, in: context) { target in
+                    target.setAlpha(group.opacity)
+                    drawInDeviceSpace(groupImage, in: target)
+                }
+            case .faded(let group, let inside):
+                flush()
+                guard group.isVisible, group.opacity > 0, let backdrop = context.makeImage() else { continue }
+                guard let through = offscreen(like: context, { next in
+                    drawInDeviceSpace(backdrop, in: next)
+                    draw(inside, in: next, scale: scale)
+                }) else { continue }
+                guard let mixed = offscreen(like: context, { combined in
+                    combined.setAlpha(1 - group.opacity)
+                    drawInDeviceSpace(backdrop, in: combined)
+                    combined.setBlendMode(.plusLighter)
+                    combined.setAlpha(group.opacity)
+                    drawInDeviceSpace(through, in: combined)
+                }) else { continue }
+                context.saveGState()
+                context.setBlendMode(.copy)
+                drawInDeviceSpace(mixed, in: context)
+                context.restoreGState()
+            }
+        }
+        flush()
     }
 
     /// Draws the layers into a context already set up in canvas coordinates.
@@ -255,7 +315,7 @@ package enum CompositionRenderer {
                 context.fill(CGRect(origin: .zero, size: size))
             }
             context.scaleBy(x: size.width / composition.size.width, y: size.height / composition.size.height)
-            draw(drawnLayers(composition), in: context, scale: factor)
+            draw(composition.drawItems, in: context, scale: factor)
         }
     }
 
@@ -265,7 +325,7 @@ package enum CompositionRenderer {
         guard composition.canvasRect.contains(point) else { return nil }
         let image = Bitmap.render(size: CGSize(width: 1, height: 1)) { context in
             context.translateBy(x: -point.x.rounded(.down), y: -point.y.rounded(.down))
-            draw(drawnLayers(composition), in: context)
+            draw(composition.drawItems, in: context)
         }
         guard let pixels = Bitmap.pixels(of: image) else { return nil }
         return color(of: pixels, x: 0, y: 0)

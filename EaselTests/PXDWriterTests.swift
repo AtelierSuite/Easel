@@ -515,6 +515,37 @@ struct PXDWriterTests {
         }
     }
 
+    @Test func warpGroupsSurvivePerspectiveCrop() throws {
+        let original = try PXDBuilder.warpedDocument(zipped: true)
+        var composition = try PXDReader.composition(from: original)
+        let quad = [
+            CGPoint(x: 4, y: 2),
+            CGPoint(x: 38, y: 6),
+            CGPoint(x: 36, y: 38),
+            CGPoint(x: 2, y: 34),
+        ]
+        composition.perspectiveCrop(to: quad)
+        #expect(!composition.canvasChange.isAffine)
+        #expect(composition.canvasChange.canMapPoints)
+
+        let written = try PXDWriter.fileWrapper(for: composition, original: original)
+        #expect(try rows(written).map(\.identifier).sorted() == ["INSIDE", "UNDER", "WARP", "WARPMASK"])
+
+        let json = try #require(PXDFormat.Info(values: try info(written, "WARP"))[PXDFormat.Warp.key])
+        let warp = try #require(PXDFormat.Warp(json: json))
+        let expectedBottomLeft = try #require(composition.canvasChange.map(CGPoint(x: 20, y: 30)))
+        #expect(abs(warp.mesh[0].x - expectedBottomLeft.x) < 1e-6)
+        #expect(abs(warp.mesh[0].y - (composition.size.height - expectedBottomLeft.y)) < 1e-6)
+
+        let reread = try PXDReader.composition(from: written)
+        #expect(try layer(reread, "Warped").pixelmator?.standIn != nil)
+        let expected = try #require(Bitmap.pixels(of: CompositionRenderer.render(composition)))
+        let actual = try #require(Bitmap.pixels(of: CompositionRenderer.render(reread)))
+        let midX = Int(composition.size.width * 0.6), midY = Int(composition.size.height * 0.4)
+        let a = expected.color(x: midX, y: midY), b = actual.color(x: midX, y: midY)
+        #expect(abs(a.alpha - b.alpha) < 20 && abs(a.red - b.red) < 20 && abs(a.blue - b.blue) < 20)
+    }
+
     /// A group's mask is kept as it was when the group is written back.
     @Test func groupMasksAreKept() throws {
         let original = try PXDBuilder(canvas: (4, 4), layers: [

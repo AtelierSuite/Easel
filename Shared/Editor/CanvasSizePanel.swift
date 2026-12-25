@@ -228,7 +228,8 @@ struct AnchorPicker: View {
                                 .overlay {
                                     if isSelected {
                                         Image(systemName: "photo")
-                                            .font(.system(size: 14, weight: .semibold))
+                                            .font(.subheadline.weight(.semibold))
+                                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                                             .foregroundStyle(.white)
                                     }
                                 }

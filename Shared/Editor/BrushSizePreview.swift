@@ -23,7 +23,7 @@ struct BrushSizePreview: View {
                 }
 
             Text(verbatim: "\(Int(brush.size.rounded())) px")
-                .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                .font(.subheadline.weight(.semibold).monospacedDigit())
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 .glassEffect(.regular, in: Capsule())

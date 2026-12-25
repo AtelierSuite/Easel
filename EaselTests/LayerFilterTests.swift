@@ -352,17 +352,61 @@ struct ColorFilterTests {
     @Test func selectiveColorChangesOnlyItsRange() {
         var inks = [[Double]](repeating: [0, 0, 0, 0], count: 9)
         inks[0] = [1, 0, 0, 0]
-        // Cyan in the reds takes red out of red, and leaves blue alone.
         let red = LayerFilter.selectiveColor(SIMD3(1, 0, 0), inks: inks, relative: false)
         #expect(red.x < 0.01)
         #expect(LayerFilter.selectiveColor(SIMD3(0, 0, 1), inks: inks, relative: false) == SIMD3(0, 0, 1))
-        // Relative cyan has no ink to add to where there is no cyan.
         #expect(LayerFilter.selectiveColor(SIMD3(1, 0, 0), inks: inks, relative: true).x == 1)
-        // Black in the blacks darkens dark greys, not white.
         var blacks = [[Double]](repeating: [0, 0, 0, 0], count: 9)
         blacks[8] = [0, 0, 0, 0.5]
         #expect(LayerFilter.selectiveColor(SIMD3(repeating: 0.2), inks: blacks, relative: false).x < 0.2)
         #expect(LayerFilter.selectiveColor(SIMD3(repeating: 1), inks: blacks, relative: false).x == 1)
+    }
+
+    @Test func selectiveColorMatchesPhotoshopFormula() {
+        func zeroInks() -> [[Double]] { [[Double]](repeating: [0, 0, 0, 0], count: 9) }
+
+        var absoluteCombined = zeroInks()
+        absoluteCombined[7] = [-0.5, 0, 0, 0.5]
+        let midGrey = LayerFilter.selectiveColor(SIMD3(repeating: 0.5), inks: absoluteCombined, relative: false)
+        #expect(abs(midGrey.x - 0.75) < 1e-9)
+        #expect(abs(midGrey.y - 0.0) < 1e-9)
+        #expect(abs(midGrey.z - 0.0) < 1e-9)
+
+        var relativeOpposite = zeroInks()
+        relativeOpposite[7] = [1.0, 0, 0, -0.5]
+        let darkGrey = LayerFilter.selectiveColor(SIMD3(repeating: 0.2), inks: relativeOpposite, relative: true)
+        #expect(abs(darkGrey.x - 0.2) < 1e-9)
+
+        var relativeNeutral = zeroInks()
+        relativeNeutral[7] = [0.5, -0.5, 0.25, 0]
+        let grey = LayerFilter.selectiveColor(SIMD3(repeating: 0.5), inks: relativeNeutral, relative: true)
+        #expect(abs(grey.x - 0.25) < 1e-9)
+        #expect(abs(grey.y - 0.75) < 1e-9)
+        #expect(abs(grey.z - 0.375) < 1e-9)
+
+        let rangeSamples: [(Int, SIMD3<Double>)] = [
+            (0, SIMD3(1, 0, 0)),
+            (1, SIMD3(1, 1, 0)),
+            (2, SIMD3(0, 1, 0)),
+            (3, SIMD3(0, 1, 1)),
+            (4, SIMD3(0, 0, 1)),
+            (5, SIMD3(1, 0, 1)),
+            (6, SIMD3(0.75, 0.75, 0.75)),
+            (7, SIMD3(0.5, 0.5, 0.5)),
+            (8, SIMD3(0.25, 0.25, 0.25)),
+        ]
+        for (range, sample) in rangeSamples {
+            var inks = zeroInks()
+            inks[range] = [0.2, 0.2, 0.2, 0]
+            let adjusted = LayerFilter.selectiveColor(sample, inks: inks, relative: false)
+            #expect(adjusted != sample)
+        }
+
+        var orangeInks = zeroInks()
+        orangeInks[0] = [0.4, 0, 0, 0]
+        orangeInks[1] = [0.6, 0, 0, 0]
+        let orange = LayerFilter.selectiveColor(SIMD3(1, 0.5, 0), inks: orangeInks, relative: false)
+        #expect(abs(orange.x - 0.5) < 1e-9)
     }
 
     @Test func shadowsHighlightsOpensUpTheShadows() {

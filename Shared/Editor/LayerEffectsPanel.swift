@@ -187,30 +187,35 @@ private struct EffectRow: View {
                     label: "LayerEffects.Opacity", value: binding(\.opacity),
                     valueText: "\(Int((effect.opacity * 100).rounded()))%"
                 )
+                .onEditingChanged { state.isDraggingFilterSlider = $0 }
                 if kind.hasSize {
                     LabeledSlider(
                         label: kind == .stroke ? "LayerEffects.Width" : "LayerEffects.Size",
                         value: binding(\.size), range: 0...maxLength,
                         valueText: "\(Int(effect.size.rounded())) px"
                     )
+                    .onEditingChanged { state.isDraggingFilterSlider = $0 }
                 }
                 if kind.hasDistance {
                     LabeledSlider(
                         label: "LayerEffects.Distance", value: binding(\.distance), range: 0...maxLength,
                         valueText: "\(Int(effect.distance.rounded())) px"
                     )
+                    .onEditingChanged { state.isDraggingFilterSlider = $0 }
                 }
                 if kind.hasAngle {
                     LabeledSlider(
                         label: "LayerFilters.Angle", value: binding(\.angle), range: -180...180,
                         valueText: "\(Int(effect.angle.rounded()))°"
                     )
+                    .onEditingChanged { state.isDraggingFilterSlider = $0 }
                 }
             }
             .disabled(!effect.isEnabled)
             .opacity(effect.isEnabled ? 1 : 0.5)
         }
         .padding(.vertical, 4)
+        .onDisappear { state.isDraggingFilterSlider = false }
     }
 
     /// Which tile the overlay repeats, and how large.

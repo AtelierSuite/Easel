@@ -223,6 +223,49 @@ struct LayerGroupTests {
         #expect(read.groups.map(\.name) == ["Multiplied", "Passing"])
         #expect(read.groups.map(\.blendMode) == [.multiply, nil])
     }
+
+    @Test func groupThumbnailsAndColorSamplingMatchFullRender() throws {
+        let canvas = CGSize(width: 64, height: 64)
+        func solid(_ name: String, _ color: RGBAColor, group: UUID? = nil, blend: LayerBlendMode = .normal) -> Layer {
+            var layer = Layer(name: name, image: LayerImage(TestImages.solid(color, width: 64, height: 64)), canvasSize: canvas)
+            layer.groupID = group
+            layer.blendMode = blend
+            return layer
+        }
+        var masked = LayerGroup(name: "Masked", opacity: 0.6, blendMode: .multiply)
+        masked.mask = GroupMask(
+            image: LayerImage(TestImages.solid(.white, width: 32, height: 64)),
+            transform: LayerTransform(position: CGPoint(x: 16, y: 32))
+        )
+        let faded = LayerGroup(name: "Faded", opacity: 0.5)
+        let composition = Composition(size: canvas, layers: [
+            solid("Base", RGBAColor(red: 0.9, green: 0.8, blue: 0.6)),
+            solid("Blue", RGBAColor(red: 0.2, green: 0.4, blue: 1), group: masked.id),
+            solid("Green", RGBAColor(red: 0, green: 0.8, blue: 0.2), group: faded.id, blend: .screen),
+        ], groups: [masked, faded])
+
+        let full = CompositionRenderer.render(composition)
+        let thumb = CompositionRenderer.thumbnail(composition, maxPixelSize: 16)
+        #expect(thumb.width == 16 && thumb.height == 16)
+        for (tx, fx) in [(4, 16), (12, 48)] {
+            let a = TestImages.pixel(thumb, x: tx, y: 8)
+            let b = TestImages.pixel(full, x: fx, y: 32)
+            #expect(abs(a.red - b.red) <= 2)
+            #expect(abs(a.green - b.green) <= 2)
+            #expect(abs(a.blue - b.blue) <= 2)
+            #expect(abs(a.alpha - b.alpha) <= 2)
+        }
+
+        let sampler = ColorSampler(composition)
+        for point in [CGPoint(x: 8, y: 12), CGPoint(x: 48, y: 40)] {
+            let sampled = try #require(CompositionRenderer.color(at: point, in: composition))
+            let expected = try #require(sampler.color(at: point))
+            #expect(abs(sampled.red - expected.red) < 0.01)
+            #expect(abs(sampled.green - expected.green) < 0.01)
+            #expect(abs(sampled.blue - expected.blue) < 0.01)
+            #expect(abs(sampled.alpha - expected.alpha) < 0.01)
+        }
+    }
 }
 
 @MainActor
@@ -323,13 +366,14 @@ struct GroupCommandTests {
         #expect(group(layers[0]) == groupID)
     }
 
-    @Test func mergingAGroupLeavesOneLayer() throws {
+    @Test func mergingAGroupLeavesOneLayer() async throws {
         let state = editor()
         state.addEmptyLayer()
         state.groupActiveLayer()
         let groupID = try #require(state.activeGroupID)
         state.moveLayer(state.composition.layers[0].id, toGroup: groupID)
         state.mergeGroup(groupID)
+        for _ in 0..<100 where state.isBusy { try await Task.sleep(for: .milliseconds(20)) }
         #expect(state.composition.layers.count == 1)
         #expect(state.composition.groups.isEmpty)
     }

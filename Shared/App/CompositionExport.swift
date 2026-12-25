@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 /// once a destination is picked.
 struct CompositionExport: Transferable, Sendable {
     enum Format: String, CaseIterable, Identifiable, Sendable {
-        case png, jpeg, heic, psd, svg, pdf, easel, assets
+        case png, jpeg, heic, tiff, webp, psd, psb, svg, pdf, easel, assets
 
         var id: String { rawValue }
 
@@ -17,7 +17,10 @@ struct CompositionExport: Transferable, Sendable {
             case .png: return .png
             case .jpeg: return .jpeg
             case .heic: return .heic
+            case .tiff: return .tiff
+            case .webp: return .webP
             case .psd: return .photoshopImage
+            case .psb: return .photoshopLargeImage
             case .svg: return .svg
             case .pdf: return .pdf
             case .assets: return .zip
@@ -30,7 +33,10 @@ struct CompositionExport: Transferable, Sendable {
             case .png: return "png"
             case .jpeg: return "jpg"
             case .heic: return "heic"
+            case .tiff: return "tiff"
+            case .webp: return "webp"
             case .psd: return "psd"
+            case .psb: return "psb"
             case .svg: return "svg"
             case .pdf: return "pdf"
             case .assets: return "zip"
@@ -43,7 +49,10 @@ struct CompositionExport: Transferable, Sendable {
             case .png: return "Export.PNG"
             case .jpeg: return "Export.JPEG"
             case .heic: return "Export.HEIC"
+            case .tiff: return "Export.TIFF"
+            case .webp: return "Export.WebP"
             case .psd: return "Export.PSD"
+            case .psb: return "Export.PSB"
             case .svg: return "Export.SVG"
             case .pdf: return "Export.PDF"
             case .assets: return "Export.Assets"
@@ -57,10 +66,23 @@ struct CompositionExport: Transferable, Sendable {
     var format: Format
 
     static var transferRepresentation: some TransferRepresentation {
+        imageRepresentations
+        documentRepresentations
+    }
+
+    @TransferRepresentationBuilder<CompositionExport>
+    private static var imageRepresentations: some TransferRepresentation<CompositionExport> {
         representation(for: .png)
         representation(for: .jpeg)
         representation(for: .heic)
+        representation(for: .tiff)
+        representation(for: .webp)
+    }
+
+    @TransferRepresentationBuilder<CompositionExport>
+    private static var documentRepresentations: some TransferRepresentation<CompositionExport> {
         representation(for: .psd)
+        representation(for: .psb)
         representation(for: .svg)
         representation(for: .pdf)
         representation(for: .easel)
@@ -93,6 +115,8 @@ struct CompositionExport: Transferable, Sendable {
             try CompositionArchive.fileWrapper(for: composition).write(to: url, options: .atomic, originalContentsURL: nil)
         } else if format == .psd {
             try PSDWriter.data(for: composition).write(to: url, options: .atomic)
+        } else if format == .psb {
+            try PSDWriter.data(for: composition, large: true).write(to: url, options: .atomic)
         } else if format == .svg {
             try SVGWriter.data(for: composition).write(to: url, options: .atomic)
         } else if format == .pdf {
@@ -105,7 +129,11 @@ struct CompositionExport: Transferable, Sendable {
 
     /// The name, safe to use as a file's.
     var sanitizedName: String {
-        let cleaned = name.components(separatedBy: CharacterSet(charactersIn: "/:\\?%*|\"<>"))
+        Self.sanitizedFilename(name)
+    }
+
+    static func sanitizedFilename(_ raw: String) -> String {
+        let cleaned = raw.components(separatedBy: CharacterSet(charactersIn: "/:\\?%*|\"<>"))
             .joined(separator: "-")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned.isEmpty ? String(localized: "Export.DefaultName") : cleaned
@@ -135,8 +163,51 @@ struct ImageShare: Transferable, Sendable {
             try ImageCodec.encode(CompositionRenderer.render(share.composition), as: .png)
         }
         .suggestedFileName { share in
-            "\(CompositionExport(composition: share.composition, name: share.name, format: .png).sanitizedName).png"
+            "\(CompositionExport.sanitizedFilename(share.name)).png"
         }
+    }
+}
+
+struct PictureDragItem: Transferable, Sendable {
+    var composition: Composition
+    var name: String
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .png) { item in
+            let folder = FileManager.default.temporaryDirectory
+                .appending(path: "Drag-\(UUID().uuidString)", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = folder.appending(path: "\(CompositionExport.sanitizedFilename(item.name)).png")
+            try ImageCodec.encode(CompositionRenderer.render(item.composition), as: .png)
+                .write(to: url, options: .atomic)
+            return SentTransferredFile(url)
+        }
+        .suggestedFileName { "\(CompositionExport.sanitizedFilename($0.name)).png" }
+        DataRepresentation(exportedContentType: .png) { item in
+            try ImageCodec.encode(CompositionRenderer.render(item.composition), as: .png)
+        }
+        .suggestedFileName { "\(CompositionExport.sanitizedFilename($0.name)).png" }
+    }
+}
+
+struct LayerExport: Transferable, Sendable {
+    var layer: Layer
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .png) { export in
+            let folder = FileManager.default.temporaryDirectory
+                .appending(path: "Drag-\(UUID().uuidString)", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = folder.appending(path: "\(CompositionExport.sanitizedFilename(export.layer.name)).png")
+            try ImageCodec.encode(export.layer.renderedImage, as: .png)
+                .write(to: url, options: .atomic)
+            return SentTransferredFile(url)
+        }
+        .suggestedFileName { "\(CompositionExport.sanitizedFilename($0.layer.name)).png" }
+        DataRepresentation(exportedContentType: .png) { export in
+            try ImageCodec.encode(export.layer.renderedImage, as: .png)
+        }
+        .suggestedFileName { "\(CompositionExport.sanitizedFilename($0.layer.name)).png" }
     }
 }
 

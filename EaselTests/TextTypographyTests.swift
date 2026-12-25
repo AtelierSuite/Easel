@@ -1,7 +1,13 @@
 import CoreGraphics
 import Foundation
 import Testing
+#if canImport(UIKit)
 import UIKit
+private typealias PlatformFont = UIFont
+#elseif canImport(AppKit)
+import AppKit
+private typealias PlatformFont = NSFont
+#endif
 @testable import Easel
 @testable import Paintbrush
 
@@ -20,7 +26,7 @@ struct TextTypographyTests {
             $0.setScript("sub")
         }
         let result = TextRenderer.attributedString(for: content)
-        let font = try #require(result.attribute(.font, at: 1, effectiveRange: nil) as? UIFont)
+        let font = try #require(result.attribute(.font, at: 1, effectiveRange: nil) as? PlatformFont)
         #expect(font.familyName == "Georgia")
         #expect(font.pointSize == 26)
         #expect(result.attribute(.baselineOffset, at: 1, effectiveRange: nil) as? Double == -8)
@@ -39,13 +45,17 @@ struct TextTypographyTests {
         content.isBold = false
         #expect(TextRenderer.font(for: content).familyName == "Courier New")
         content.isBold = true
+        #if canImport(UIKit)
         #expect(TextRenderer.font(for: content).fontDescriptor.symbolicTraits.contains(.traitBold))
+        #else
+        #expect(TextRenderer.font(for: content).fontDescriptor.symbolicTraits.contains(.bold))
+        #endif
     }
 
     @Test func aMissingFamilyFallsBackToTheSystemFont() {
         var content = text()
         content.fontName = "No Such Font Family"
-        #expect(TextRenderer.font(for: content).familyName == UIFont.systemFont(ofSize: 40).familyName)
+        #expect(TextRenderer.font(for: content).familyName == PlatformFont.systemFont(ofSize: 40).familyName)
     }
 
     @Test func theFamilyIsSaved() throws {

@@ -1,4 +1,5 @@
 import AppKit
+import os
 import Paintbrush
 import UniformTypeIdentifiers
 
@@ -12,7 +13,11 @@ import UniformTypeIdentifiers
 final class ImageDocument: NSDocument {
     /// The picture as the editor last handed it over.
     var composition: Composition = .blank() {
-        didSet { if !isPublishing { compositionReplaced?(composition) } }
+        didSet {
+            let value = composition
+            snapshot.withLock { $0.composition = value }
+            if !isPublishing { compositionReplaced?(composition) }
+        }
     }
 
     /// Told when the picture changes other than from the editor, such as
@@ -25,10 +30,24 @@ final class ImageDocument: NSDocument {
     private var saved: Composition?
     private var autosaved: Composition?
     private var saving: Composition?
-    /// The file as last read or written: Pixelmator Pro documents are saved
-    /// by patching it, and a file that has to be copied first is written
-    /// back exactly as it was.
-    private var fileContents: FileWrapper?
+    private struct FileBox: @unchecked Sendable {
+        var value: FileWrapper?
+    }
+
+    private struct Snapshot: @unchecked Sendable {
+        var composition: Composition
+        var fileContents: FileWrapper?
+    }
+
+    private let snapshot = OSAllocatedUnfairLock(initialState: Snapshot(composition: .blank(), fileContents: nil))
+
+    private var fileContents: FileWrapper? {
+        get { snapshot.withLock { FileBox(value: $0.fileContents) }.value }
+        set {
+            let box = FileBox(value: newValue)
+            snapshot.withLock { $0.fileContents = box.value }
+        }
+    }
     /// Set while a Save panel offers only an Easel image, for the copy.
     private var isSavingCopy = false
 
@@ -39,6 +58,12 @@ final class ImageDocument: NSDocument {
     }
 
     override class var autosavesInPlace: Bool { true }
+
+    override func canAsynchronouslyWrite(
+        to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType
+    ) -> Bool {
+        true
+    }
 
     override func makeWindowControllers() {
         addWindowController(EditorWindowController(document: self))
@@ -93,6 +118,21 @@ final class ImageDocument: NSDocument {
         return written
     }
 
+    nonisolated override func write(
+        to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
+        originalContentsURL absoluteOriginalContentsURL: URL?
+    ) throws {
+        guard let contentType = UTType(typeName) else { throw CocoaError(.fileWriteUnknown) }
+        let current = snapshot.withLock { $0 }
+        unblockUserInteraction()
+        let written = try EaselDocument(composition: current.composition).written(as: contentType, existing: current.fileContents)
+        try written.write(to: url, options: [], originalContentsURL: absoluteOriginalContentsURL)
+        if saveOperation != .saveToOperation && saveOperation != .autosaveElsewhereOperation {
+            let box = FileBox(value: written)
+            snapshot.withLock { $0.fileContents = box.value }
+        }
+    }
+
     override func writableTypes(for saveOperation: NSDocument.SaveOperationType) -> [String] {
         if isSavingCopy { return [UTType.easelImage.identifier] }
         // A Pixelmator Pro document is written by patching the one it was read from.
@@ -141,6 +181,42 @@ final class ImageDocument: NSDocument {
     /// touch the file that was opened, so the person picks where it goes.
     func convertToEasel() {
         saveCopy { _ in /* The window follows the copy, or stays as it was. */ }
+    }
+
+    // MARK: - Printing
+
+    override func printOperation(withSettings printSettings: [NSPrintInfo.AttributeKey: Any]) throws -> NSPrintOperation {
+        let info = printInfo.copy() as! NSPrintInfo
+        info.dictionary().addEntries(from: printSettings)
+        info.horizontalPagination = .fit
+        info.verticalPagination = .fit
+        info.isHorizontallyCentered = true
+        info.isVerticallyCentered = true
+
+        let rendered = CompositionRenderer.render(composition)
+        let view = PrintableImageView(image: rendered)
+        let operation = NSPrintOperation(view: view, printInfo: info)
+        operation.jobTitle = displayName
+        operation.printPanel.options.insert([.showsPaperSize, .showsOrientation, .showsScaling])
+        return operation
+    }
+}
+
+private final class PrintableImageView: NSView {
+    private let image: CGImage
+
+    init(image: CGImage) {
+        self.image = image
+        super.init(frame: NSRect(x: 0, y: 0, width: image.width, height: image.height))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.interpolationQuality = .high
+        context.draw(image, in: bounds)
     }
 }
 

@@ -21,6 +21,40 @@ final class EditorState {
     var tool: Tool = .brush {
         didSet { toolDidChange(from: oldValue) }
     }
+    private(set) var previousTool: Tool = .brush
+    var isShowingColorPalette = false
+    var isShowingInkAttributes = false
+
+    enum PencilAction: Equatable {
+        case ignore
+        case switchEraser
+        case switchPrevious
+        case showColorPalette
+        case showInkAttributes
+        case showContextualPalette
+    }
+
+    func performPencilAction(_ action: PencilAction) {
+        switch action {
+        case .ignore:
+            break
+        case .switchEraser:
+            tool = tool == .eraser ? (previousTool == .eraser ? .brush : previousTool) : .eraser
+        case .switchPrevious:
+            tool = previousTool
+        case .showColorPalette:
+            isShowingColorPalette.toggle()
+        case .showInkAttributes:
+            if !tool.usesStrokes && tool != .liquify { tool = .brush }
+            isShowingInkAttributes.toggle()
+        case .showContextualPalette:
+            if tool == .eraser {
+                isShowingInkAttributes.toggle()
+            } else {
+                isShowingColorPalette.toggle()
+            }
+        }
+    }
     /// The tool in hand before a tablet pen was turned over to its eraser end.
     @ObservationIgnored private var toolBeforeEraserTip: Tool?
 
@@ -62,7 +96,14 @@ final class EditorState {
         }
     }
     /// A group picked in the Layers panel, which the Move tool moves whole.
-    var activeGroupID: UUID?
+    var activeGroupID: UUID? {
+        didSet {
+            if activeGroupID != oldValue {
+                isEditingMask = false
+                isEditingFilterMask = false
+            }
+        }
+    }
     /// Whether painting goes into the active layer's mask rather than its
     /// pixels: the brush hides, the eraser reveals.
     var isEditingMask = false {
@@ -169,6 +210,9 @@ final class EditorState {
     @ObservationIgnored private var edgeMapSource: Composition?
     /// The picture drawn out for the eyedropper, let go when it lifts.
     @ObservationIgnored private var colorSampler: ColorSampler?
+    @ObservationIgnored private var colorSamplerSource: Composition?
+    @ObservationIgnored private var pendingSamplePoint: CGPoint?
+    @ObservationIgnored private var isSamplingColor = false
     var cropAspect: CropAspect = .free {
         didSet { constrainCropRect() }
     }
@@ -185,10 +229,23 @@ final class EditorState {
         didSet {
             if recordingLayer != nil { actionDraft.recordSelection(from: oldValue, to: selection, canvas: composition.size) }
             if selection == nil, selectionEditDraft != nil { closeSelectionEditDraft() }
+            if oldValue != selection, !isSuppressingSelectionHistory, unsaved == nil {
+                selectionEdited(oldValue, selection)
+            }
         }
     }
 
+    @ObservationIgnored var selectionEdited: (_ old: Selection?, _ new: Selection?) -> Void = { _, _ in }
+    @ObservationIgnored private var isSuppressingSelectionHistory = false
     @ObservationIgnored var actionSelectionChanged: (Selection?, Selection?) -> Void = { _, _ in }
+
+    func restoreSelection(_ selection: Selection?) {
+        isSuppressingSelectionHistory = true
+        defer { isSuppressingSelectionHistory = false }
+        self.selection = selection
+        selectionTransform = nil
+        selectionOutlinePreview = nil
+    }
 
     func playAction(on id: Layer.ID, batch: Bool) {
         guard let action = composition.recordedAction, recordingLayer == nil else { return }
@@ -207,6 +264,15 @@ final class EditorState {
     }
     /// A stroke still under the finger.
     var activeStroke: Stroke?
+    var predictedStrokePoints: [StrokePoint] = []
+    @ObservationIgnored private var estimatedPointIndices: [Int: Int] = [:]
+
+    struct EstimatedStrokeUpdate {
+        var index: Int
+        var pressure: Double
+        var azimuth: Double?
+        var altitude: Double?
+    }
     /// Strokes lifted but not yet painted into their layer, drawn over it
     /// in the meantime so nothing flickers.
     var pendingStrokes: [PendingStroke] = []
@@ -370,18 +436,15 @@ final class EditorState {
     /// The adjustment or filter preview being worked out, which a newer one
     /// replaces.
     @ObservationIgnored var previewTask: Task<Void, Never>?
+    var isDraggingFilterSlider = false
     /// For each layer with filters, its newest filtered pixels and what they
     /// were worked out from. Kept on screen while newer ones are worked out,
     /// and observed, so the canvas redraws as each arrives.
     private var filteredDisplay: [Layer.ID: (key: FilterCache.Key, image: CGImage)] = [:]
-    /// The filtering each layer is waiting for. Only the newest is kept: a
-    /// slider being dragged asks far faster than filters can run.
-    @ObservationIgnored private var wantedFilters: [Layer.ID: (key: FilterCache.Key, source: LayerImage, filterMask: LayerMask?)] = [:]
-    @ObservationIgnored private var filteringLayers: Set<Layer.ID> = []
+    @ObservationIgnored private var filterTasks: [Layer.ID: (key: FilterCache.Key, task: Task<Void, Never>)] = [:]
     /// The same for layers with effects.
     private var styledDisplay: [Layer.ID: (key: StyleCache.Key, styled: StyledLayer)] = [:]
-    @ObservationIgnored private var wantedStyles: [Layer.ID: (key: StyleCache.Key, layer: Layer)] = [:]
-    @ObservationIgnored private var stylingLayers: Set<Layer.ID> = []
+    @ObservationIgnored private var styleTasks: [Layer.ID: (key: StyleCache.Key, task: Task<Void, Never>)] = [:]
 
     struct PendingStroke: Identifiable {
         let id = UUID()
@@ -391,6 +454,8 @@ final class EditorState {
         var isMask = false
         /// Painted into the layer's filter mask.
         var isFilterMask = false
+        /// Painted into a group's mask (layerID holds the group's id).
+        var isGroupMask = false
         /// Painted in already, and kept only until the layer's filters or
         /// effects are worked out again with it.
         var hasLanded = false
@@ -551,7 +616,9 @@ final class EditorState {
         replaced = nil
         canvasSelections = []
         self.composition = composition
+        isSuppressingSelectionHistory = true
         selection = nil
+        isSuppressingSelectionHistory = false
         showRestored(composition)
     }
 
@@ -565,10 +632,14 @@ final class EditorState {
     private func keepHeldEdits() {
         guard let unsaved else { return }
         self.unsaved = nil
-        guard composition != unsaved.composition else { return }
-        recentlyPublished.append(composition)
-        publish(composition)
-        edited(unsaved.composition, composition)
+        if composition != unsaved.composition {
+            recentlyPublished.append(composition)
+            publish(composition)
+            edited(unsaved.composition, composition)
+        }
+        if selection != unsaved.selection {
+            selectionEdited(unsaved.selection, selection)
+        }
     }
 
     private func dropHeldEdits() {
@@ -576,7 +647,9 @@ final class EditorState {
         self.unsaved = nil
         replaced = nil
         composition = unsaved.composition
+        isSuppressingSelectionHistory = true
         selection = unsaved.selection
+        isSuppressingSelectionHistory = false
         activeLayerID = unsaved.activeLayerID
         activeGroupID = unsaved.activeGroupID
         showRestored(unsaved.composition)
@@ -639,12 +712,17 @@ final class EditorState {
     /// Longest side of the copy a filtered layer is shown from: plenty for a
     /// screen, and small enough for filters to follow a slider.
     nonisolated static let filterDisplaySize = 3000
+    nonisolated static let filterDragPreviewSize = 800
+
+    var currentFilterDisplaySize: Int {
+        isDraggingFilterSlider ? Self.filterDragPreviewSize : Self.filterDisplaySize
+    }
 
     /// What to show for a layer: its own pixels, or — when it has filters —
     /// the newest filtered copy ready, asking for a fresher one if needed.
     func displayImage(for layer: Layer) -> CGImage {
         guard layer.hasActiveFilters else { return layer.image.cgImage }
-        let key = FilterCache.Key(layer: layer, maxPixelSize: Self.filterDisplaySize)
+        let key = FilterCache.Key(layer: layer, maxPixelSize: currentFilterDisplaySize)
         let shown = filteredDisplay[layer.id]
         if let shown, shown.key == key { return shown.image }
         requestFiltering(layer.id, key: key, source: layer.image, filterMask: layer.activeFilterMask)
@@ -652,32 +730,34 @@ final class EditorState {
     }
 
     private func requestFiltering(_ layerID: Layer.ID, key: FilterCache.Key, source: LayerImage, filterMask: LayerMask?) {
-        // Asked for during a canvas update: only note it here, and start the
-        // work once the update is over.
-        wantedFilters[layerID] = (key, source, filterMask)
-        guard filteringLayers.insert(layerID).inserted else { return }
-        Task { @MainActor in
-            while let wanted = wantedFilters.removeValue(forKey: layerID) {
-                let image = await Task.detached(priority: .userInitiated) {
-                    FilterCache.shared.image(for: wanted.key, source: wanted.source, filterMask: wanted.filterMask)
-                }.value
-                filteredDisplay[layerID] = (wanted.key, image)
-                dropLandedStrokes()
-            }
-            filteringLayers.remove(layerID)
+        if filterTasks[layerID]?.key == key { return }
+        filterTasks[layerID]?.task.cancel()
+        let task = Task { @MainActor in
+            let image = await FilterCache.shared.render(for: key, source: source, filterMask: filterMask)
+            guard !Task.isCancelled, let image else { return }
+            if filterTasks[layerID]?.key == key { filterTasks[layerID] = nil }
+            filteredDisplay[layerID] = (key, image)
+            dropLandedStrokes()
         }
+        filterTasks[layerID] = (key, task)
     }
 
     /// Lets go of the filtered and styled copies of layers that are gone or
     /// no longer have filters or effects.
     private func dropUnusedPreviews() {
-        guard !filteredDisplay.isEmpty || !styledDisplay.isEmpty else { return }
+        guard !filteredDisplay.isEmpty || !styledDisplay.isEmpty || !filterTasks.isEmpty || !styleTasks.isEmpty else { return }
         let layers = Dictionary(composition.layers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for id in filteredDisplay.keys where layers[id]?.hasActiveFilters != true {
             filteredDisplay[id] = nil
         }
+        for id in filterTasks.keys where layers[id]?.hasActiveFilters != true {
+            filterTasks.removeValue(forKey: id)?.task.cancel()
+        }
         for id in styledDisplay.keys where layers[id]?.isStyled != true {
             styledDisplay[id] = nil
+        }
+        for id in styleTasks.keys where layers[id]?.isStyled != true {
+            styleTasks.removeValue(forKey: id)?.task.cancel()
         }
     }
 
@@ -686,21 +766,20 @@ final class EditorState {
     /// without effects, or before the first copy is ready.
     func styledDisplay(for layer: Layer) -> StyledLayer? {
         guard layer.isStyled else { return nil }
-        let key = StyleCache.Key(layer: layer, maxPixelSize: Self.filterDisplaySize)
+        let key = StyleCache.Key(layer: layer, maxPixelSize: currentFilterDisplaySize)
         let shown = styledDisplay[layer.id]
         if let shown, shown.key == key { return shown.styled }
-        wantedStyles[layer.id] = (key, layer)
-        if stylingLayers.insert(layer.id).inserted {
-            Task { @MainActor in
-                while let wanted = wantedStyles.removeValue(forKey: layer.id) {
-                    let styled = await Task.detached(priority: .userInitiated) {
-                        StyleCache.shared.styled(for: wanted.key, layer: wanted.layer)
-                    }.value
-                    styledDisplay[layer.id] = (wanted.key, styled)
-                    dropLandedStrokes()
-                }
-                stylingLayers.remove(layer.id)
+        if styleTasks[layer.id]?.key != key {
+            styleTasks[layer.id]?.task.cancel()
+            let layerID = layer.id
+            let task = Task { @MainActor in
+                let styled = await StyleCache.shared.render(for: key, layer: layer)
+                guard !Task.isCancelled, let styled else { return }
+                if styleTasks[layerID]?.key == key { styleTasks[layerID] = nil }
+                styledDisplay[layerID] = (key, styled)
+                dropLandedStrokes()
             }
+            styleTasks[layerID] = (key, task)
         }
         return shown?.styled
     }
@@ -813,8 +892,11 @@ final class EditorState {
     private func toolDidChange(from old: Tool) {
         shapeBuilder = nil
         guard tool != old else { return }
+        previousTool = old
         penPath = nil
         activeStroke = nil
+        predictedStrokePoints = []
+        estimatedPointIndices.removeAll()
         smudge = nil
         draftShape = nil
         draftSelection = nil
@@ -910,6 +992,14 @@ final class EditorState {
     /// in hand, or, not `byTool`, by a command such as Fill that changes its
     /// pixels whatever the tool.
     func paintingBlocker(byTool: Bool = true) -> String? {
+        if editsGroupMask, let group = activeGroup {
+            if composition.isLocked(group) { return String(localized: "Error.LayerLocked") }
+            if ![Tool.brush, .eraser, .gradient].contains(tool) {
+                return String(localized: "Error.MaskTool")
+            }
+            if !composition.isVisible(group) { return String(localized: "Error.LayerHidden") }
+            return nil
+        }
         guard let layer = activeLayer else { return String(localized: "Error.NoLayer") }
         if composition.isLocked(layer) { return String(localized: "Error.LayerLocked") }
         if editsAnyMask, ![Tool.brush, .eraser, .gradient].contains(tool) {
@@ -925,16 +1015,25 @@ final class EditorState {
         return nil
     }
 
+    var activeGroup: LayerGroup? {
+        activeGroupID.flatMap { composition.group($0) }
+    }
+
+    var editsGroupMask: Bool {
+        !editsFilterMask && isEditingMask && activeGroup?.mask != nil
+    }
+
     /// Whether painting goes into a mask right now.
     /// An adjustment layer has nothing else to paint on.
     var editsMask: Bool {
-        !editsFilterMask && (isEditingMask || activeLayer?.isAdjustment == true) && activeLayer?.mask != nil
+        !editsFilterMask && activeGroupID == nil
+            && (isEditingMask || activeLayer?.isAdjustment == true) && activeLayer?.mask != nil
     }
 
     /// Whether painting goes into the active layer's filter mask right now.
-    var editsFilterMask: Bool { isEditingFilterMask && activeLayer?.filterMask != nil }
+    var editsFilterMask: Bool { activeGroupID == nil && isEditingFilterMask && activeLayer?.filterMask != nil }
 
-    var editsAnyMask: Bool { editsMask || editsFilterMask }
+    var editsAnyMask: Bool { editsGroupMask || editsMask || editsFilterMask }
 
     /// Selection outline for clipping, in canvas pixels.
     var selectionPath: CGPath? {
@@ -946,8 +1045,10 @@ final class EditorState {
     /// A finger or pencil came down on the canvas.
     func toolBegan(
         at point: CGPoint, pressure: Double, azimuth: Double? = nil, altitude: Double? = nil, time: TimeInterval? = nil,
-        modifiers: EventModifiers = []
+        modifiers: EventModifiers = [], estimationIndex: Int? = nil
     ) {
+        predictedStrokePoints = []
+        estimatedPointIndices.removeAll()
         if selectionEditDraft?.refining == true {
             edgeStroke = composition.canvasRect.contains(point) ? [point] : []
             return
@@ -987,6 +1088,7 @@ final class EditorState {
                     points: [StrokePoint(location: point, pressure: pressure, azimuth: azimuth, altitude: altitude, time: time)],
                     settings: settings, kind: tool == .brush ? .erase : .paint, clip: selection
                 )
+                if let estimationIndex { estimatedPointIndices[estimationIndex] = 0 }
                 return
             }
             if tool == .censor || tool == .clone || tool == .tone { prepareRetouchEffect() }
@@ -994,6 +1096,7 @@ final class EditorState {
                 points: [StrokePoint(location: point, pressure: pressure, azimuth: azimuth, altitude: altitude, time: time)],
                 settings: currentBrush, kind: strokeKind, clip: selection
             )
+            if let estimationIndex { estimatedPointIndices[estimationIndex] = 0 }
             if tool == .brush, currentBrush.tip == .oil, let layerID = activeLayerID {
                 // Oil paint mixes with the layer as it is once the strokes
                 // before it are painted in, read off the main thread.
@@ -1060,13 +1163,15 @@ final class EditorState {
                 beginCropDrag(at: point)
             }
         case .eyedropper:
+            isSamplingColor = true
             sampleColor(at: point)
         case .fill, .text:
             break
         }
     }
 
-    func toolMoved(to points: [StrokePoint]) {
+    func toolMoved(to points: [StrokePoint], estimationIndices: [Int?] = []) {
+        predictedStrokePoints = []
         if selectionEditDraft?.refining == true {
             if !edgeStroke.isEmpty {
                 let rect = composition.canvasRect
@@ -1081,15 +1186,20 @@ final class EditorState {
         }
         switch tool {
         case .brush, .eraser, .censor, .tone, .heal, .clone:
-            guard let edge = dockedEdge else {
+            let startIndex = activeStroke?.points.count ?? 0
+            if let edge = dockedEdge {
+                activeStroke?.points.append(contentsOf: points.map { point in
+                    var docked = point
+                    docked.location = edge.project(point.location)
+                    return docked
+                })
+            } else {
                 activeStroke?.points.append(contentsOf: points)
-                return
             }
-            activeStroke?.points.append(contentsOf: points.map { point in
-                var docked = point
-                docked.location = edge.project(point.location)
-                return docked
-            })
+            for (offset, estimationIndex) in estimationIndices.enumerated() {
+                if let estimationIndex { estimatedPointIndices[estimationIndex] = startIndex + offset }
+            }
+            return
         case .liquify:
             continueSmudge(to: points.map(\.location))
         case .move:
@@ -1185,8 +1295,37 @@ final class EditorState {
         }
     }
 
+    func toolPredicted(_ points: [StrokePoint]) {
+        guard activeStroke != nil, tool.usesStrokes else {
+            predictedStrokePoints = []
+            return
+        }
+        if let edge = dockedEdge {
+            predictedStrokePoints = points.map { point in
+                var docked = point
+                docked.location = edge.project(point.location)
+                return docked
+            }
+        } else {
+            predictedStrokePoints = points
+        }
+    }
+
+    func updateEstimatedStrokePoints(_ updates: [EstimatedStrokeUpdate]) {
+        guard activeStroke != nil else { return }
+        for update in updates {
+            guard let pointIndex = estimatedPointIndices[update.index],
+                  activeStroke?.points.indices.contains(pointIndex) == true else { continue }
+            activeStroke?.points[pointIndex].pressure = update.pressure
+            activeStroke?.points[pointIndex].azimuth = update.azimuth
+            activeStroke?.points[pointIndex].altitude = update.altitude
+        }
+    }
+
     /// The finger lifted. `isTap` when it barely moved.
     func toolEnded(isTap: Bool, at point: CGPoint) {
+        predictedStrokePoints = []
+        estimatedPointIndices.removeAll()
         if selectionEditDraft?.refining == true {
             if !edgeStroke.isEmpty, composition.canvasRect.contains(point) { edgeStroke.append(point) }
             finishEdgeStroke()
@@ -1217,15 +1356,19 @@ final class EditorState {
                 pickCloneSource(at: point)
                 return
             }
-            guard let stroke = activeStroke, let layerID = activeLayerID else { return }
+            guard let stroke = activeStroke else { return }
             activeStroke = nil
             if case .clone(let offset) = stroke.kind, let last = stroke.points.last?.location {
                 cloneSource = CGPoint(x: last.x + offset.dx, y: last.y + offset.dy)
             }
-            if editsAnyMask {
-                commitMask(stroke, to: layerID, filters: editsFilterMask)
-            } else {
-                commit(stroke, to: layerID)
+            if editsGroupMask, let groupID = activeGroupID {
+                commitGroupMask(stroke, to: groupID)
+            } else if let layerID = activeLayerID {
+                if editsAnyMask {
+                    commitMask(stroke, to: layerID, filters: editsFilterMask)
+                } else {
+                    commit(stroke, to: layerID)
+                }
             }
         case .move:
             if let guide = draggedGuide {
@@ -1301,7 +1444,12 @@ final class EditorState {
             guard isTap else { return }
             placeText(at: point)
         case .eyedropper:
-            colorSampler = nil
+            isSamplingColor = false
+            if colorSampler != nil {
+                colorSampler = nil
+                colorSamplerSource = nil
+                pendingSamplePoint = nil
+            }
         }
     }
 
@@ -1310,7 +1458,12 @@ final class EditorState {
     func toolCancelled() {
         edgeStroke = []
         activeStroke = nil
+        predictedStrokePoints = []
+        estimatedPointIndices.removeAll()
+        isSamplingColor = false
         colorSampler = nil
+        colorSamplerSource = nil
+        pendingSamplePoint = nil
         dockedEdge = nil
         smudge = nil
         draftSelection = nil
@@ -1383,12 +1536,28 @@ final class EditorState {
     // MARK: - Simple tool actions
 
     func sampleColor(at point: CGPoint) {
-        // Drawn out once and kept while the picture stays the same, so a
-        // drag samples without drawing every layer again.
         let composition = read()
-        if colorSampler?.composition != composition { colorSampler = ColorSampler(composition) }
-        guard let sampled = colorSampler?.color(at: point) else { return }
-        color = sampled
+        if let sampler = colorSampler, sampler.composition == composition {
+            if let sampled = sampler.color(at: point) { color = sampled }
+            return
+        }
+        pendingSamplePoint = point
+        guard colorSamplerSource != composition else { return }
+        colorSamplerSource = composition
+        colorSampler = nil
+        Task { @MainActor [weak self] in
+            let sampler = await Task.detached(priority: .userInitiated) { ColorSampler(composition) }.value
+            guard let self, self.colorSamplerSource == composition else { return }
+            self.colorSampler = sampler
+            if let pending = self.pendingSamplePoint, let sampled = sampler.color(at: pending) {
+                self.color = sampled
+            }
+            self.pendingSamplePoint = nil
+            if !self.isSamplingColor {
+                self.colorSampler = nil
+                self.colorSamplerSource = nil
+            }
+        }
     }
 
     /// Picks the topmost visible layer under the point, the way tapping an
@@ -1728,6 +1897,52 @@ final class EditorState {
         }
     }
 
+    func editGroupMask(
+        of groupID: UUID, hides: Bool, finally: @escaping @MainActor () -> Void = {},
+        coverage: @escaping @Sendable (CGSize) -> CGImage?
+    ) {
+        let previous = queue
+        runningJobs += 1
+        queue = Task { @MainActor in
+            await previous?.value
+            let composition = read()
+            if let group = composition.group(groupID), let mask = group.mask {
+                let size = composition.size
+                let result = await Task.detached(priority: .userInitiated) { () -> GroupMask? in
+                    guard let painted = coverage(size) else { return nil }
+                    return Painter.apply(coverage: painted, toMask: mask, canvasSize: size, hides: hides)
+                }.value
+                if let result {
+                    updateGroup(groupID) { group in
+                        guard group.mask != nil else { return }
+                        group.mask = result
+                    }
+                }
+            }
+            finally()
+            runningJobs -= 1
+        }
+    }
+
+    private func commitGroupMask(_ stroke: Stroke, to groupID: UUID) {
+        let strokes = mirrored(stroke)
+        let pending = strokes.map { PendingStroke(layerID: groupID, stroke: $0, isGroupMask: true) }
+        pendingStrokes.append(contentsOf: pending)
+        let ids = Set(pending.map(\.id))
+        let hides = stroke.kind == .erase
+        editGroupMask(of: groupID, hides: hides, finally: { [weak self] in
+            self?.strokesLanded(ids)
+        }) { size in
+            Bitmap.render(size: size) { context in
+                for var stroke in strokes {
+                    stroke.kind = .paint
+                    stroke.settings.color = .white
+                    stroke.paint(in: context, canvasSize: size)
+                }
+            }
+        }
+    }
+
     private func commit(_ stroke: Stroke, to layerID: Layer.ID) {
         if actionDraft.tracks(layerID, root: recordingLayer), let pass = RecordedStroke(mirrored(stroke), canvas: composition.size) {
             actionDraft.record(pass, on: layerID)
@@ -1793,6 +2008,18 @@ final class EditorState {
     }
 
     private func applyGradient(from start: CGPoint, to end: CGPoint) {
+        if editsGroupMask, let groupID = activeGroupID {
+            let gradient = PaintGradient.fading(.white, kind: gradientKind)
+            let opacity = gradientOpacity
+            let selection = selection
+            editGroupMask(of: groupID, hides: true) { size in
+                Painter.gradient(
+                    gradient, from: start, to: end, opacity: opacity, clip: selection,
+                    onto: Bitmap.solid(size: size, color: .clear)
+                )
+            }
+            return
+        }
         guard let layerID = activeLayerID else { return }
         // On a mask, a gradient fades the layer out from where it starts.
         let onMask = editsAnyMask

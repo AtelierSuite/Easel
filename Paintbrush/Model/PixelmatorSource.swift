@@ -24,5 +24,6 @@ package struct PixelmatorSource: Equatable, Sendable {
     package struct StandIn: Equatable, Sendable {
         package var transform: LayerTransform
         package var isMaskEnabled: Bool?
+        package var baseline: CanvasChange?
     }
 }

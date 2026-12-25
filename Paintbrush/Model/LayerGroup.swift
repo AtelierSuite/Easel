@@ -87,6 +87,44 @@ package struct GroupMask: Equatable, Sendable {
             Bitmap.draw(image.cgImage, in: CGRect(origin: .zero, size: image.size), context: context)
         }
     }
+
+    package static func revealingAll(canvasSize: CGSize) -> GroupMask {
+        GroupMask(
+            image: LayerImage(Bitmap.solid(size: canvasSize, color: .white)),
+            transform: LayerTransform(position: CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2))
+        )
+    }
+
+    package static func hidingAll(canvasSize: CGSize) -> GroupMask {
+        GroupMask(
+            image: LayerImage(Bitmap.solid(size: canvasSize, color: .clear)),
+            transform: LayerTransform(position: CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2))
+        )
+    }
+
+    package static func revealing(_ selection: Selection, canvasSize: CGSize) -> GroupMask {
+        let image = Bitmap.render(size: canvasSize) { context in
+            selection.clip(context, canvasSize: canvasSize)
+            context.setFillColor(RGBAColor.white.cgColor)
+            context.fill(CGRect(origin: .zero, size: canvasSize))
+        }
+        return GroupMask(
+            image: LayerImage(image),
+            transform: LayerTransform(position: CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2))
+        )
+    }
+
+    package func inverted(canvasSize: CGSize) -> GroupMask {
+        let centered = LayerTransform(position: CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2))
+        let aligned = image.size == canvasSize && transform == centered
+        let source = aligned ? image : LayerImage(canvasImage(size: canvasSize))
+        let inverted = LayerMask(image: source, isEnabled: isEnabled).inverted()
+        return GroupMask(image: inverted.image, transform: centered, isEnabled: isEnabled)
+    }
+
+    package func preview(maxPixelSize: Int = 160) -> CGImage {
+        LayerMask(image: image, isEnabled: isEnabled).preview(maxPixelSize: maxPixelSize)
+    }
 }
 
 /// One thing in the stack as it is drawn: a layer, or a group whose layers
@@ -203,6 +241,14 @@ extension Composition {
     /// Whether a layer or any group it is in is locked.
     package func isLocked(_ layer: Layer) -> Bool {
         layer.isLocked || ancestors(of: layer.groupID).contains(where: \.isLocked)
+    }
+
+    package func isLocked(_ group: LayerGroup) -> Bool {
+        group.isLocked || ancestors(of: group.parentID).contains(where: \.isLocked)
+    }
+
+    package func isVisible(_ group: LayerGroup) -> Bool {
+        group.isVisible && !ancestors(of: group.parentID).contains(where: { !$0.isVisible })
     }
 
     /// The layers in a group and in the groups inside it.

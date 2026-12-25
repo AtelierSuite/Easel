@@ -1,6 +1,39 @@
 import CoreGraphics
 import CoreImage
 import Foundation
+import Synchronization
+
+package final class FilterCancellation: Sendable {
+    @TaskLocal package static var current: FilterCancellation?
+    private let cancelled = Atomic<Bool>(false)
+
+    package init() {}
+
+    package var isCancelled: Bool {
+        cancelled.load(ordering: .relaxed)
+    }
+
+    package func cancel() {
+        cancelled.store(true, ordering: .relaxed)
+    }
+
+    package static var isCancelled: Bool {
+        Task.isCancelled || (current?.isCancelled ?? false)
+    }
+
+    @concurrent package static func run<T: Sendable>(_ operation: @Sendable () -> T) async -> T? {
+        let token = FilterCancellation()
+        return await withTaskCancellationHandler {
+            $current.withValue(token) {
+                guard !token.isCancelled, !Task.isCancelled else { return nil }
+                let result = operation()
+                return token.isCancelled || Task.isCancelled ? nil : result
+            }
+        } onCancel: {
+            token.cancel()
+        }
+    }
+}
 
 /// Filters worked out pixel by pixel on the processor, for those Core Image
 /// has nothing like or cannot do exactly: Photoshop's adjustments and
@@ -59,6 +92,7 @@ package enum PixelFilters {
 
     /// `input` as pixels, `body` run over them, and the result back.
     package static func process(_ input: CIImage, _ body: (inout Pixels) -> Void) -> CIImage {
+        guard !FilterCancellation.isCancelled else { return input }
         let extent = input.extent.integral
         let width = Int(extent.width), height = Int(extent.height)
         guard width > 0, height > 0, width * height < maximumPixels else { return input }
@@ -66,6 +100,7 @@ package enum PixelFilters {
         ImageProcessing.context.render(
             input, toBitmap: &bytes, rowBytes: width * 4, bounds: extent, format: .RGBA8, colorSpace: colorSpace
         )
+        guard !FilterCancellation.isCancelled else { return input }
         // Core Image gives premultiplied colour; the filters work on colour
         // as it is.
         for index in stride(from: 0, to: bytes.count, by: 4) {
@@ -77,6 +112,7 @@ package enum PixelFilters {
         }
         var pixels = Pixels(width: width, height: height, bytes: bytes)
         body(&pixels)
+        guard !FilterCancellation.isCancelled else { return input }
         for index in stride(from: 0, to: pixels.bytes.count, by: 4) {
             let alpha = Int(pixels.bytes[index + 3])
             guard alpha < 255 else { continue }
@@ -95,7 +131,9 @@ package enum PixelFilters {
     /// red, green and blue, 0...255.
     package static func map(_ input: CIImage, _ transform: (inout SIMD3<Double>) -> Void) -> CIImage {
         process(input) { pixels in
-            for index in stride(from: 0, to: pixels.bytes.count, by: 4) where pixels.bytes[index + 3] > 0 {
+            for index in stride(from: 0, to: pixels.bytes.count, by: 4) {
+                if index & 0x3FFF == 0, FilterCancellation.isCancelled { return }
+                guard pixels.bytes[index + 3] > 0 else { continue }
                 var color = SIMD3(Double(pixels.bytes[index]), Double(pixels.bytes[index + 1]), Double(pixels.bytes[index + 2]))
                 transform(&color)
                 pixels.bytes[index] = byte(color.x)
@@ -109,7 +147,9 @@ package enum PixelFilters {
     package static func table(_ input: CIImage, _ entry: (Int) -> Double) -> CIImage {
         let table = (0..<256).map { byte(entry($0)) }
         return process(input) { pixels in
-            for index in stride(from: 0, to: pixels.bytes.count, by: 4) where pixels.bytes[index + 3] > 0 {
+            for index in stride(from: 0, to: pixels.bytes.count, by: 4) {
+                if index & 0x3FFF == 0, FilterCancellation.isCancelled { return }
+                guard pixels.bytes[index + 3] > 0 else { continue }
                 for channel in 0..<3 { pixels.bytes[index + channel] = table[Int(pixels.bytes[index + channel])] }
             }
         }

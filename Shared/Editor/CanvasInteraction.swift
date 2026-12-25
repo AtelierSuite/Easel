@@ -15,6 +15,7 @@ struct StrokeSample {
     var time: TimeInterval
     /// The keys held as the stroke began.
     var modifiers: EventModifiers = []
+    var estimationIndex: Int?
 }
 
 #if os(iOS)
@@ -54,30 +55,77 @@ struct CanvasInteraction: UIViewRepresentable {
     /// between them.
     var rulerTurned: (Double, CGPoint) -> Void = { _, _ in /* Optional. */ }
     var rulerResized: (Double) -> Void = { _ in /* Optional. */ }
+    var isTyping = false
+    var pencilOnly = false
+    var predicted: ([StrokeSample]) -> Void = { _ in /* Optional. */ }
+    var estimatedUpdated: ([StrokeSample]) -> Void = { _ in /* Optional. */ }
+    var contextMenu: (() -> UIMenu?)?
+
+    func typing(_ isTyping: Bool) -> Self {
+        var interaction = self
+        interaction.isTyping = isTyping
+        return interaction
+    }
+
+    func pencilOnly(_ isPencilOnly: Bool) -> Self {
+        var interaction = self
+        interaction.pencilOnly = isPencilOnly
+        return interaction
+    }
+
+    func predicted(_ handler: @escaping ([StrokeSample]) -> Void) -> Self {
+        var interaction = self
+        interaction.predicted = handler
+        return interaction
+    }
+
+    func estimatedUpdated(_ handler: @escaping ([StrokeSample]) -> Void) -> Self {
+        var interaction = self
+        interaction.estimatedUpdated = handler
+        return interaction
+    }
+
+    func contextMenu(_ menu: @escaping () -> UIMenu?) -> Self {
+        var interaction = self
+        interaction.contextMenu = menu
+        return interaction
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
+    func makeUIView(context: Context) -> CanvasTouchView {
+        let view = CanvasTouchView()
         view.backgroundColor = .clear
         view.isMultipleTouchEnabled = true
+        view.isTyping = isTyping
         let coordinator = context.coordinator
+        coordinator.canvasView = view
 
         let stroke = StrokeGestureRecognizer(target: coordinator, action: #selector(Coordinator.stroke(_:)))
+        stroke.onEstimatedPropertiesUpdated = { [weak coordinator] samples in
+            coordinator?.estimatedUpdated(samples)
+        }
+        let spacePan = UIPanGestureRecognizer(target: coordinator, action: #selector(Coordinator.pan(_:)))
+        spacePan.minimumNumberOfTouches = 1
+        spacePan.maximumNumberOfTouches = 1
         let pinch = UIPinchGestureRecognizer(target: coordinator, action: #selector(Coordinator.pinch(_:)))
         let pan = UIPanGestureRecognizer(target: coordinator, action: #selector(Coordinator.pan(_:)))
         pan.minimumNumberOfTouches = 2
-        pan.allowedScrollTypesMask = .continuous
+        pan.allowedScrollTypesMask = .all
         let rotation = UIRotationGestureRecognizer(target: coordinator, action: #selector(Coordinator.rotate(_:)))
         let undo = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.undo(_:)))
         undo.numberOfTouchesRequired = 2
         let redo = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.redo(_:)))
         redo.numberOfTouchesRequired = 3
         let hover = UIHoverGestureRecognizer(target: coordinator, action: #selector(Coordinator.hover(_:)))
-        for recognizer in [stroke, pinch, pan, rotation, undo, redo, hover] as [UIGestureRecognizer] {
+        coordinator.strokeRecognizer = stroke
+        coordinator.spacePanRecognizer = spacePan
+        coordinator.panRecognizer = pan
+        for recognizer in [stroke, spacePan, pinch, pan, rotation, undo, redo, hover] as [UIGestureRecognizer] {
             recognizer.delegate = coordinator
             view.addGestureRecognizer(recognizer)
         }
+        view.addInteraction(UIContextMenuInteraction(delegate: coordinator))
 
         let rulerPan = UIPanGestureRecognizer(target: coordinator, action: #selector(Coordinator.rulerPan(_:)))
         rulerPan.maximumNumberOfTouches = 2
@@ -93,15 +141,20 @@ struct CanvasInteraction: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ uiView: UIView, context: Context) {
+    func updateUIView(_ uiView: CanvasTouchView, context: Context) {
         context.coordinator.parent = self
+        uiView.isTyping = isTyping
+        if isTyping { uiView.isSpaceDown = false }
     }
 
     @MainActor
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate, UIContextMenuInteractionDelegate {
         var parent: CanvasInteraction
+        weak var canvasView: CanvasTouchView?
+        weak var strokeRecognizer: StrokeGestureRecognizer?
+        weak var spacePanRecognizer: UIPanGestureRecognizer?
+        weak var panRecognizer: UIPanGestureRecognizer?
         private var lastPinchScale: CGFloat = 1
-        private var lastPanTranslation: CGPoint = .zero
         /// Where the turn was last passed on; nil until the fingers have
         /// turned far enough to mean it, so a pinch doesn't wobble the view.
         private var lastRotation: CGFloat?
@@ -117,27 +170,38 @@ struct CanvasInteraction: UIViewRepresentable {
         @objc func stroke(_ recognizer: StrokeGestureRecognizer) {
             switch recognizer.state {
             case .began:
+                if let view = canvasView, !view.isFirstResponder, !parent.isTyping {
+                    view.becomeFirstResponder()
+                }
                 if let first = recognizer.samples.first {
                     parent.began(first)
                     let rest = Array(recognizer.samples.dropFirst())
                     if !rest.isEmpty { parent.moved(rest) }
                 }
                 recognizer.samples.removeAll()
+                parent.predicted(recognizer.predictedSamples)
             case .changed:
                 parent.moved(recognizer.samples)
                 recognizer.samples.removeAll()
+                parent.predicted(recognizer.predictedSamples)
             case .ended:
                 if !recognizer.samples.isEmpty {
                     parent.moved(recognizer.samples)
                     recognizer.samples.removeAll()
                 }
+                parent.predicted([])
                 parent.ended(recognizer.isTap, recognizer.lastLocation)
             case .cancelled, .failed:
                 recognizer.samples.removeAll()
+                parent.predicted([])
                 parent.cancelled()
             default:
                 break
             }
+        }
+
+        func estimatedUpdated(_ samples: [StrokeSample]) {
+            parent.estimatedUpdated(samples)
         }
 
         @objc func pinch(_ recognizer: UIPinchGestureRecognizer) {
@@ -154,17 +218,15 @@ struct CanvasInteraction: UIViewRepresentable {
         }
 
         @objc func pan(_ recognizer: UIPanGestureRecognizer) {
-            switch recognizer.state {
-            case .began:
-                lastPanTranslation = .zero
-            case .changed:
-                let translation = recognizer.translation(in: recognizer.view)
-                parent.panned(CGSize(
-                    width: translation.x - lastPanTranslation.x, height: translation.y - lastPanTranslation.y
-                ))
-                lastPanTranslation = translation
-            default:
-                break
+            guard recognizer.state == .changed || recognizer.state == .ended else { return }
+            let translation = recognizer.translation(in: recognizer.view)
+            guard translation != .zero else { return }
+            recognizer.setTranslation(.zero, in: recognizer.view)
+            if recognizer === panRecognizer,
+               recognizer.modifierFlags.contains(.command) || recognizer.modifierFlags.contains(.alternate) {
+                parent.zoomed(exp(Double(translation.y) * 0.01), recognizer.location(in: recognizer.view))
+            } else {
+                parent.panned(CGSize(width: translation.x, height: translation.y))
             }
         }
 
@@ -241,14 +303,39 @@ struct CanvasInteraction: UIViewRepresentable {
             parent.redo()
         }
 
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            if gestureRecognizer === spacePanRecognizer {
+                return canvasView?.isSpaceDown == true || parent.pencilOnly
+            }
+            if gestureRecognizer === strokeRecognizer {
+                return canvasView?.isSpaceDown != true
+            }
+            return true
+        }
+
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if canvasView?.isSpaceDown == true {
+                return gestureRecognizer === spacePanRecognizer
+            }
             // A finger on the ruler, or joining one already there, is the
             // ruler's alone.
             let isRulerTouch = touch.type != .pencil && (
                 rulerRecognizers.contains { $0.numberOfTouches > 0 }
                     || parent.rulerContains(touch.location(in: touch.view))
             )
-            return rulerRecognizers.contains(gestureRecognizer) == isRulerTouch
+            if isRulerTouch {
+                return rulerRecognizers.contains(gestureRecognizer)
+            }
+            if rulerRecognizers.contains(gestureRecognizer) {
+                return false
+            }
+            if parent.pencilOnly && touch.type == .direct {
+                return gestureRecognizer !== strokeRecognizer
+            }
+            if gestureRecognizer === spacePanRecognizer {
+                return false
+            }
+            return true
         }
 
         func gestureRecognizer(
@@ -265,6 +352,67 @@ struct CanvasInteraction: UIViewRepresentable {
             // finger redo.
             gestureRecognizer.numberOfTouchesForTap == 2 && other.numberOfTouchesForTap == 3
         }
+
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            configurationForMenuAtLocation location: CGPoint
+        ) -> UIContextMenuConfiguration? {
+            if let view = canvasView,
+               view.gestureRecognizers?.contains(where: { $0.delegate === self && $0.numberOfTouches > 0 }) == true {
+                return nil
+            }
+            guard let menu = parent.contextMenu?() else { return nil }
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
+        }
+    }
+}
+
+final class CanvasTouchView: UIView {
+    var isSpaceDown = false
+    var isTyping = false
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: UIApplication.willResignActiveNotification, object: nil)
+        if window != nil {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(applicationWillResignActive),
+                name: UIApplication.willResignActiveNotification, object: nil
+            )
+            if !isTyping { becomeFirstResponder() }
+        } else {
+            isSpaceDown = false
+        }
+    }
+
+    @objc private func applicationWillResignActive() {
+        isSpaceDown = false
+    }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if !isTyping, presses.contains(where: { $0.key?.keyCode == .keyboardSpacebar }) {
+            isSpaceDown = true
+            return
+        }
+        super.pressesBegan(presses, with: event)
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if presses.contains(where: { $0.key?.keyCode == .keyboardSpacebar }) {
+            isSpaceDown = false
+            return
+        }
+        super.pressesEnded(presses, with: event)
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if presses.contains(where: { $0.key?.keyCode == .keyboardSpacebar }) {
+            isSpaceDown = false
+            return
+        }
+        super.pressesCancelled(presses, with: event)
     }
 }
 
@@ -282,6 +430,8 @@ final class StrokeGestureRecognizer: UIGestureRecognizer {
 
     /// Samples not yet handed on.
     var samples: [Sample] = []
+    var predictedSamples: [Sample] = []
+    var onEstimatedPropertiesUpdated: (([Sample]) -> Void)?
     private(set) var lastLocation: CGPoint = .zero
     /// Whether the touch lifted close to where it landed, soon after.
     private(set) var isTap = false
@@ -309,6 +459,7 @@ final class StrokeGestureRecognizer: UIGestureRecognizer {
         var first = sample(touch)
         first.modifiers = Self.modifiers(event.modifierFlags)
         samples = [first]
+        predictedSamples = []
         state = .began
     }
 
@@ -321,6 +472,7 @@ final class StrokeGestureRecognizer: UIGestureRecognizer {
             lastLocation = location
             samples.append(sample(item))
         }
+        predictedSamples = (event.predictedTouches(for: touch) ?? []).map { sample($0) }
         state = .changed
     }
 
@@ -328,17 +480,28 @@ final class StrokeGestureRecognizer: UIGestureRecognizer {
         guard let touch = trackedTouch, touches.contains(touch) else { return }
         lastLocation = touch.location(in: view)
         isTap = travelled < 10 && touch.timestamp - startTime < 0.35
+        predictedSamples = []
         state = .ended
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        predictedSamples = []
         state = .cancelled
+    }
+
+    override func touchesEstimatedPropertiesUpdated(_ touches: Set<UITouch>) {
+        let updates = touches.compactMap { touch -> Sample? in
+            guard let index = touch.estimationUpdateIndex else { return nil }
+            return sample(touch, estimationIndex: index.intValue)
+        }
+        if !updates.isEmpty { onEstimatedPropertiesUpdated?(updates) }
     }
 
     override func reset() {
         super.reset()
         trackedTouch = nil
         samples = []
+        predictedSamples = []
         isTap = false
     }
 
@@ -352,15 +515,18 @@ final class StrokeGestureRecognizer: UIGestureRecognizer {
         return modifiers
     }
 
-    private func sample(_ touch: UITouch) -> Sample {
+    private func sample(_ touch: UITouch, estimationIndex: Int? = nil) -> Sample {
         let isPencil = touch.type == .pencil
         let pressure: Double = isPencil && touch.maximumPossibleForce > 0
             ? Double(touch.force / touch.maximumPossibleForce) : 1
+        let resolvedIndex = estimationIndex
+            ?? (touch.estimatedPropertiesExpectingUpdates.isEmpty ? nil : touch.estimationUpdateIndex?.intValue)
         return Sample(
             location: touch.location(in: view), pressure: pressure,
             azimuth: isPencil ? Double(touch.azimuthAngle(in: view)) : nil,
             altitude: isPencil ? Double(touch.altitudeAngle) : nil,
-            time: touch.timestamp
+            time: touch.timestamp,
+            estimationIndex: resolvedIndex
         )
     }
 }

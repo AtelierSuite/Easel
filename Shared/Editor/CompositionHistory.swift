@@ -52,6 +52,7 @@ final class CompositionHistory {
     /// The composition an undo or redo has just written. SwiftUI reports the
     /// change a moment later; recognising it keeps that report off the stack.
     @ObservationIgnored private var restoring: Composition?
+    @ObservationIgnored private var isRestoringSelection = false
     @ObservationIgnored private var lastScope: EditScope?
     @ObservationIgnored private var lastChange = Date.distantPast
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
@@ -125,11 +126,14 @@ final class CompositionHistory {
         addStep(HistoryNaming.name(from: old, to: new, tool: tool))
     }
 
-    func recordSelection(from before: Selection?, to after: Selection?, apply: @escaping @MainActor (Selection?) -> Void) {
-        guard before != after, let undoManager else { return }
+    func recordSelection(
+        from before: Selection?, to after: Selection?, name: String? = nil,
+        apply: @escaping @MainActor (Selection?) -> Void
+    ) {
+        guard !isRestoringSelection, before != after, let undoManager else { return }
         lastScope = nil
         registerSelection(before, inverse: after, manager: undoManager, apply: apply)
-        addStep(String(localized: "Action.Play"))
+        addStep(name ?? HistoryNaming.selectionName(from: before, to: after), overwriteExisting: false)
     }
 
     private func registerSelection(_ target: Selection?, inverse: Selection?, manager: UndoManager,
@@ -138,15 +142,17 @@ final class CompositionHistory {
             MainActor.assumeIsolated {
                 history.registerSelection(inverse, inverse: target, manager: manager, apply: apply)
                 history.lastScope = nil
+                history.isRestoringSelection = true
+                defer { history.isRestoringSelection = false }
                 apply(target)
             }
         }
     }
 
-    private func addStep(_ name: String) {
+    private func addStep(_ name: String, overwriteExisting: Bool = true) {
         if groupIsOpen, position > 0 {
             // Part of the same step as the change before it.
-            steps[position] = name
+            if overwriteExisting { steps[position] = name }
             refresh()
             return
         }
@@ -240,6 +246,8 @@ final class CompositionHistory {
                 history.lastScope = nil
                 history.restoring = target
                 history.write(target)
+                history.isRestoringSelection = true
+                defer { history.isRestoringSelection = false }
                 history.restored(target)
             }
         }

@@ -433,6 +433,7 @@ struct PhotoEditPayloadTests {
         #expect(PhotoEditPayload.decode(data) == archive)
     }
 
+    #if os(iOS)
     @Test func largeEditsStayUnderWhatPhotosAccepts() throws {
         let archive = Data(repeating: 7, count: PhotoEditPayload.inlineLimit + 1)
         let data = try PhotoEditPayload.encode(archive)
@@ -440,6 +441,7 @@ struct PhotoEditPayloadTests {
         #expect(data.count < 2 * 1024 * 1024)
         #expect(PhotoEditPayload.decode(data) == archive)
     }
+    #endif
 
     @Test func somethingElsesDataIsNotOurs() {
         #expect(!PhotoEditPayload.isAvailable(Data("not ours".utf8)))
@@ -449,6 +451,7 @@ struct PhotoEditPayloadTests {
 
 @Suite("Photo edit clean-up")
 struct PhotoEditCleanupTests {
+    #if os(iOS)
     @Test func discardingRemovesTheKeptCopy() throws {
         let archive = Data(repeating: 9, count: PhotoEditPayload.inlineLimit + 10)
         let data = try PhotoEditPayload.encode(archive)
@@ -456,6 +459,7 @@ struct PhotoEditCleanupTests {
         PhotoEditPayload.discard(data)
         #expect(!PhotoEditPayload.isAvailable(data))
     }
+    #endif
 
     @Test func discardingInlineDataIsHarmless() throws {
         let data = try PhotoEditPayload.encode(Data([1, 2, 3]))

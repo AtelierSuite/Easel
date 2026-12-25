@@ -340,7 +340,7 @@ private struct FilterMaskRow: View {
                     Button("FilterMask.Delete", systemImage: "trash", role: .destructive) { state.deleteFilterMask() }
                 } label: {
                     Image(systemName: "ellipsis.circle")
-                        .font(.system(size: 20))
+                        .font(.title3)
                         .foregroundStyle(.secondary)
                         .frame(width: 32, height: 32)
                         .contentShape(.rect)
@@ -380,6 +380,8 @@ struct FilterRow: View {
     @State private var band = 0
     /// The channel the Channel Mixer sliders make.
     @State private var mixerOutput = 0
+    /// The channel the Curves editor shows (0 RGB, 1 Red, 2 Green, 3 Blue).
+    @State private var curveChannel = 0
     /// Which colour or tone a filter set range by range is showing.
     @State private var rangeShown = 0
     @State private var isChoosingMap = false
@@ -396,15 +398,7 @@ struct FilterRow: View {
                 if filter.kind == .hsl { hslControls }
                 if filter.kind == .replaceColor { replaceControls }
                 if filter.kind == .curves {
-                    CurveEditor(values: filter.curve ?? LayerFilter.straightCurve, histogram: histogram) { values in
-                        state.updateFilter(filter.id) { filter in
-                            filter.curve = values
-                            // The combined curve now follows the five points.
-                            if filter.curvePoints != nil { filter.curvePoints?[0] = [] }
-                        }
-                    }
-                    .frame(height: 200)
-                    .accessibilityIdentifier("curveEditor")
+                    curvesControls
                 }
                 if !filter.kind.parameters.isEmpty { parameterControls }
                 if filter.kind.hasAmount {
@@ -415,6 +409,7 @@ struct FilterRow: View {
                     valueText: "\(Int((filter.amount * 100).rounded()))"
                 )
                 .typed(scale: 100)
+                .onEditingChanged { state.isDraggingFilterSlider = $0 }
                 .accessibilityIdentifier("filterAmount.\(filter.kind.rawValue)")
                 }
                 if filter.kind.hasAngle {
@@ -423,6 +418,7 @@ struct FilterRow: View {
                         valueText: "\(Int(filter.angle.rounded()))°"
                     )
                     .typed(scale: 1, suffix: "°")
+                    .onEditingChanged { state.isDraggingFilterSlider = $0 }
                 }
                 if filter.kind.hasRadius {
                     LabeledSlider(
@@ -430,6 +426,7 @@ struct FilterRow: View {
                         valueText: "\(Int(((filter.radius ?? 0.3) * 100).rounded()))"
                     )
                     .typed(scale: 100)
+                    .onEditingChanged { state.isDraggingFilterSlider = $0 }
                 }
                 if filter.kind.hasCenter {
                     LabeledSlider(
@@ -437,11 +434,13 @@ struct FilterRow: View {
                         valueText: "\(Int((filter.centerX * 100).rounded()))%"
                     )
                     .typed(scale: 100, suffix: "%")
+                    .onEditingChanged { state.isDraggingFilterSlider = $0 }
                     LabeledSlider(
                         label: "LayerFilters.CenterY", value: binding(\.centerY),
                         valueText: "\(Int((filter.centerY * 100).rounded()))%"
                     )
                     .typed(scale: 100, suffix: "%")
+                    .onEditingChanged { state.isDraggingFilterSlider = $0 }
                 }
             }
             .disabled(!filter.isEnabled)
@@ -449,6 +448,7 @@ struct FilterRow: View {
         }
         .padding(.vertical, 4)
         .contextMenu { menuItems }
+        .onDisappear { state.isDraggingFilterSlider = false }
         // Keyed on what lies beneath an adjustment layer too, so the
         // histogram follows changes there.
         .task(id: filter.kind == .levels || filter.kind == .curves ? state.histogramSourceForActiveLayer() : nil) {
@@ -503,7 +503,7 @@ struct FilterRow: View {
                 menuItems
             } label: {
                 Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 20))
+                    .font(.title3)
                     .foregroundStyle(.secondary)
                     .frame(width: 32, height: 32)
                     .contentShape(.rect)
@@ -626,6 +626,7 @@ struct FilterRow: View {
                 ),
                 range: -200...200, valueText: "\(Int(filter.value(index).rounded()))%"
             )
+            .onEditingChanged { state.isDraggingFilterSlider = $0 }
         }
     }
 
@@ -651,6 +652,7 @@ struct FilterRow: View {
                 ),
                 range: range, valueText: "\(Int(filter.value(index).rounded()))%"
             )
+            .onEditingChanged { state.isDraggingFilterSlider = $0 }
         }
         settingControls(from: extra)
     }
@@ -664,14 +666,23 @@ struct FilterRow: View {
             }
             ForEach(others.reversed()) { layer in
                 Button(layer.name) {
-                    guard let pixels = PixelFilters.pixels(of: CIImage(cgImage: layer.renderedImage)) else { return }
-                    let statistics = LayerFilter.labStatistics(pixels)
-                    state.updateFilter(filter.id) { filter in
-                        for (index, value) in ([statistics.mean.x, statistics.mean.y, statistics.mean.z, statistics.spread.x,
-                                                statistics.spread.y, statistics.spread.z, 1] as [Double]).enumerated() {
-                            filter.setValue(value, at: 4 + index)
+                    let activeID = state.activeLayerID
+                    let filterID = filter.id
+                    state.enqueue({ () -> [Double]? in
+                        guard let pixels = PixelFilters.pixels(of: CIImage(cgImage: layer.renderedImage)) else { return nil }
+                        let statistics = LayerFilter.labStatistics(pixels)
+                        return [
+                            statistics.mean.x, statistics.mean.y, statistics.mean.z,
+                            statistics.spread.x, statistics.spread.y, statistics.spread.z, 1,
+                        ]
+                    }, apply: { [state] values in
+                        guard state.activeLayerID == activeID else { return }
+                        state.updateFilter(filterID) { filter in
+                            for (index, value) in values.enumerated() {
+                                filter.setValue(value, at: 4 + index)
+                            }
                         }
-                    }
+                    })
                 }
             }
         } label: {
@@ -726,6 +737,7 @@ struct FilterRow: View {
                 ),
                 range: -64...64, valueText: "\(Int(points[index].x.rounded()))"
             )
+            .onEditingChanged { state.isDraggingFilterSlider = $0 }
         }
     }
 
@@ -795,6 +807,7 @@ struct FilterRow: View {
                     label: LocalizedStringKey(parameter.labelKey), value: value, range: parameter.range,
                     valueText: valueText(value.wrappedValue, style: parameter.style)
                 )
+                .onEditingChanged { state.isDraggingFilterSlider = $0 }
             }
         }
     }
@@ -823,14 +836,17 @@ struct FilterRow: View {
             label: "LayerFilters.Black", value: optionalBinding(\.black, default: 0), range: 0...0.9,
             valueText: "\(Int(((filter.black ?? 0) * 255).rounded()))"
         )
+        .onEditingChanged { state.isDraggingFilterSlider = $0 }
         LabeledSlider(
             label: "LayerFilters.Gamma", value: optionalBinding(\.gamma, default: 1), range: 0.2...3,
             valueText: String(format: "%.2f", filter.gamma ?? 1)
         )
+        .onEditingChanged { state.isDraggingFilterSlider = $0 }
         LabeledSlider(
             label: "LayerFilters.White", value: optionalBinding(\.white, default: 1), range: 0.1...1,
             valueText: "\(Int(((filter.white ?? 1) * 255).rounded()))"
         )
+        .onEditingChanged { state.isDraggingFilterSlider = $0 }
     }
 
     @ViewBuilder
@@ -870,6 +886,7 @@ struct FilterRow: View {
                 range: -1...1,
                 valueText: "\(Int(((filter.hslBands ?? LayerFilter.neutralHSL)[band * 3 + part] * 100).rounded()))"
             )
+            .onEditingChanged { state.isDraggingFilterSlider = $0 }
         }
     }
 
@@ -881,6 +898,7 @@ struct FilterRow: View {
             label: "LayerFilters.Fuzziness", value: binding(\.amount), range: 0.02...1,
             valueText: "\(Int((filter.amount * 100).rounded()))"
         )
+        .onEditingChanged { state.isDraggingFilterSlider = $0 }
         let labels: [LocalizedStringKey] = ["LayerFilters.Hue", "Adjust.Saturation", "LayerFilters.Lightness"]
         ForEach(0..<3, id: \.self) { part in
             LabeledSlider(
@@ -898,6 +916,7 @@ struct FilterRow: View {
                 range: -1...1,
                 valueText: "\(Int(((filter.replaceShift ?? [0, 0, 0])[part] * 100).rounded()))"
             )
+            .onEditingChanged { state.isDraggingFilterSlider = $0 }
         }
     }
 
@@ -907,15 +926,18 @@ struct FilterRow: View {
             label: "LayerFilters.Distortion", value: binding(\.amount), range: -1...1,
             valueText: "\(Int((filter.amount * 100).rounded()))"
         )
+        .onEditingChanged { state.isDraggingFilterSlider = $0 }
         .accessibilityIdentifier("lensDistortion")
         LabeledSlider(
             label: "LayerFilters.Fringing", value: optionalBinding(\.fringing, default: 0), range: -1...1,
             valueText: "\(Int(((filter.fringing ?? 0) * 100).rounded()))"
         )
+        .onEditingChanged { state.isDraggingFilterSlider = $0 }
         LabeledSlider(
             label: "LayerFilters.VignetteFix", value: optionalBinding(\.vignetteFix, default: 0), range: -1...1,
             valueText: "\(Int(((filter.vignetteFix ?? 0) * 100).rounded()))"
         )
+        .onEditingChanged { state.isDraggingFilterSlider = $0 }
     }
 
     @ViewBuilder
@@ -937,6 +959,7 @@ struct FilterRow: View {
                 range: -1...1,
                 valueText: "\(Int(((filter.balance ?? LayerFilter.neutralBalance)[channel] * 100).rounded()))"
             )
+            .onEditingChanged { state.isDraggingFilterSlider = $0 }
         }
     }
 
@@ -947,6 +970,35 @@ struct FilterRow: View {
             ColorPicker("LayerFilters.Highlights", selection: colorBinding(\.highlightColor, default: LayerFilter.defaultHighlightColor), supportsOpacity: false)
         }
         .font(.subheadline)
+    }
+
+    @ViewBuilder
+    private var curvesControls: some View {
+        let channelColor: Color = switch curveChannel {
+        case 1: .red
+        case 2: .green
+        case 3: .blue
+        default: .accentColor
+        }
+        Picker("LayerFilters.OutputChannel", selection: $curveChannel) {
+            Text("LayerFilters.RGB").tag(0)
+            Text("LayerFilters.Red").tag(1)
+            Text("LayerFilters.Green").tag(2)
+            Text("LayerFilters.Blue").tag(3)
+        }
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier("curveChannel")
+        CurveEditor(
+            points: filter.curvePoints(for: curveChannel),
+            channelColor: channelColor,
+            histogram: histogram,
+            onEditingChanged: { state.isDraggingFilterSlider = $0 }
+        ) { points in
+            state.updateFilter(filter.id) { filter in
+                filter.setCurvePoints(points, for: curveChannel)
+            }
+        }
+        .accessibilityIdentifier("curveEditor")
     }
 
     private func colorBinding(_ keyPath: WritableKeyPath<LayerFilter, RGBAColor?>, default fallback: RGBAColor) -> Binding<Color> {
@@ -1007,69 +1059,229 @@ struct AddFilterMenu<Label: View>: View {
     }
 }
 
-/// A tone curve with five points along it, each dragged up or down.
 struct CurveEditor: View {
-    let values: [Double]
+    let points: [CurvePoint]
+    var channelColor: Color = .accentColor
     /// The picture's shades, drawn behind the curve.
     var histogram: [Double] = []
-    let change: ([Double]) -> Void
-    @State private var dragging: Int?
+    var onEditingChanged: (Bool) -> Void = { _ in }
+    let change: ([CurvePoint]) -> Void
+    @State private var selectedIndex: Int?
+    @State private var draggingIndex: Int?
+    @State private var draggingOff = false
 
     /// Room around the plot so the knobs at its ends show whole.
     private static let inset = 8.0
+    private static let hitRadius = 20.0
+    private static let removeMargin = 36.0
 
     var body: some View {
-        GeometryReader { geometry in
-            let plot = CGRect(origin: .zero, size: geometry.size).insetBy(dx: Self.inset, dy: Self.inset)
-            Canvas { context, _ in
-                var grid = Path()
-                for step in 1..<4 {
-                    let x = plot.minX + plot.width * Double(step) / 4, y = plot.minY + plot.height * Double(step) / 4
-                    grid.move(to: CGPoint(x: x, y: plot.minY))
-                    grid.addLine(to: CGPoint(x: x, y: plot.maxY))
-                    grid.move(to: CGPoint(x: plot.minX, y: y))
-                    grid.addLine(to: CGPoint(x: plot.maxX, y: y))
+        VStack(spacing: 6) {
+            GeometryReader { geometry in
+                let plot = CGRect(origin: .zero, size: geometry.size).insetBy(dx: Self.inset, dy: Self.inset)
+                let displayed = displayedPoints
+                let spline = NaturalSpline(displayed.map { ($0.x, $0.y) })
+                Canvas { context, _ in
+                    var grid = Path()
+                    for step in 1..<4 {
+                        let x = plot.minX + plot.width * Double(step) / 4
+                        let y = plot.minY + plot.height * Double(step) / 4
+                        grid.move(to: CGPoint(x: x, y: plot.minY))
+                        grid.addLine(to: CGPoint(x: x, y: plot.maxY))
+                        grid.move(to: CGPoint(x: plot.minX, y: y))
+                        grid.addLine(to: CGPoint(x: plot.maxX, y: y))
+                    }
+                    context.stroke(grid, with: .color(.secondary.opacity(0.3)), lineWidth: 0.5)
+                    var diagonal = Path()
+                    diagonal.move(to: CGPoint(x: plot.minX, y: plot.maxY))
+                    diagonal.addLine(to: CGPoint(x: plot.maxX, y: plot.minY))
+                    context.stroke(diagonal, with: .color(.secondary.opacity(0.4)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+
+                    var curve = Path()
+                    let samples = 64
+                    for step in 0...samples {
+                        let xNorm = Double(step) / Double(samples)
+                        let yNorm = min(max(spline.value(at: xNorm), 0), 1)
+                        let pt = screenPoint(CurvePoint(x: xNorm, y: yNorm), in: plot)
+                        if step == 0 { curve.move(to: pt) } else { curve.addLine(to: pt) }
+                    }
+                    context.stroke(curve, with: .color(channelColor), lineWidth: 2)
+
+                    for (index, point) in points.enumerated() {
+                        let isRemoving = draggingOff && draggingIndex == index
+                        let isSelected = selectedIndex == index
+                        let center = screenPoint(point, in: plot)
+                        let radius = isSelected ? 7.5 : 6.5
+                        let knob = Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+                        let fillColor = (isSelected ? channelColor : Color.white).opacity(isRemoving ? 0.35 : 1)
+                        let strokeColor = (isSelected ? Color.white : channelColor).opacity(isRemoving ? 0.45 : 1)
+                        context.fill(knob, with: .color(fillColor))
+                        context.stroke(knob, with: .color(strokeColor), lineWidth: 2)
+                    }
                 }
-                context.stroke(grid, with: .color(.secondary.opacity(0.3)), lineWidth: 0.5)
-                var diagonal = Path()
-                diagonal.move(to: CGPoint(x: plot.minX, y: plot.maxY))
-                diagonal.addLine(to: CGPoint(x: plot.maxX, y: plot.minY))
-                context.stroke(diagonal, with: .color(.secondary.opacity(0.4)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                var curve = Path()
-                let points = (0..<5).map { index in
-                    CGPoint(x: plot.minX + Double(index) / 4 * plot.width, y: plot.minY + (1 - values[index]) * plot.height)
+                .background {
+                    HistogramView(values: histogram)
+                        .padding(Self.inset)
+                        .accessibilityHidden(true)
                 }
-                curve.move(to: points[0])
-                // A smooth line through the points (Catmull-Rom).
-                for index in 0..<4 {
-                    let p0 = points[max(index - 1, 0)], p1 = points[index]
-                    let p2 = points[index + 1], p3 = points[min(index + 2, 4)]
-                    curve.addCurve(
-                        to: p2,
-                        control1: CGPoint(x: p1.x + (p2.x - p0.x) / 6, y: p1.y + (p2.y - p0.y) / 6),
-                        control2: CGPoint(x: p2.x - (p3.x - p1.x) / 6, y: p2.y - (p3.y - p1.y) / 6)
-                    )
+                .background(Color.secondary.opacity(0.08), in: .rect(cornerRadius: 8))
+                .accessibilityHidden(true)
+                .overlay {
+                    ForEach(points.indices, id: \.self) { index in
+                        let point = points[index]
+                        let center = screenPoint(point, in: plot)
+                        let isInterior = index > 0 && index < points.count - 1
+                        Color.clear
+                            .frame(width: 28, height: 28)
+                            .position(center)
+                            .allowsHitTesting(false)
+                            .accessibilityElement()
+                            .accessibilityLabel(pointLabel(for: index))
+                            .accessibilityValue("\(Int((point.x * 100).rounded()))%, \(Int((point.y * 100).rounded()))%")
+                            .accessibilityAdjustableAction { direction in
+                                let delta = direction == .increment ? 0.05 : -0.05
+                                let target = CurvePoint(x: point.x, y: point.y + delta)
+                                change(LayerFilter.moveCurvePoint(at: index, to: target, in: points))
+                            }
+                            .accessibilityAction(named: Text("LayerFilters.RemovePoint")) {
+                                guard isInterior else { return }
+                                removePoint(at: index)
+                            }
+                            .accessibilityIdentifier("curvePoint.\(index)")
+                    }
                 }
-                context.stroke(curve, with: .color(.accentColor), lineWidth: 2)
-                for point in points {
-                    let knob = Path(ellipseIn: CGRect(x: point.x - 7, y: point.y - 7, width: 14, height: 14))
-                    context.fill(knob, with: .color(.white))
-                    context.stroke(knob, with: .color(.accentColor), lineWidth: 2)
+                .contentShape(.rect)
+                .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { value in
+                    if let hit = nearestPointIndex(to: value.location, in: plot), hit > 0, hit < points.count - 1 {
+                        removePoint(at: hit)
+                    }
+                })
+                .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+                    let location = drag.location
+                    if draggingIndex == nil {
+                        onEditingChanged(true)
+                        if let hit = nearestPointIndex(to: drag.startLocation, in: plot) {
+                            draggingIndex = hit
+                            selectedIndex = hit
+                        } else {
+                            let target = normalizedPoint(from: drag.startLocation, in: plot)
+                            if let added = LayerFilter.addCurvePoint(target, to: points) {
+                                draggingIndex = added.insertedIndex
+                                selectedIndex = added.insertedIndex
+                                change(added.points)
+                                return
+                            }
+                        }
+                    }
+                    guard let index = draggingIndex, points.indices.contains(index) else { return }
+                    let isInterior = index > 0 && index < points.count - 1
+                    let outside = location.x < plot.minX - Self.removeMargin
+                        || location.x > plot.maxX + Self.removeMargin
+                        || location.y < plot.minY - Self.removeMargin
+                        || location.y > plot.maxY + Self.removeMargin
+                    draggingOff = isInterior && outside
+                    if !draggingOff {
+                        let target = normalizedPoint(from: location, in: plot)
+                        change(LayerFilter.moveCurvePoint(at: index, to: target, in: points))
+                    }
+                }.onEnded { _ in
+                    if draggingOff, let index = draggingIndex {
+                        removePoint(at: index)
+                    }
+                    draggingIndex = nil
+                    draggingOff = false
+                    onEditingChanged(false)
+                })
+                .contextMenu {
+                    if let selected = selectedIndex, selected > 0, selected < points.count - 1 {
+                        Button("LayerFilters.RemovePoint", systemImage: "trash", role: .destructive) {
+                            removePoint(at: selected)
+                        }
+                    }
+                    Button("LayerFilters.ResetChannel", systemImage: "arrow.counterclockwise") {
+                        selectedIndex = nil
+                        change(LayerFilter.defaultCurvePoints)
+                    }
+                    .disabled(points == LayerFilter.defaultCurvePoints)
                 }
             }
-            .background {
-                HistogramView(values: histogram)
-                    .padding(Self.inset)
+            .frame(height: 200)
+            .accessibilityElement(children: .contain)
+
+            HStack(spacing: 8) {
+                if let selected = selectedIndex, points.indices.contains(selected) {
+                    let pt = points[selected]
+                    Text(verbatim: "\(Int((pt.x * 255).rounded())) → \(Int((pt.y * 255).rounded()))")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    if selected > 0, selected < points.count - 1 {
+                        Button("LayerFilters.RemovePoint", systemImage: "trash", role: .destructive) {
+                            removePoint(at: selected)
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                        .accessibilityIdentifier("removeCurvePoint")
+                    }
+                }
+                Spacer()
+                if points != LayerFilter.defaultCurvePoints {
+                    Button("LayerFilters.ResetChannel", systemImage: "arrow.counterclockwise") {
+                        selectedIndex = nil
+                        change(LayerFilter.defaultCurvePoints)
+                    }
+                    .font(.caption)
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("resetCurveChannel")
+                }
             }
-            .background(Color.secondary.opacity(0.08), in: .rect(cornerRadius: 8))
-            .contentShape(.rect)
-            .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
-                let index = dragging ?? Int(((drag.startLocation.x - plot.minX) / plot.width * 4).rounded())
-                dragging = min(max(index, 0), 4)
-                var updated = values
-                updated[dragging!] = min(max(1 - (drag.location.y - plot.minY) / plot.height, 0), 1)
-                change(updated)
-            }.onEnded { _ in dragging = nil })
         }
+        .onChange(of: points.count) { _, count in
+            if let selected = selectedIndex, selected >= count {
+                selectedIndex = nil
+            }
+        }
+    }
+
+    private var displayedPoints: [CurvePoint] {
+        if draggingOff, let index = draggingIndex {
+            return LayerFilter.removeCurvePoint(at: index, from: points)
+        }
+        return points
+    }
+
+    private func screenPoint(_ point: CurvePoint, in plot: CGRect) -> CGPoint {
+        CGPoint(x: plot.minX + point.x * plot.width, y: plot.minY + (1 - point.y) * plot.height)
+    }
+
+    private func normalizedPoint(from location: CGPoint, in plot: CGRect) -> CurvePoint {
+        let x = min(max((location.x - plot.minX) / max(plot.width, 1), 0), 1)
+        let y = min(max(1 - (location.y - plot.minY) / max(plot.height, 1), 0), 1)
+        return CurvePoint(x: x, y: y)
+    }
+
+    private func nearestPointIndex(to location: CGPoint, in plot: CGRect) -> Int? {
+        var best: (index: Int, distance: Double)?
+        for (index, point) in points.enumerated() {
+            let center = screenPoint(point, in: plot)
+            let distance = hypot(location.x - center.x, location.y - center.y)
+            if distance <= Self.hitRadius, best == nil || distance < best!.distance {
+                best = (index, distance)
+            }
+        }
+        return best?.index
+    }
+
+    private func removePoint(at index: Int) {
+        let updated = LayerFilter.removeCurvePoint(at: index, from: points)
+        selectedIndex = nil
+        change(updated)
+    }
+
+    private func pointLabel(for index: Int) -> LocalizedStringKey {
+        if index == 0 { return "LayerFilters.Black" }
+        if index == points.count - 1 { return "LayerFilters.White" }
+        return "LayerFilters.Point \(index + 1)"
     }
 }

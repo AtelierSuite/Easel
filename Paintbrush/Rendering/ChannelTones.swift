@@ -1,10 +1,103 @@
 import CoreImage
 import Foundation
+import simd
+
+package struct CurvePoint: Equatable, Hashable, Sendable {
+    package var x: Double
+    package var y: Double
+
+    package init(x: Double, y: Double) {
+        self.x = x
+        self.y = y
+    }
+}
 
 /// Levels and curves set channel by channel, as Photoshop files carry
 /// them: the combined setting from the filter's own controls, then red,
 /// green and blue each on their own, worked out pixel by pixel.
 extension LayerFilter {
+    package static let defaultCurvePoints: [CurvePoint] = [
+        CurvePoint(x: 0, y: 0),
+        CurvePoint(x: 1, y: 1),
+    ]
+
+    package func curvePoints(for channel: Int) -> [CurvePoint] {
+        if let flat = curvePoints?.indices.contains(channel) == true ? curvePoints![channel] : nil, flat.count >= 4 {
+            var points: [CurvePoint] = []
+            for index in stride(from: 0, to: flat.count - 1, by: 2) {
+                points.append(CurvePoint(x: flat[index], y: flat[index + 1]))
+            }
+            return points.sorted { $0.x < $1.x }
+        }
+        if channel == 0, let values = curve, values.count == 5, values != Self.straightCurve {
+            return zip([0.0, 0.25, 0.5, 0.75, 1.0], values).map { CurvePoint(x: $0, y: $1) }
+        }
+        return Self.defaultCurvePoints
+    }
+
+    package mutating func setCurvePoints(_ points: [CurvePoint], for channel: Int) {
+        guard (0..<4).contains(channel) else { return }
+        let normalized = Self.normalizeCurvePoints(points)
+        var channels = curvePoints ?? Array(repeating: [], count: 4)
+        while channels.count < 4 { channels.append([]) }
+        if channel != 0, channels[0].isEmpty, let values = curve, values.count == 5, values != Self.straightCurve {
+            channels[0] = zip([0.0, 0.25, 0.5, 0.75, 1.0], values).flatMap { [$0, $1] }
+        }
+        let isStraight = normalized == Self.defaultCurvePoints
+        channels[channel] = isStraight ? [] : normalized.flatMap { [$0.x, $0.y] }
+        if channels.allSatisfy(\.isEmpty) {
+            curvePoints = nil
+            curve = Self.straightCurve
+        } else {
+            curvePoints = channels
+            let combined = curvePoints(for: 0)
+            let spline = NaturalSpline(combined.map { ($0.x, $0.y) })
+            curve = [0.0, 0.25, 0.5, 0.75, 1.0].map { min(max(spline.value(at: $0), 0), 1) }
+        }
+    }
+
+    package static func addCurvePoint(
+        _ point: CurvePoint, to points: [CurvePoint], maxPoints: Int = 16
+    ) -> (points: [CurvePoint], insertedIndex: Int)? {
+        let base = normalizeCurvePoints(points)
+        guard base.count < maxPoints else { return nil }
+        let x = min(max(point.x, 0), 1)
+        let y = min(max(point.y, 0), 1)
+        guard !base.contains(where: { abs($0.x - x) < 0.01 }) else { return nil }
+        var updated = base
+        let insertedIndex = updated.firstIndex { $0.x > x } ?? updated.count
+        updated.insert(CurvePoint(x: x, y: y), at: insertedIndex)
+        return (updated, insertedIndex)
+    }
+
+    package static func removeCurvePoint(at index: Int, from points: [CurvePoint]) -> [CurvePoint] {
+        guard points.count > 2, index > 0, index < points.count - 1 else { return points }
+        var updated = points
+        updated.remove(at: index)
+        return updated
+    }
+
+    package static func moveCurvePoint(at index: Int, to target: CurvePoint, in points: [CurvePoint]) -> [CurvePoint] {
+        guard points.indices.contains(index) else { return points }
+        var updated = points
+        let minGap = 0.01
+        let minX = index == 0 ? 0.0 : points[index - 1].x + minGap
+        let maxX = index == points.count - 1 ? 1.0 : points[index + 1].x - minGap
+        let clampedX = minX <= maxX ? min(max(target.x, minX), maxX) : points[index].x
+        updated[index] = CurvePoint(x: clampedX, y: min(max(target.y, 0), 1))
+        return updated
+    }
+
+    private static func normalizeCurvePoints(_ points: [CurvePoint]) -> [CurvePoint] {
+        guard points.count >= 2 else { return defaultCurvePoints }
+        var sorted = points
+            .map { CurvePoint(x: min(max($0.x, 0), 1), y: min(max($0.y, 0), 1)) }
+            .sorted { $0.x < $1.x }
+        for index in 1..<sorted.count where sorted[index].x <= sorted[index - 1].x {
+            sorted[index].x = min(1, sorted[index - 1].x + 0.005)
+        }
+        return sorted
+    }
     /// Whether the filter carries settings beyond its own controls.
     package var hasChannelTones: Bool {
         switch kind {
@@ -121,22 +214,34 @@ extension LayerFilter {
         if kind == .hsl, let settings = photoshopHueSaturation, settings.count == 45 {
             return ColorTransforms.apply(input) { Self.photoshopHueSaturation(settings, $0) }
         }
-        let curve = Self.photoshopBrightnessContrast(photoshopBrightness ?? 0, photoshopContrast ?? 0)
+        let curve = Self.photoshopBrightnessContrast(
+            photoshopBrightness ?? 0, photoshopContrast ?? 0, legacy: photoshopLegacyBrightnessContrast == true
+        )
         return ColorTransforms.apply(input) { SIMD3(curve($0.x), curve($0.y), curve($0.z)) }
     }
 
-    /// Photoshop's curve-based Brightness/Contrast, which Adobe does not
-    /// publish: brightness bends the tones through the middle, then
-    /// contrast pulls them into an S. The bends were measured from
-    /// Photoshop's own renders of its sample files.
-    package static func photoshopBrightnessContrast(_ brightness: Double, _ contrast: Double) -> (Double) -> Double {
+    package static func photoshopBrightnessContrast(
+        _ brightness: Double, _ contrast: Double, legacy: Bool = false
+    ) -> (Double) -> Double {
+        if legacy {
+            let b = min(max(brightness, -100), 100), c = min(max(contrast, -100), 100)
+            let factor = c >= 0 ? 100 / max(100 - c, 1e-4) : (100 + c) / 100
+            return { value in
+                let shifted = value * 255 + b
+                return min(max((shifted - 127) * factor + 127, 0), 255) / 255
+            }
+        }
         let b = min(max(brightness, -150), 150), c = min(max(contrast, -50), 100)
-        func clamped(_ value: Double) -> Double { min(max(value, 0.5), 254.5) }
-        let lift = NaturalSpline([
-            (0, 0), (64, clamped(64 + 0.495 * b)), (128, clamped(128 + 0.725 * b)), (192, clamped(192 + 0.889 * b)), (255, 255),
-        ])
-        let spread = NaturalSpline([(0, 0), (64, clamped(64 - 0.388 * c)), (128, 128), (192, clamped(192 + 0.223 * c)), (255, 255)])
-        return { value in min(max(spread.value(at: lift.value(at: value * 255)), 0), 255) / 255 }
+        let gamma = 4.2018
+        let bias = exp(-4.0471 * b / 150)
+        let contrastScale = 0.1002 * c / 100
+        return { value in
+            let x = min(max(value, 0), 1)
+            let u = pow(x, gamma)
+            let denom = u + bias * (1 - u)
+            let lifted = denom > 0 ? pow(u / denom, 1 / gamma) : 0
+            return min(max(lifted - contrastScale * sin(2 * .pi * lifted), 0), 1)
+        }
     }
 
     /// How much a hue, in degrees, falls in a Photoshop hue range: fully
@@ -168,31 +273,55 @@ extension LayerFilter {
     }
 
     package static func photoshopHueSaturation(_ settings: [Double], _ color: SIMD3<Double>) -> SIMD3<Double> {
-        var hsl = ColorTransforms.hsl(color)
+        let hsl = ColorTransforms.hsl(color)
         let hue = hsl.x * 360
-        let chroma = color.max() - color.min()
-        var shift = (hue: settings[0], saturation: settings[1], lightness: settings[2])
-        if hsl.y > 0.0001 {
+        var rangeHue = 0.0, rangeSatAlpha = 0.0, rangeLightness = 0.0
+        func saturationAlpha(_ value: Double) -> Double {
+            let s = min(max(value / 100, -1), 1)
+            if s < 0 { return s }
+            if s == 0 { return 0 }
+            return 1 / max(1 - s, 1e-4) - 1
+        }
+        if hsl.y > 1e-6 {
             for range in 0..<6 {
                 let base = 3 + range * 7
-                // Greys have hardly any hue to pick a range by, so ranges
-                // touch them less, by how far their colour is from grey —
-                // measured against Photoshop's own renders.
-                let w = weight(of: hue, in: settings[base..<(base + 4)]) * min(1, chroma * 1.5)
-                shift.hue += w * settings[base + 4]
-                shift.saturation += w * settings[base + 5]
-                shift.lightness += w * settings[base + 6]
+                let w = weight(of: hue, in: settings[base..<(base + 4)])
+                guard w > 0 else { continue }
+                rangeHue += w * settings[base + 4]
+                rangeSatAlpha += w * saturationAlpha(settings[base + 5])
+                rangeLightness += w * settings[base + 6]
             }
         }
-        // Hue turned, saturation scaled and lightness moved towards black or
-        // white, all in HSL, where a dark colour keeps its saturation.
-        hsl.x += shift.hue / 360
-        let s = min(max(shift.saturation, -100), 100) / 100
-        // More saturation runs towards full, as Photoshop's does at +100;
-        // less runs towards grey.
-        hsl.y = s >= 0 ? (hsl.y > 0.0001 ? hsl.y + (1 - hsl.y) * s : 0) : hsl.y * (1 + s)
-        let l = min(max(shift.lightness, -100), 100) / 100
-        hsl.z = l >= 0 ? hsl.z + (1 - hsl.z) * l : hsl.z * (1 + l)
-        return ColorTransforms.rgb(hsl)
+        var out = color
+        let totalHue = settings[0] + rangeHue
+        if hsl.y > 1e-6, abs(totalHue) > 1e-9 {
+            out = ColorTransforms.rgb(SIMD3(hsl.x + totalHue / 360, hsl.y, hsl.z))
+        }
+        func scaleSaturation(_ rgb: SIMD3<Double>, alpha: Double) -> SIMD3<Double> {
+            let high = rgb.max(), low = rgb.min()
+            guard high - low > 1e-6, abs(alpha) > 1e-9 else { return rgb }
+            let mid = (high + low) / 2
+            let maxHalf = min(mid, 1 - mid)
+            let half = (high - low) / 2
+            var scale = max(0, 1 + alpha)
+            if half * scale > maxHalf { scale = maxHalf / half }
+            return simd_clamp(SIMD3(repeating: mid) + (rgb - SIMD3(repeating: mid)) * scale, SIMD3(repeating: 0), SIMD3(repeating: 1))
+        }
+        let masterLightness = min(max(settings[2] / 100, -1), 1)
+        if masterLightness > 0 {
+            out += (SIMD3(repeating: 1) - out) * masterLightness
+        } else if masterLightness < 0 {
+            out *= 1 + masterLightness
+        }
+        out = scaleSaturation(out, alpha: saturationAlpha(settings[1]))
+        let rangeL = min(max(rangeLightness / 100, -1), 1)
+        if rangeL > 0 {
+            let high = out.max()
+            out += (SIMD3(repeating: high) - out) * rangeL
+        } else if rangeL < 0 {
+            let low = out.min()
+            out += (out - SIMD3(repeating: low)) * rangeL
+        }
+        return scaleSaturation(out, alpha: rangeSatAlpha)
     }
 }
