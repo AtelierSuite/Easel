@@ -100,6 +100,7 @@ struct GradientEditor: View {
                         .onTapGesture { location in
                             addStop(at: location.x / width)
                         }
+                        .accessibilityHidden(true)
                     ForEach(Array(stops.enumerated()), id: \.offset) { index, stop in
                         StopKnob(color: stop.color, isSelected: index == selected)
                             .position(x: stop.location * width, y: 40)
@@ -107,6 +108,22 @@ struct GradientEditor: View {
                                 selected = index
                                 moveStop(index, to: drag.location.x / width)
                             })
+                            .accessibilityElement()
+                            .accessibilityLabel(Text("Gradient.Stop \(index + 1)"))
+                            .accessibilityValue("\(Int((stop.location * 100).rounded()))%")
+                            .accessibilityAddTraits(index == selected ? .isSelected : [])
+                            .accessibilityAction { selected = index }
+                            .accessibilityAdjustableAction { direction in
+                                selected = index
+                                switch direction {
+                                case .increment:
+                                    moveStop(index, to: stop.location + 0.05)
+                                case .decrement:
+                                    moveStop(index, to: stop.location - 0.05)
+                                @unknown default:
+                                    break
+                                }
+                            }
                             .accessibilityIdentifier("gradientStop.\(index)")
                     }
                 }

@@ -1049,6 +1049,9 @@ struct CurveEditor: View {
 
     /// Room around the plot so the knobs at its ends show whole.
     private static let inset = 8.0
+    private static let pointLabels: [LocalizedStringKey] = [
+        "LayerFilters.Black", "Adjust.Shadows", "LayerFilters.Midtones", "Adjust.Highlights", "LayerFilters.White",
+    ]
 
     var body: some View {
         GeometryReader { geometry in
@@ -1092,8 +1095,36 @@ struct CurveEditor: View {
             .background {
                 HistogramView(values: histogram)
                     .padding(Self.inset)
+                    .accessibilityHidden(true)
             }
             .background(Color.secondary.opacity(0.08), in: .rect(cornerRadius: 8))
+            .accessibilityHidden(true)
+            .overlay {
+                ForEach(0..<5, id: \.self) { index in
+                    let x = plot.minX + Double(index) / 4 * plot.width
+                    let y = plot.minY + (1 - values[index]) * plot.height
+                    Color.clear
+                        .frame(width: 28, height: 28)
+                        .position(x: x, y: y)
+                        .allowsHitTesting(false)
+                        .accessibilityElement()
+                        .accessibilityLabel(Self.pointLabels[index])
+                        .accessibilityValue("\(Int((values[index] * 100).rounded()))%")
+                        .accessibilityAdjustableAction { direction in
+                            var updated = values
+                            switch direction {
+                            case .increment:
+                                updated[index] = min(1, updated[index] + 0.05)
+                            case .decrement:
+                                updated[index] = max(0, updated[index] - 0.05)
+                            @unknown default:
+                                return
+                            }
+                            change(updated)
+                        }
+                        .accessibilityIdentifier("curvePoint.\(index)")
+                }
+            }
             .contentShape(.rect)
             .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
                 if dragging == nil { onEditingChanged(true) }
@@ -1107,5 +1138,6 @@ struct CurveEditor: View {
                 onEditingChanged(false)
             })
         }
+        .accessibilityElement(children: .contain)
     }
 }
