@@ -1,5 +1,6 @@
 import CoreImage
 import Foundation
+import simd
 
 /// Levels and curves set channel by channel, as Photoshop files carry
 /// them: the combined setting from the filter's own controls, then red,
@@ -180,31 +181,55 @@ extension LayerFilter {
     }
 
     package static func photoshopHueSaturation(_ settings: [Double], _ color: SIMD3<Double>) -> SIMD3<Double> {
-        var hsl = ColorTransforms.hsl(color)
+        let hsl = ColorTransforms.hsl(color)
         let hue = hsl.x * 360
-        let chroma = color.max() - color.min()
-        var shift = (hue: settings[0], saturation: settings[1], lightness: settings[2])
-        if hsl.y > 0.0001 {
+        var rangeHue = 0.0, rangeSatAlpha = 0.0, rangeLightness = 0.0
+        func saturationAlpha(_ value: Double) -> Double {
+            let s = min(max(value / 100, -1), 1)
+            if s < 0 { return s }
+            if s == 0 { return 0 }
+            return 1 / max(1 - s, 1e-4) - 1
+        }
+        if hsl.y > 1e-6 {
             for range in 0..<6 {
                 let base = 3 + range * 7
-                // Greys have hardly any hue to pick a range by, so ranges
-                // touch them less, by how far their colour is from grey —
-                // measured against Photoshop's own renders.
-                let w = weight(of: hue, in: settings[base..<(base + 4)]) * min(1, chroma * 1.5)
-                shift.hue += w * settings[base + 4]
-                shift.saturation += w * settings[base + 5]
-                shift.lightness += w * settings[base + 6]
+                let w = weight(of: hue, in: settings[base..<(base + 4)])
+                guard w > 0 else { continue }
+                rangeHue += w * settings[base + 4]
+                rangeSatAlpha += w * saturationAlpha(settings[base + 5])
+                rangeLightness += w * settings[base + 6]
             }
         }
-        // Hue turned, saturation scaled and lightness moved towards black or
-        // white, all in HSL, where a dark colour keeps its saturation.
-        hsl.x += shift.hue / 360
-        let s = min(max(shift.saturation, -100), 100) / 100
-        // More saturation runs towards full, as Photoshop's does at +100;
-        // less runs towards grey.
-        hsl.y = s >= 0 ? (hsl.y > 0.0001 ? hsl.y + (1 - hsl.y) * s : 0) : hsl.y * (1 + s)
-        let l = min(max(shift.lightness, -100), 100) / 100
-        hsl.z = l >= 0 ? hsl.z + (1 - hsl.z) * l : hsl.z * (1 + l)
-        return ColorTransforms.rgb(hsl)
+        var out = color
+        let totalHue = settings[0] + rangeHue
+        if hsl.y > 1e-6, abs(totalHue) > 1e-9 {
+            out = ColorTransforms.rgb(SIMD3(hsl.x + totalHue / 360, hsl.y, hsl.z))
+        }
+        func scaleSaturation(_ rgb: SIMD3<Double>, alpha: Double) -> SIMD3<Double> {
+            let high = rgb.max(), low = rgb.min()
+            guard high - low > 1e-6, abs(alpha) > 1e-9 else { return rgb }
+            let mid = (high + low) / 2
+            let maxHalf = min(mid, 1 - mid)
+            let half = (high - low) / 2
+            var scale = max(0, 1 + alpha)
+            if half * scale > maxHalf { scale = maxHalf / half }
+            return simd_clamp(SIMD3(repeating: mid) + (rgb - SIMD3(repeating: mid)) * scale, SIMD3(repeating: 0), SIMD3(repeating: 1))
+        }
+        let masterLightness = min(max(settings[2] / 100, -1), 1)
+        if masterLightness > 0 {
+            out += (SIMD3(repeating: 1) - out) * masterLightness
+        } else if masterLightness < 0 {
+            out *= 1 + masterLightness
+        }
+        out = scaleSaturation(out, alpha: saturationAlpha(settings[1]))
+        let rangeL = min(max(rangeLightness / 100, -1), 1)
+        if rangeL > 0 {
+            let high = out.max()
+            out += (SIMD3(repeating: high) - out) * rangeL
+        } else if rangeL < 0 {
+            let low = out.min()
+            out += (out - SIMD3(repeating: low)) * rangeL
+        }
+        return scaleSaturation(out, alpha: rangeSatAlpha)
     }
 }

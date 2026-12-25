@@ -69,6 +69,40 @@ struct PSDAdjustmentTests {
         #expect(abs((read.hslBands?[5 * 3 + 1] ?? 0) + 0.6) < 0.02)
     }
 
+    @Test func hueSaturationMatchesPhotoshopSamples() {
+        func makeSettings(master: [Double], ranges: [(Int, [Double], [Double])] = []) -> [Double] {
+            var raw = PSDAdjustments.rangeLimits.map { $0 + [0, 0, 0] }
+            for (index, limits, values) in ranges { raw[index] = limits + values }
+            return master + raw.flatMap { $0 }
+        }
+        func apply(_ settings: [Double], _ rgb: (Double, Double, Double)) -> SIMD3<Double> {
+            LayerFilter.photoshopHueSaturation(settings, SIMD3(rgb.0, rgb.1, rgb.2) / 255) * 255
+        }
+        // Master lightness operates in RGB space; per-hue lightness moves toward channel max/min.
+        let masterLight = makeSettings(master: [0, 0, 76])
+        let lit = apply(masterLight, (34, 9, 2))
+        #expect(abs(lit.x - 201) <= 2 && abs(lit.y - 195) <= 2 && abs(lit.z - 193) <= 2)
+
+        let rangeLight = makeSettings(master: [0, 0, 17], ranges: [(1, [12, 30, 75, 105], [0, 0, 100])])
+        let yellowLit = apply(rangeLight, (68, 53, 32))
+        #expect(abs(yellowLit.x - 100) <= 2 && abs(yellowLit.y - 100) <= 2 && abs(yellowLit.z - 100) <= 2)
+
+        // Overlapping per-hue saturation ranges sum their saturation alphas.
+        let overlapSat = makeSettings(master: [0, 0, 0], ranges: [
+            (3, [188, 195, 286, 294], [0, 89, 0]),
+            (4, [188, 195, 286, 294], [0, -92, 0]),
+        ])
+        let boosted = apply(overlapSat, (90, 86, 102))
+        #expect(abs(boosted.x - 62) <= 3 && abs(boosted.y - 31) <= 3 && abs(boosted.z - 157) <= 3)
+
+        // Master lightness before master saturation matches Photoshop at +100 saturation.
+        let masterAll = makeSettings(master: [122, 100, -37])
+        let shifted = apply(masterAll, (86, 106, 134))
+        #expect(abs(shifted.x - 139) <= 2 && abs(shifted.y - 0) <= 2 && abs(shifted.z - 53) <= 2)
+        let bright = apply(masterAll, (217, 207, 219))
+        #expect(abs(bright.x - 255) <= 2 && abs(bright.y - 229) <= 7 && abs(bright.z - 14) <= 2)
+    }
+
     @Test func colorizeComesBack() throws {
         var filter = PSDAdjustments.hueSaturation(master: [0, 0, 0], ranges: Array(repeating: [0, 0, 0], count: 6),
                                                   raw: PSDAdjustments.rangeLimits.flatMap { $0 + [0, 0, 0] })
