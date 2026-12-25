@@ -87,7 +87,9 @@ struct LayersPanel: View {
                 guard let id else { return }
                 if composition.group(id) != nil {
                     state.activeGroupID = id
+                    state.isEditingMask = false
                 } else {
+                    state.activeGroupID = nil
                     state.activeLayerID = id
                     state.isEditingMask = false
                 }
@@ -124,10 +126,11 @@ struct LayersPanel: View {
 
     private func layerRow(_ layer: Layer) -> some View {
                     LayerRow(
-                        layer: layer, isActive: layer.id == state.activeLayerID,
-                        isEditingMask: layer.id == state.activeLayerID && state.isEditingMask,
+                        layer: layer, isActive: layer.id == state.activeLayerID && state.activeGroupID == nil,
+                        isEditingMask: layer.id == state.activeLayerID && state.activeGroupID == nil && state.isEditingMask,
                         toggleVisibility: { state.setVisibility(!layer.isVisible, of: layer.id) },
                         editMask: {
+                            state.activeGroupID = nil
                             state.activeLayerID = layer.id
                             state.isEditingMask = true
                         }
@@ -139,6 +142,7 @@ struct LayersPanel: View {
                             newName = layer.name
                             renaming = layer
                         } else {
+                            state.activeGroupID = nil
                             state.activeLayerID = layer.id
                             state.isEditingMask = false
                         }
@@ -733,10 +737,12 @@ private struct GroupRow: View {
     let state: EditorState
     @Environment(\.panelPlacement) private var placement
 
+    private var thumbnailSize: CGFloat { placement.isMacInspector ? 32 : 44 }
     private var rowHeight: CGFloat { placement.isMacInspector ? 32 : 36 }
 
     var body: some View {
         let isActive = state.activeGroupID == group.id
+        let isLocked = state.composition.isLocked(group)
         HStack(spacing: 10) {
             Button {
                 state.updateGroup(group.id) { $0.isExpanded.toggle() }
@@ -751,6 +757,38 @@ private struct GroupRow: View {
             Image(systemName: group.isExpanded ? "folder" : "folder.fill")
                 .foregroundStyle(Color.accentColor)
                 .frame(width: 36)
+            if let mask = group.mask {
+                let isEditingMask = isActive && state.isEditingMask
+                Button {
+                    state.activeGroupID = group.id
+                    state.isEditingMask = true
+                } label: {
+                    Image(decorative: mask.preview(), scale: 1)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: thumbnailSize, height: thumbnailSize)
+                        .background(Color.black)
+                        .clipShape(.rect(cornerRadius: 6))
+                        .opacity(mask.isEnabled ? 1 : 0.4)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 6)
+                                .strokeBorder(
+                                    isEditingMask ? Color.accentColor : Color.secondary.opacity(0.3),
+                                    lineWidth: isEditingMask ? 2 : 1
+                                )
+                        }
+                        .overlay {
+                            if !mask.isEnabled {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 20, weight: .bold))
+                                    .foregroundStyle(.red)
+                            }
+                        }
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Mask.Edit")
+                .accessibilityIdentifier("groupMask.\(group.name)")
+            }
             Text(group.name)
                 .lineLimit(1)
                 .opacity(group.isVisible ? 1 : 0.5)
@@ -783,17 +821,49 @@ private struct GroupRow: View {
             .accessibilityLabel(group.isVisible ? "Layers.Hide" : "Layers.Show")
         }
         .contentShape(.rect)
-        .onTapGesture { state.activeGroupID = group.id }
+        .onTapGesture {
+            state.activeGroupID = group.id
+            state.isEditingMask = false
+        }
         .listRowBackground(isActive && !placement.isMacInspector ? Color.accentColor.opacity(0.18) : nil)
         .contextMenu {
-            Button("Groups.Ungroup", systemImage: "folder.badge.minus") { state.ungroup(group.id) }
-            Button("Groups.Merge", systemImage: "square.2.layers.3d.bottom.filled") { state.mergeGroup(group.id) }
-            Button("SmartObject.Convert", systemImage: "shippingbox") {
-                state.activeGroupID = group.id
-                state.convertToSmartObject()
+            Section {
+                if let mask = group.mask {
+                    Toggle("Mask.Enabled", isOn: Binding(
+                        get: { mask.isEnabled },
+                        set: { value in state.updateGroup(group.id) { $0.mask?.isEnabled = value } }
+                    ))
+                    Button("Mask.Invert", systemImage: "circle.lefthalf.filled.inverse") {
+                        state.activeGroupID = group.id
+                        state.invertMask()
+                    }
+                    .disabled(isLocked)
+                    Button("Mask.Delete", systemImage: "trash", role: .destructive) {
+                        state.activeGroupID = group.id
+                        state.deleteMask()
+                    }
+                    .disabled(isLocked)
+                } else {
+                    Button(
+                        state.selection == nil ? "Mask.Add" : "Mask.AddFromSelection",
+                        systemImage: "circle.rectangle.dashed"
+                    ) {
+                        state.activeGroupID = group.id
+                        state.addMask()
+                    }
+                    .disabled(isLocked)
+                }
             }
-            Button("Groups.Delete", systemImage: "trash", role: .destructive) { state.deleteGroup(group.id) }
-                .disabled(!state.canDeleteGroup(group.id))
+            Section {
+                Button("Groups.Ungroup", systemImage: "folder.badge.minus") { state.ungroup(group.id) }
+                Button("Groups.Merge", systemImage: "square.2.layers.3d.bottom.filled") { state.mergeGroup(group.id) }
+                Button("SmartObject.Convert", systemImage: "shippingbox") {
+                    state.activeGroupID = group.id
+                    state.convertToSmartObject()
+                }
+                Button("Groups.Delete", systemImage: "trash", role: .destructive) { state.deleteGroup(group.id) }
+                    .disabled(!state.canDeleteGroup(group.id))
+            }
         }
         .accessibilityIdentifier("group.\(group.name)")
         .accessibilityAddTraits(isActive ? .isSelected : [])
@@ -804,7 +874,7 @@ private struct GroupRow: View {
 /// the ways to take it apart.
 private struct GroupSection: View {
     let group: LayerGroup
-    let state: EditorState
+    @Bindable var state: EditorState
 
     var body: some View {
         Section("Groups.Section") {
@@ -843,6 +913,57 @@ private struct GroupSection: View {
             Button("Groups.Merge", systemImage: "square.2.layers.3d.bottom.filled") { state.mergeGroup(group.id) }
             Button("Groups.Delete", systemImage: "trash", role: .destructive) { state.deleteGroup(group.id) }
                 .disabled(!state.canDeleteGroup(group.id))
+        }
+        GroupMaskSection(group: group, state: state)
+    }
+}
+
+private struct GroupMaskSection: View {
+    let group: LayerGroup
+    @Bindable var state: EditorState
+
+    var body: some View {
+        let isLocked = state.composition.isLocked(group)
+        Section {
+            if let mask = group.mask {
+                Toggle("Mask.Edit", systemImage: "paintbrush.pointed", isOn: $state.isEditingMask)
+                    .accessibilityIdentifier("editGroupMask")
+                Toggle("Mask.Enabled", isOn: Binding(get: { mask.isEnabled }, set: { state.setMaskEnabled($0) }))
+                    .accessibilityIdentifier("groupMaskEnabled")
+                Menu {
+                    Section {
+                        Button("Mask.HideSelection", systemImage: "eye.slash") { state.maskSelection(reveal: false) }
+                        Button("Mask.RevealSelection", systemImage: "eye") { state.maskSelection(reveal: true) }
+                    }
+                    .disabled(state.selection == nil || isLocked)
+                    Section {
+                        Button("Mask.RevealAll", systemImage: "square.fill") { state.fillMask(reveal: true) }
+                        Button("Mask.HideAll", systemImage: "square") { state.fillMask(reveal: false) }
+                        Button("Mask.Invert", systemImage: "circle.lefthalf.filled.inverse") { state.invertMask() }
+                    }
+                    .disabled(isLocked)
+                    Section {
+                        Button("Mask.Delete", systemImage: "trash", role: .destructive) { state.deleteMask() }
+                            .disabled(isLocked)
+                    }
+                } label: {
+                    Label("Mask.Actions", systemImage: "ellipsis.circle")
+                }
+                .accessibilityIdentifier("groupMaskActions")
+            } else {
+                Button(
+                    state.selection == nil ? "Mask.Add" : "Mask.AddFromSelection",
+                    systemImage: "circle.rectangle.dashed"
+                ) {
+                    state.addMask()
+                }
+                .disabled(isLocked)
+                .accessibilityIdentifier("addGroupMask")
+            }
+        } header: {
+            Text("Mask.Title")
+        } footer: {
+            if group.mask != nil { Text("GroupMask.Footer") }
         }
     }
 }

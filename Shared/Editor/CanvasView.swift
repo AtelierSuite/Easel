@@ -246,12 +246,13 @@ struct CanvasView: View {
             guard item.isVisible else { return AnyView(EmptyView()) }
             var together = AnyView(stacked(inside[...], viewport).compositingGroup())
             if let mask = group.activeMask {
+                let strokes = groupMaskStrokes(on: group.id)
                 // The mask drawn at its place, as an adjustment layer's is.
                 together = AnyView(together.mask(alignment: .topLeading) {
                     LayerView(
                         layer: Layer(name: group.name, image: mask.image, transform: mask.transform),
                         displayed: mask.image.cgImage, masksItself: false,
-                        strokes: [], maskStrokes: [], retouch: nil,
+                        strokes: strokes, maskStrokes: [], retouch: nil,
                         canvasSize: composition.size, viewport: viewport, displayScale: displayScale
                     )
                 })
@@ -520,10 +521,18 @@ struct CanvasView: View {
         return runs
     }
 
+    private func groupMaskStrokes(on groupID: UUID) -> [Stroke] {
+        var strokes = state.pendingStrokes.filter { $0.isGroupMask && $0.layerID == groupID && !$0.hasLanded }.map(\.stroke)
+        if let active = state.activeStroke, state.editsGroupMask, state.activeGroupID == groupID {
+            strokes.append(contentsOf: state.mirrored(active))
+        }
+        return strokes
+    }
+
     private func strokes(on layerID: Layer.ID, mask: Bool) -> [Stroke] {
         // Strokes painted in show only until the layer shows them itself.
         let landedShow = composition[layerID].map { !state.showsCurrentPixels(of: $0) } ?? false
-        let pending = state.pendingStrokes.filter { $0.layerID == layerID && (!$0.hasLanded || landedShow) }
+        let pending = state.pendingStrokes.filter { !$0.isGroupMask && $0.layerID == layerID && (!$0.hasLanded || landedShow) }
         var strokes = pending.filter { $0.isMask == mask && !$0.isFilterMask }.map(\.stroke)
         if let active = state.activeStroke, state.activeLayerID == layerID, !state.editsFilterMask, state.editsMask == mask {
             strokes.append(contentsOf: state.mirrored(active))

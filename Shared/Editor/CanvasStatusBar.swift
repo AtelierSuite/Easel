@@ -55,7 +55,7 @@ struct CanvasStatusBar: View {
                 .accessibilityValue(Text(verbatim: "\(Self.degrees(state.rotation))°"))
                 .accessibilityIdentifier("canvasRotation")
             }
-            if state.editsAnyMask, state.activeLayer?.isAdjustment != true {
+            if state.editsAnyMask, state.editsGroupMask || state.activeLayer?.isAdjustment != true {
                 Button {
                     state.isEditingMask = false
                     state.isEditingFilterMask = false

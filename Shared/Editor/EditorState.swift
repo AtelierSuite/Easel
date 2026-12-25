@@ -62,7 +62,14 @@ final class EditorState {
         }
     }
     /// A group picked in the Layers panel, which the Move tool moves whole.
-    var activeGroupID: UUID?
+    var activeGroupID: UUID? {
+        didSet {
+            if activeGroupID != oldValue {
+                isEditingMask = false
+                isEditingFilterMask = false
+            }
+        }
+    }
     /// Whether painting goes into the active layer's mask rather than its
     /// pixels: the brush hides, the eraser reveals.
     var isEditingMask = false {
@@ -404,6 +411,8 @@ final class EditorState {
         var isMask = false
         /// Painted into the layer's filter mask.
         var isFilterMask = false
+        /// Painted into a group's mask (layerID holds the group's id).
+        var isGroupMask = false
         /// Painted in already, and kept only until the layer's filters or
         /// effects are worked out again with it.
         var hasLanded = false
@@ -937,6 +946,14 @@ final class EditorState {
     /// in hand, or, not `byTool`, by a command such as Fill that changes its
     /// pixels whatever the tool.
     func paintingBlocker(byTool: Bool = true) -> String? {
+        if editsGroupMask, let group = activeGroup {
+            if composition.isLocked(group) { return String(localized: "Error.LayerLocked") }
+            if ![Tool.brush, .eraser, .gradient].contains(tool) {
+                return String(localized: "Error.MaskTool")
+            }
+            if !composition.isVisible(group) { return String(localized: "Error.LayerHidden") }
+            return nil
+        }
         guard let layer = activeLayer else { return String(localized: "Error.NoLayer") }
         if composition.isLocked(layer) { return String(localized: "Error.LayerLocked") }
         if editsAnyMask, ![Tool.brush, .eraser, .gradient].contains(tool) {
@@ -952,16 +969,25 @@ final class EditorState {
         return nil
     }
 
+    var activeGroup: LayerGroup? {
+        activeGroupID.flatMap { composition.group($0) }
+    }
+
+    var editsGroupMask: Bool {
+        !editsFilterMask && isEditingMask && activeGroup?.mask != nil
+    }
+
     /// Whether painting goes into a mask right now.
     /// An adjustment layer has nothing else to paint on.
     var editsMask: Bool {
-        !editsFilterMask && (isEditingMask || activeLayer?.isAdjustment == true) && activeLayer?.mask != nil
+        !editsFilterMask && activeGroupID == nil
+            && (isEditingMask || activeLayer?.isAdjustment == true) && activeLayer?.mask != nil
     }
 
     /// Whether painting goes into the active layer's filter mask right now.
-    var editsFilterMask: Bool { isEditingFilterMask && activeLayer?.filterMask != nil }
+    var editsFilterMask: Bool { activeGroupID == nil && isEditingFilterMask && activeLayer?.filterMask != nil }
 
-    var editsAnyMask: Bool { editsMask || editsFilterMask }
+    var editsAnyMask: Bool { editsGroupMask || editsMask || editsFilterMask }
 
     /// Selection outline for clipping, in canvas pixels.
     var selectionPath: CGPath? {
@@ -1245,15 +1271,19 @@ final class EditorState {
                 pickCloneSource(at: point)
                 return
             }
-            guard let stroke = activeStroke, let layerID = activeLayerID else { return }
+            guard let stroke = activeStroke else { return }
             activeStroke = nil
             if case .clone(let offset) = stroke.kind, let last = stroke.points.last?.location {
                 cloneSource = CGPoint(x: last.x + offset.dx, y: last.y + offset.dy)
             }
-            if editsAnyMask {
-                commitMask(stroke, to: layerID, filters: editsFilterMask)
-            } else {
-                commit(stroke, to: layerID)
+            if editsGroupMask, let groupID = activeGroupID {
+                commitGroupMask(stroke, to: groupID)
+            } else if let layerID = activeLayerID {
+                if editsAnyMask {
+                    commitMask(stroke, to: layerID, filters: editsFilterMask)
+                } else {
+                    commit(stroke, to: layerID)
+                }
             }
         case .move:
             if let guide = draggedGuide {
@@ -1780,6 +1810,52 @@ final class EditorState {
         }
     }
 
+    func editGroupMask(
+        of groupID: UUID, hides: Bool, finally: @escaping @MainActor () -> Void = {},
+        coverage: @escaping @Sendable (CGSize) -> CGImage?
+    ) {
+        let previous = queue
+        runningJobs += 1
+        queue = Task { @MainActor in
+            await previous?.value
+            let composition = read()
+            if let group = composition.group(groupID), let mask = group.mask {
+                let size = composition.size
+                let result = await Task.detached(priority: .userInitiated) { () -> GroupMask? in
+                    guard let painted = coverage(size) else { return nil }
+                    return Painter.apply(coverage: painted, toMask: mask, canvasSize: size, hides: hides)
+                }.value
+                if let result {
+                    updateGroup(groupID) { group in
+                        guard group.mask != nil else { return }
+                        group.mask = result
+                    }
+                }
+            }
+            finally()
+            runningJobs -= 1
+        }
+    }
+
+    private func commitGroupMask(_ stroke: Stroke, to groupID: UUID) {
+        let strokes = mirrored(stroke)
+        let pending = strokes.map { PendingStroke(layerID: groupID, stroke: $0, isGroupMask: true) }
+        pendingStrokes.append(contentsOf: pending)
+        let ids = Set(pending.map(\.id))
+        let hides = stroke.kind == .erase
+        editGroupMask(of: groupID, hides: hides, finally: { [weak self] in
+            self?.strokesLanded(ids)
+        }) { size in
+            Bitmap.render(size: size) { context in
+                for var stroke in strokes {
+                    stroke.kind = .paint
+                    stroke.settings.color = .white
+                    stroke.paint(in: context, canvasSize: size)
+                }
+            }
+        }
+    }
+
     private func commit(_ stroke: Stroke, to layerID: Layer.ID) {
         if actionDraft.tracks(layerID, root: recordingLayer), let pass = RecordedStroke(mirrored(stroke), canvas: composition.size) {
             actionDraft.record(pass, on: layerID)
@@ -1845,6 +1921,18 @@ final class EditorState {
     }
 
     private func applyGradient(from start: CGPoint, to end: CGPoint) {
+        if editsGroupMask, let groupID = activeGroupID {
+            let gradient = PaintGradient.fading(.white, kind: gradientKind)
+            let opacity = gradientOpacity
+            let selection = selection
+            editGroupMask(of: groupID, hides: true) { size in
+                Painter.gradient(
+                    gradient, from: start, to: end, opacity: opacity, clip: selection,
+                    onto: Bitmap.solid(size: size, color: .clear)
+                )
+            }
+            return
+        }
         guard let layerID = activeLayerID else { return }
         // On a mask, a gradient fades the layer out from where it starts.
         let onMask = editsAnyMask

@@ -769,6 +769,15 @@ extension EditorState {
     /// Adds a mask to the active layer: showing only the selection if there
     /// is one, all of the layer otherwise. Painting goes into it next.
     func addMask() {
+        if let groupID = activeGroupID, let group = composition.group(groupID) {
+            guard group.mask == nil, !composition.isLocked(group) else { return }
+            let size = composition.size
+            let mask = selection.map { GroupMask.revealing($0, canvasSize: size) }
+                ?? .revealingAll(canvasSize: size)
+            updateGroup(groupID) { $0.mask = mask }
+            isEditingMask = true
+            return
+        }
         guard let layer = activeLayer, layer.mask == nil else { return }
         let size = composition.size
         let mask = selection.map { LayerMask.revealing($0, of: layer, canvasSize: size) }
@@ -806,6 +815,12 @@ extension EditorState {
     }
 
     func deleteMask() {
+        if let groupID = activeGroupID, let group = composition.group(groupID) {
+            guard !composition.isLocked(group) else { return }
+            updateGroup(groupID) { $0.mask = nil }
+            isEditingMask = false
+            return
+        }
         updateActiveLayer { $0.mask = nil }
         isEditingMask = false
     }
@@ -828,19 +843,65 @@ extension EditorState {
     }
 
     func setMaskEnabled(_ isEnabled: Bool) {
+        if let groupID = activeGroupID {
+            updateGroup(groupID) { $0.mask?.isEnabled = isEnabled }
+            return
+        }
         updateActiveLayer { $0.mask?.isEnabled = isEnabled }
     }
 
     func invertMask() {
+        if let groupID = activeGroupID, let group = composition.group(groupID) {
+            guard !composition.isLocked(group) else { return }
+            let size = composition.size
+            updateGroup(groupID) { $0.mask = $0.mask?.inverted(canvasSize: size) }
+            return
+        }
         guard !isActiveLayerLocked else { return }
         updateActiveLayer { layer in
             layer.mask = layer.mask?.inverted()
         }
     }
 
+    func fillMask(reveal: Bool) {
+        if let groupID = activeGroupID, let group = composition.group(groupID) {
+            guard let mask = group.mask, !composition.isLocked(group) else { return }
+            let size = composition.size
+            var filled = reveal ? GroupMask.revealingAll(canvasSize: size) : GroupMask.hidingAll(canvasSize: size)
+            filled.isEnabled = mask.isEnabled
+            updateGroup(groupID) { $0.mask = filled }
+            return
+        }
+        guard let layer = activeLayer, let mask = layer.mask, !composition.isLocked(layer) else { return }
+        let color: RGBAColor = reveal ? .white : .clear
+        updateActiveLayer {
+            $0.mask?.image = LayerImage(Bitmap.solid(size: mask.image.size, color: color))
+        }
+    }
+
     /// Hides, or shows, the selected part of the active layer through its
     /// mask.
     func maskSelection(reveal: Bool) {
+        if let groupID = activeGroupID, let group = composition.group(groupID) {
+            guard let mask = group.mask, let selection, !composition.isLocked(group) else { return }
+            let size = composition.size
+            let base = mask.canvasImage(size: size)
+            let image = Bitmap.render(size: size) { context in
+                Bitmap.draw(base, in: CGRect(origin: .zero, size: size), context: context)
+                selection.clip(context, canvasSize: size)
+                if reveal {
+                    context.setFillColor(RGBAColor.white.cgColor)
+                    context.fill(CGRect(origin: .zero, size: size))
+                } else {
+                    context.clear(CGRect(origin: .zero, size: size))
+                }
+            }
+            let centered = LayerTransform(position: CGPoint(x: size.width / 2, y: size.height / 2))
+            updateGroup(groupID) {
+                $0.mask = GroupMask(image: LayerImage(image), transform: centered, isEnabled: mask.isEnabled)
+            }
+            return
+        }
         guard let layer = activeLayer, let mask = layer.mask, let selection, !composition.isLocked(layer) else { return }
         let size = composition.size
         let transform = layer.affineTransform.inverted()

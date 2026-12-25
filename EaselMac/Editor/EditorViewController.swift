@@ -402,9 +402,16 @@ extension EditorViewController: NSMenuItemValidation {
         case #selector(editSmartObjectContents(_:)):
             return state.activeLayer?.isSmartObject == true
         case #selector(addMask(_:)):
-            return hasLayer && state.activeLayer?.mask == nil
-        case #selector(applyMask(_:)), #selector(invertMask(_:)), #selector(deleteMask(_:)):
-            return state.activeLayer?.mask != nil
+            if let group = state.activeGroup { return group.mask == nil && !state.composition.isLocked(group) }
+            return hasLayer && state.activeLayer?.mask == nil && !state.isActiveLayerLocked
+        case #selector(applyMask(_:)):
+            return state.activeGroupID == nil && state.activeLayer?.mask != nil && state.activeLayer?.isAdjustment != true
+        case #selector(invertMask(_:)):
+            if let group = state.activeGroup { return group.mask != nil && !state.composition.isLocked(group) }
+            return state.activeLayer?.mask != nil && !state.isActiveLayerLocked
+        case #selector(deleteMask(_:)):
+            if let group = state.activeGroup { return group.mask != nil && !state.composition.isLocked(group) }
+            return state.activeLayer?.mask != nil && state.activeLayer?.isAdjustment != true
         case #selector(flattenImage(_:)):
             return state.composition.layers.count > 1
         case #selector(zoomToPercent(_:)):
