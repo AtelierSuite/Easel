@@ -11,14 +11,19 @@ struct CanvasView: View {
     let composition: Composition
     @Bindable var state: EditorState
     var history: CompositionHistory
+    var showsChrome = true
     @Environment(\.displayScale) private var displayScale
     #if os(iOS)
     @AppStorage("drawWithApplePencilOnly") private var drawWithApplePencilOnly = false
     #endif
 
+    @ViewBuilder
     var body: some View {
-        let viewport = state.viewport
-        ZStack(alignment: .topLeading) {
+        if !showsChrome {
+            layerStack(state.viewport)
+        } else {
+            let viewport = state.viewport
+            ZStack(alignment: .topLeading) {
             Color.workspace
 
             picture(viewport.level)
@@ -110,6 +115,7 @@ struct CanvasView: View {
         .coordinateSpace(.named(Rulers.coordinateSpace))
         .clipped()
         .onGeometryChange(for: CGSize.self) { $0.size } action: { state.viewportSize = $0 }
+        }
     }
 
     /// Everything drawn on the canvas, laid out level on `viewport`.
@@ -398,7 +404,8 @@ struct CanvasView: View {
                 .frame(width: width, height: size.height, alignment: .topLeading)
                 .clipped()
         }
-        .compositingGroup()
+        .frame(width: width * 2, height: size.height, alignment: .topLeading)
+        .drawingGroup()
         .layerEffect(
             ShaderLibrary.blendLayers(
                 .float(width), .float(Float(BlendModes.Custom(mode)?.rawValue ?? 0)),
