@@ -2,10 +2,102 @@ import CoreImage
 import Foundation
 import simd
 
+package struct CurvePoint: Equatable, Hashable, Sendable {
+    package var x: Double
+    package var y: Double
+
+    package init(x: Double, y: Double) {
+        self.x = x
+        self.y = y
+    }
+}
+
 /// Levels and curves set channel by channel, as Photoshop files carry
 /// them: the combined setting from the filter's own controls, then red,
 /// green and blue each on their own, worked out pixel by pixel.
 extension LayerFilter {
+    package static let defaultCurvePoints: [CurvePoint] = [
+        CurvePoint(x: 0, y: 0),
+        CurvePoint(x: 1, y: 1),
+    ]
+
+    package func curvePoints(for channel: Int) -> [CurvePoint] {
+        if let flat = curvePoints?.indices.contains(channel) == true ? curvePoints![channel] : nil, flat.count >= 4 {
+            var points: [CurvePoint] = []
+            for index in stride(from: 0, to: flat.count - 1, by: 2) {
+                points.append(CurvePoint(x: flat[index], y: flat[index + 1]))
+            }
+            return points.sorted { $0.x < $1.x }
+        }
+        if channel == 0, let values = curve, values.count == 5, values != Self.straightCurve {
+            return zip([0.0, 0.25, 0.5, 0.75, 1.0], values).map { CurvePoint(x: $0, y: $1) }
+        }
+        return Self.defaultCurvePoints
+    }
+
+    package mutating func setCurvePoints(_ points: [CurvePoint], for channel: Int) {
+        guard (0..<4).contains(channel) else { return }
+        let normalized = Self.normalizeCurvePoints(points)
+        var channels = curvePoints ?? Array(repeating: [], count: 4)
+        while channels.count < 4 { channels.append([]) }
+        if channel != 0, channels[0].isEmpty, let values = curve, values.count == 5, values != Self.straightCurve {
+            channels[0] = zip([0.0, 0.25, 0.5, 0.75, 1.0], values).flatMap { [$0, $1] }
+        }
+        let isStraight = normalized == Self.defaultCurvePoints
+        channels[channel] = isStraight ? [] : normalized.flatMap { [$0.x, $0.y] }
+        if channels.allSatisfy(\.isEmpty) {
+            curvePoints = nil
+            curve = Self.straightCurve
+        } else {
+            curvePoints = channels
+            let combined = curvePoints(for: 0)
+            let spline = NaturalSpline(combined.map { ($0.x, $0.y) })
+            curve = [0.0, 0.25, 0.5, 0.75, 1.0].map { min(max(spline.value(at: $0), 0), 1) }
+        }
+    }
+
+    package static func addCurvePoint(
+        _ point: CurvePoint, to points: [CurvePoint], maxPoints: Int = 16
+    ) -> (points: [CurvePoint], insertedIndex: Int)? {
+        let base = normalizeCurvePoints(points)
+        guard base.count < maxPoints else { return nil }
+        let x = min(max(point.x, 0), 1)
+        let y = min(max(point.y, 0), 1)
+        guard !base.contains(where: { abs($0.x - x) < 0.01 }) else { return nil }
+        var updated = base
+        let insertedIndex = updated.firstIndex { $0.x > x } ?? updated.count
+        updated.insert(CurvePoint(x: x, y: y), at: insertedIndex)
+        return (updated, insertedIndex)
+    }
+
+    package static func removeCurvePoint(at index: Int, from points: [CurvePoint]) -> [CurvePoint] {
+        guard points.count > 2, index > 0, index < points.count - 1 else { return points }
+        var updated = points
+        updated.remove(at: index)
+        return updated
+    }
+
+    package static func moveCurvePoint(at index: Int, to target: CurvePoint, in points: [CurvePoint]) -> [CurvePoint] {
+        guard points.indices.contains(index) else { return points }
+        var updated = points
+        let minGap = 0.01
+        let minX = index == 0 ? 0.0 : points[index - 1].x + minGap
+        let maxX = index == points.count - 1 ? 1.0 : points[index + 1].x - minGap
+        let clampedX = minX <= maxX ? min(max(target.x, minX), maxX) : points[index].x
+        updated[index] = CurvePoint(x: clampedX, y: min(max(target.y, 0), 1))
+        return updated
+    }
+
+    private static func normalizeCurvePoints(_ points: [CurvePoint]) -> [CurvePoint] {
+        guard points.count >= 2 else { return defaultCurvePoints }
+        var sorted = points
+            .map { CurvePoint(x: min(max($0.x, 0), 1), y: min(max($0.y, 0), 1)) }
+            .sorted { $0.x < $1.x }
+        for index in 1..<sorted.count where sorted[index].x <= sorted[index - 1].x {
+            sorted[index].x = min(1, sorted[index - 1].x + 0.005)
+        }
+        return sorted
+    }
     /// Whether the filter carries settings beyond its own controls.
     package var hasChannelTones: Bool {
         switch kind {

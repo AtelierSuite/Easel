@@ -250,4 +250,73 @@ struct PSDAdjustmentTests {
         #expect(PSDEaselBlock.decode(encoded, left: 0, top: 0, right: 4, bottom: 4, planes: edited) == nil)
         #expect(PSDEaselBlock.decode(encoded, left: 1, top: 0, right: 5, bottom: 4, planes: unchanged) == nil)
     }
+
+    @Test func multiPointCurveEditingPreservesArbitraryPointsAndOrdering() throws {
+        var points = LayerFilter.defaultCurvePoints
+        for (x, y) in [(0.15, 0.1), (0.35, 0.45), (0.55, 0.65), (0.72, 0.82), (0.88, 0.95)] {
+            let added = try #require(LayerFilter.addCurvePoint(CurvePoint(x: x, y: y), to: points))
+            points = added.points
+        }
+        #expect(points.count == 7)
+
+        let moved = LayerFilter.moveCurvePoint(at: 3, to: CurvePoint(x: 0.6, y: 0.7), in: points)
+        #expect(abs(moved[3].x - 0.6) < 0.001)
+        #expect(abs(moved[3].y - 0.7) < 0.001)
+
+        let clamped = LayerFilter.moveCurvePoint(at: 3, to: CurvePoint(x: 0.99, y: 0.5), in: moved)
+        #expect(clamped[3].x < clamped[4].x)
+
+        let removed = LayerFilter.removeCurvePoint(at: 3, from: clamped)
+        #expect(removed.count == 6)
+
+        #expect(LayerFilter.removeCurvePoint(at: 0, from: removed).count == 6)
+        #expect(LayerFilter.removeCurvePoint(at: removed.count - 1, from: removed).count == 6)
+    }
+
+    @Test func multiPointPerChannelCurvesRoundTripThroughPSD() throws {
+        var filter = LayerFilter(kind: .curves)
+        let combined: [CurvePoint] = [
+            CurvePoint(x: 0.0, y: 0.05),
+            CurvePoint(x: 0.15, y: 0.12),
+            CurvePoint(x: 0.30, y: 0.38),
+            CurvePoint(x: 0.50, y: 0.62),
+            CurvePoint(x: 0.70, y: 0.74),
+            CurvePoint(x: 0.85, y: 0.92),
+            CurvePoint(x: 1.0, y: 0.98),
+        ]
+        let red: [CurvePoint] = [
+            CurvePoint(x: 0.0, y: 0.0),
+            CurvePoint(x: 0.25, y: 0.4),
+            CurvePoint(x: 0.65, y: 0.8),
+            CurvePoint(x: 1.0, y: 1.0),
+        ]
+        let blue: [CurvePoint] = [
+            CurvePoint(x: 0.0, y: 0.1),
+            CurvePoint(x: 0.5, y: 0.35),
+            CurvePoint(x: 1.0, y: 0.9),
+        ]
+        filter.setCurvePoints(combined, for: 0)
+        filter.setCurvePoints(red, for: 1)
+        filter.setCurvePoints(blue, for: 3)
+
+        let read = try #require(try roundTrip(filter).adjustment)
+        #expect(read.kind == .curves)
+        let readCombined = read.curvePoints(for: 0)
+        let readRed = read.curvePoints(for: 1)
+        let readGreen = read.curvePoints(for: 2)
+        let readBlue = read.curvePoints(for: 3)
+        #expect(readCombined.count == 7)
+        #expect(readRed.count == 4)
+        #expect(readGreen == LayerFilter.defaultCurvePoints)
+        #expect(readBlue.count == 3)
+        for (a, b) in zip(readCombined, combined) {
+            #expect(abs(a.x - b.x) < 0.01 && abs(a.y - b.y) < 0.01)
+        }
+        for (a, b) in zip(readRed, red) {
+            #expect(abs(a.x - b.x) < 0.01 && abs(a.y - b.y) < 0.01)
+        }
+        for (a, b) in zip(readBlue, blue) {
+            #expect(abs(a.x - b.x) < 0.01 && abs(a.y - b.y) < 0.01)
+        }
+    }
 }
