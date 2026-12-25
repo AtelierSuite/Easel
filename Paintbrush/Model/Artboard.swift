@@ -39,7 +39,7 @@ extension Composition {
                 context.fill(CGRect(origin: .zero, size: rect.size))
             }
             context.translateBy(x: -rect.minX, y: -rect.minY)
-            CompositionRenderer.draw(CompositionRenderer.drawnLayers(self), in: context)
+            CompositionRenderer.draw(drawItems, in: context)
         }
     }
 }
