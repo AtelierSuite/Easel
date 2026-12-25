@@ -104,7 +104,8 @@ private struct SwatchPicker: View {
                     state.addSwatch(state.color)
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.footnote.weight(.semibold))
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         .frame(width: 30, height: 30)
                         .background(Circle().strokeBorder(.secondary, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
                 }

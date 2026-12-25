@@ -180,6 +180,7 @@ struct RulerView: View {
     let viewport: CanvasViewport
     /// The side the stroke under the finger is running along.
     var dockedSide: Double?
+    @ScaledMetric(relativeTo: .caption2) private var tickFontSize: CGFloat = 9
 
     var body: some View {
         let scale = viewport.scale
@@ -201,7 +202,8 @@ struct RulerView: View {
                 }
             }
             Text(verbatim: "\(ruler.degrees)°")
-                .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
@@ -236,7 +238,7 @@ struct RulerView: View {
             if isMajor, value > 0, ruler.length - value > minor {
                 context.draw(
                     Text(verbatim: "\(Int(value.rounded()))")
-                        .font(.system(size: 9).monospacedDigit())
+                        .font(.system(size: min(tickFontSize, 13)).monospacedDigit())
                         .foregroundStyle(.secondary),
                     at: CGPoint(x: x, y: 17), anchor: .top
                 )

@@ -369,7 +369,8 @@ private struct LayerRow: View {
                 if let adjustment = layer.adjustment {
                     Color.secondary.opacity(0.12)
                     Image(systemName: adjustment.kind.symbolName)
-                        .font(.system(size: 20))
+                        .font(.title3)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         .foregroundStyle(Color.accentColor)
                 } else {
                     Checkerboard(squareSize: 5)
@@ -405,7 +406,8 @@ private struct LayerRow: View {
                         .overlay {
                             if !mask.isEnabled {
                                 Image(systemName: "xmark")
-                                    .font(.system(size: 20, weight: .bold))
+                                    .font(.title3.bold())
+                                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                                     .foregroundStyle(.red)
                             }
                         }

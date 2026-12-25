@@ -340,7 +340,7 @@ private struct FilterMaskRow: View {
                     Button("FilterMask.Delete", systemImage: "trash", role: .destructive) { state.deleteFilterMask() }
                 } label: {
                     Image(systemName: "ellipsis.circle")
-                        .font(.system(size: 20))
+                        .font(.title3)
                         .foregroundStyle(.secondary)
                         .frame(width: 32, height: 32)
                         .contentShape(.rect)
@@ -511,7 +511,7 @@ struct FilterRow: View {
                 menuItems
             } label: {
                 Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 20))
+                    .font(.title3)
                     .foregroundStyle(.secondary)
                     .frame(width: 32, height: 32)
                     .contentShape(.rect)

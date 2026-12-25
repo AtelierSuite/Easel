@@ -176,7 +176,8 @@ struct GlassIconButton: View {
     var body: some View {
         Button(action: action) {
             image
-                .font(.system(size: 17))
+                .font(.body)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .frame(width: EditorToolbarMetrics.controlSize, height: EditorToolbarMetrics.controlSize)
                 .foregroundStyle(isOn ? Color.accentColor : .primary)
                 .background(isOn ? Color.accentColor.opacity(0.2) : .clear, in: .circle)
@@ -200,7 +201,8 @@ struct GlassMenuButton<Content: View>: View {
             content
         } label: {
             Image(systemName: symbol)
-                .font(.system(size: 17))
+                .font(.body)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .frame(width: EditorToolbarMetrics.controlSize, height: EditorToolbarMetrics.controlSize)
                 .foregroundStyle(Color.primary)
                 .contentShape(.circle)

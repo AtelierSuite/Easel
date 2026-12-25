@@ -47,6 +47,7 @@ extension EditorState {
 struct Rulers: View {
     @Bindable var state: EditorState
     let viewport: CanvasViewport
+    @ScaledMetric(relativeTo: .caption2) private var tickFontSize: CGFloat = 9
     static let thickness: CGFloat = 20
     static let coordinateSpace = "canvasArea"
     /// Room left under the floating title bar, which takes touches a little
@@ -104,7 +105,7 @@ struct Rulers: View {
                 }
                 if isMajor {
                     let label = Text(verbatim: "\(Int(value.rounded()))")
-                        .font(.system(size: 9).monospacedDigit())
+                        .font(.system(size: min(tickFontSize, 12)).monospacedDigit())
                         .foregroundStyle(.secondary)
                     var place = context
                     if isTop {
