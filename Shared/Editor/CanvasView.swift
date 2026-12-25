@@ -12,6 +12,9 @@ struct CanvasView: View {
     @Bindable var state: EditorState
     var history: CompositionHistory
     @Environment(\.displayScale) private var displayScale
+    #if os(iOS)
+    @AppStorage("drawWithApplePencilOnly") private var drawWithApplePencilOnly = false
+    #endif
 
     var body: some View {
         let viewport = state.viewport
@@ -28,7 +31,7 @@ struct CanvasView: View {
                     state.toolBegan(
                         at: state.viewport.canvasPoint(sample.location), pressure: sample.pressure,
                         azimuth: sample.azimuth, altitude: sample.altitude, time: sample.time,
-                        modifiers: sample.modifiers
+                        modifiers: sample.modifiers, estimationIndex: sample.estimationIndex
                     )
                 },
                 moved: { samples in
@@ -38,7 +41,7 @@ struct CanvasView: View {
                             location: viewport.canvasPoint($0.location), pressure: $0.pressure,
                             azimuth: $0.azimuth, altitude: $0.altitude, time: $0.time
                         )
-                    })
+                    }, estimationIndices: samples.map(\.estimationIndex))
                 },
                 ended: { isTap, point in
                     state.toolEnded(isTap: isTap, at: state.viewport.canvasPoint(point))
@@ -60,6 +63,24 @@ struct CanvasView: View {
             )
             #if os(iOS)
             .typing(state.presentedPanel == .text)
+            .pencilOnly(drawWithApplePencilOnly && (state.tool.usesStrokes || state.tool == .liquify))
+            .predicted { samples in
+                let viewport = state.viewport
+                state.toolPredicted(samples.map {
+                    StrokePoint(
+                        location: viewport.canvasPoint($0.location), pressure: $0.pressure,
+                        azimuth: $0.azimuth, altitude: $0.altitude, time: $0.time
+                    )
+                })
+            }
+            .estimatedUpdated { samples in
+                state.updateEstimatedStrokePoints(samples.compactMap { sample in
+                    guard let index = sample.estimationIndex else { return nil }
+                    return EditorState.EstimatedStrokeUpdate(
+                        index: index, pressure: sample.pressure, azimuth: sample.azimuth, altitude: sample.altitude
+                    )
+                })
+            }
             .contextMenu { canvasContextMenu() }
             #elseif os(macOS)
             .drawingOwnCursor(state.tool.usesStrokes || state.tool == .liquify)
@@ -524,10 +545,17 @@ struct CanvasView: View {
         return runs
     }
 
+    private func displayStroke(_ active: Stroke) -> Stroke {
+        guard !state.predictedStrokePoints.isEmpty else { return active }
+        var combined = active
+        combined.points.append(contentsOf: state.predictedStrokePoints)
+        return combined
+    }
+
     private func groupMaskStrokes(on groupID: UUID) -> [Stroke] {
         var strokes = state.pendingStrokes.filter { $0.isGroupMask && $0.layerID == groupID && !$0.hasLanded }.map(\.stroke)
         if let active = state.activeStroke, state.editsGroupMask, state.activeGroupID == groupID {
-            strokes.append(contentsOf: state.mirrored(active))
+            strokes.append(contentsOf: state.mirrored(displayStroke(active)))
         }
         return strokes
     }
@@ -538,14 +566,14 @@ struct CanvasView: View {
         let pending = state.pendingStrokes.filter { !$0.isGroupMask && $0.layerID == layerID && (!$0.hasLanded || landedShow) }
         var strokes = pending.filter { $0.isMask == mask && !$0.isFilterMask }.map(\.stroke)
         if let active = state.activeStroke, state.activeLayerID == layerID, !state.editsFilterMask, state.editsMask == mask {
-            strokes.append(contentsOf: state.mirrored(active))
+            strokes.append(contentsOf: state.mirrored(displayStroke(active)))
         }
         guard !mask else { return strokes }
         // Strokes into the filter mask show as a tint over the layer until
         // the filters are worked out again.
         var onFilterMask = pending.filter(\.isFilterMask).map(\.stroke)
         if let active = state.activeStroke, state.activeLayerID == layerID, state.editsFilterMask {
-            onFilterMask.append(contentsOf: state.mirrored(active))
+            onFilterMask.append(contentsOf: state.mirrored(displayStroke(active)))
         }
         return strokes + onFilterMask.map { stroke in
             var tinted = stroke

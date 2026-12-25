@@ -152,3 +152,79 @@ struct HoverTests {
         #expect(state.brushOutline == nil)
     }
 }
+
+@MainActor
+@Suite("Apple Pencil")
+struct ApplePencilTests {
+    private func makeState() -> EditorState {
+        let state = EditorState()
+        state.attach(to: .blank(size: CGSize(width: 40, height: 20))) { _ in }
+        return state
+    }
+
+    @Test func pencilActionsFollowPreferredAction() {
+        let state = makeState()
+        state.tool = .brush
+        state.tool = .pen
+
+        state.performPencilAction(.switchEraser)
+        #expect(state.tool == .eraser)
+        state.performPencilAction(.switchEraser)
+        #expect(state.tool == .pen)
+
+        state.performPencilAction(.switchPrevious)
+        #expect(state.tool == .eraser)
+        state.performPencilAction(.switchPrevious)
+        #expect(state.tool == .pen)
+
+        state.performPencilAction(.showColorPalette)
+        #expect(state.isShowingColorPalette == true)
+        state.performPencilAction(.showColorPalette)
+        #expect(state.isShowingColorPalette == false)
+
+        state.performPencilAction(.showInkAttributes)
+        #expect(state.tool == .brush)
+        #expect(state.isShowingInkAttributes == true)
+
+        state.performPencilAction(.ignore)
+        #expect(state.tool == .brush)
+    }
+
+    @Test func predictedPointsStayProvisionalAndClearOnMoveOrEnd() {
+        let state = makeState()
+        state.tool = .brush
+        state.toolBegan(at: CGPoint(x: 4, y: 4), pressure: 0.5)
+        state.toolPredicted([StrokePoint(location: CGPoint(x: 10, y: 10), pressure: 0.5)])
+        #expect(state.predictedStrokePoints.count == 1)
+        #expect(state.activeStroke?.points.count == 1)
+
+        state.toolMoved(to: [StrokePoint(location: CGPoint(x: 8, y: 8), pressure: 0.6)])
+        #expect(state.predictedStrokePoints.isEmpty)
+        #expect(state.activeStroke?.points.count == 2)
+
+        state.toolPredicted([StrokePoint(location: CGPoint(x: 14, y: 14), pressure: 0.6)])
+        #expect(state.predictedStrokePoints.count == 1)
+        state.toolEnded(isTap: false, at: CGPoint(x: 8, y: 8))
+        #expect(state.predictedStrokePoints.isEmpty)
+    }
+
+    @Test func estimatedStrokePropertiesUpdateInPlace() {
+        let state = makeState()
+        state.tool = .brush
+        state.toolBegan(at: CGPoint(x: 4, y: 4), pressure: 0.2, azimuth: 0.1, altitude: 0.5, estimationIndex: 42)
+        state.toolMoved(
+            to: [StrokePoint(location: CGPoint(x: 10, y: 10), pressure: 0.3, azimuth: 0.2, altitude: 0.6)],
+            estimationIndices: [43]
+        )
+        state.updateEstimatedStrokePoints([
+            EditorState.EstimatedStrokeUpdate(index: 42, pressure: 0.85, azimuth: 0.4, altitude: 0.9),
+            EditorState.EstimatedStrokeUpdate(index: 43, pressure: 0.95, azimuth: 0.5, altitude: 1.0),
+        ])
+        #expect(state.activeStroke?.points[0].pressure == 0.85)
+        #expect(state.activeStroke?.points[0].azimuth == 0.4)
+        #expect(state.activeStroke?.points[0].altitude == 0.9)
+        #expect(state.activeStroke?.points[1].pressure == 0.95)
+        #expect(state.activeStroke?.points[1].azimuth == 0.5)
+        #expect(state.activeStroke?.points[1].altitude == 1.0)
+    }
+}

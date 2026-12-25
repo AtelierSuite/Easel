@@ -58,11 +58,10 @@ extension EditorState {
 /// the colour picker.
 struct ColorWell: View {
     @Bindable var state: EditorState
-    @State private var isPresented = false
 
     var body: some View {
         Button {
-            isPresented = true
+            state.isShowingColorPalette = true
         } label: {
             Circle()
                 .fill(state.color.color)
@@ -77,7 +76,7 @@ struct ColorWell: View {
         .accessibilityValue(state.color.hexString)
         .accessibilityIdentifier("colorWell")
         .help(Text("Options.Color"))
-        .popover(isPresented: $isPresented) {
+        .popover(isPresented: $state.isShowingColorPalette) {
             SwatchPicker(state: state)
                 .presentationCompactAdaptation(.popover)
         }

@@ -5967,6 +5967,23 @@
         }
       }
     },
+    "Canvas.DrawWithApplePencilOnly" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Draw with Apple Pencil Only"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Pencilのみで描画"
+          }
+        }
+      }
+    },
     "Canvas.FitToScreen" : {
       "extractionState" : "manual",
       "localizations" : {

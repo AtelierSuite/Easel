@@ -21,6 +21,40 @@ final class EditorState {
     var tool: Tool = .brush {
         didSet { toolDidChange(from: oldValue) }
     }
+    private(set) var previousTool: Tool = .brush
+    var isShowingColorPalette = false
+    var isShowingInkAttributes = false
+
+    enum PencilAction: Equatable {
+        case ignore
+        case switchEraser
+        case switchPrevious
+        case showColorPalette
+        case showInkAttributes
+        case showContextualPalette
+    }
+
+    func performPencilAction(_ action: PencilAction) {
+        switch action {
+        case .ignore:
+            break
+        case .switchEraser:
+            tool = tool == .eraser ? (previousTool == .eraser ? .brush : previousTool) : .eraser
+        case .switchPrevious:
+            tool = previousTool
+        case .showColorPalette:
+            isShowingColorPalette.toggle()
+        case .showInkAttributes:
+            if !tool.usesStrokes && tool != .liquify { tool = .brush }
+            isShowingInkAttributes.toggle()
+        case .showContextualPalette:
+            if tool == .eraser {
+                isShowingInkAttributes.toggle()
+            } else {
+                isShowingColorPalette.toggle()
+            }
+        }
+    }
     /// The tool in hand before a tablet pen was turned over to its eraser end.
     @ObservationIgnored private var toolBeforeEraserTip: Tool?
 
@@ -230,6 +264,15 @@ final class EditorState {
     }
     /// A stroke still under the finger.
     var activeStroke: Stroke?
+    var predictedStrokePoints: [StrokePoint] = []
+    @ObservationIgnored private var estimatedPointIndices: [Int: Int] = [:]
+
+    struct EstimatedStrokeUpdate {
+        var index: Int
+        var pressure: Double
+        var azimuth: Double?
+        var altitude: Double?
+    }
     /// Strokes lifted but not yet painted into their layer, drawn over it
     /// in the meantime so nothing flickers.
     var pendingStrokes: [PendingStroke] = []
@@ -849,8 +892,11 @@ final class EditorState {
     private func toolDidChange(from old: Tool) {
         shapeBuilder = nil
         guard tool != old else { return }
+        previousTool = old
         penPath = nil
         activeStroke = nil
+        predictedStrokePoints = []
+        estimatedPointIndices.removeAll()
         smudge = nil
         draftShape = nil
         draftSelection = nil
@@ -999,8 +1045,10 @@ final class EditorState {
     /// A finger or pencil came down on the canvas.
     func toolBegan(
         at point: CGPoint, pressure: Double, azimuth: Double? = nil, altitude: Double? = nil, time: TimeInterval? = nil,
-        modifiers: EventModifiers = []
+        modifiers: EventModifiers = [], estimationIndex: Int? = nil
     ) {
+        predictedStrokePoints = []
+        estimatedPointIndices.removeAll()
         if selectionEditDraft?.refining == true {
             edgeStroke = composition.canvasRect.contains(point) ? [point] : []
             return
@@ -1040,6 +1088,7 @@ final class EditorState {
                     points: [StrokePoint(location: point, pressure: pressure, azimuth: azimuth, altitude: altitude, time: time)],
                     settings: settings, kind: tool == .brush ? .erase : .paint, clip: selection
                 )
+                if let estimationIndex { estimatedPointIndices[estimationIndex] = 0 }
                 return
             }
             if tool == .censor || tool == .clone || tool == .tone { prepareRetouchEffect() }
@@ -1047,6 +1096,7 @@ final class EditorState {
                 points: [StrokePoint(location: point, pressure: pressure, azimuth: azimuth, altitude: altitude, time: time)],
                 settings: currentBrush, kind: strokeKind, clip: selection
             )
+            if let estimationIndex { estimatedPointIndices[estimationIndex] = 0 }
             if tool == .brush, currentBrush.tip == .oil, let layerID = activeLayerID {
                 // Oil paint mixes with the layer as it is once the strokes
                 // before it are painted in, read off the main thread.
@@ -1120,7 +1170,8 @@ final class EditorState {
         }
     }
 
-    func toolMoved(to points: [StrokePoint]) {
+    func toolMoved(to points: [StrokePoint], estimationIndices: [Int?] = []) {
+        predictedStrokePoints = []
         if selectionEditDraft?.refining == true {
             if !edgeStroke.isEmpty {
                 let rect = composition.canvasRect
@@ -1135,15 +1186,20 @@ final class EditorState {
         }
         switch tool {
         case .brush, .eraser, .censor, .tone, .heal, .clone:
-            guard let edge = dockedEdge else {
+            let startIndex = activeStroke?.points.count ?? 0
+            if let edge = dockedEdge {
+                activeStroke?.points.append(contentsOf: points.map { point in
+                    var docked = point
+                    docked.location = edge.project(point.location)
+                    return docked
+                })
+            } else {
                 activeStroke?.points.append(contentsOf: points)
-                return
             }
-            activeStroke?.points.append(contentsOf: points.map { point in
-                var docked = point
-                docked.location = edge.project(point.location)
-                return docked
-            })
+            for (offset, estimationIndex) in estimationIndices.enumerated() {
+                if let estimationIndex { estimatedPointIndices[estimationIndex] = startIndex + offset }
+            }
+            return
         case .liquify:
             continueSmudge(to: points.map(\.location))
         case .move:
@@ -1239,8 +1295,37 @@ final class EditorState {
         }
     }
 
+    func toolPredicted(_ points: [StrokePoint]) {
+        guard activeStroke != nil, tool.usesStrokes else {
+            predictedStrokePoints = []
+            return
+        }
+        if let edge = dockedEdge {
+            predictedStrokePoints = points.map { point in
+                var docked = point
+                docked.location = edge.project(point.location)
+                return docked
+            }
+        } else {
+            predictedStrokePoints = points
+        }
+    }
+
+    func updateEstimatedStrokePoints(_ updates: [EstimatedStrokeUpdate]) {
+        guard activeStroke != nil else { return }
+        for update in updates {
+            guard let pointIndex = estimatedPointIndices[update.index],
+                  activeStroke?.points.indices.contains(pointIndex) == true else { continue }
+            activeStroke?.points[pointIndex].pressure = update.pressure
+            activeStroke?.points[pointIndex].azimuth = update.azimuth
+            activeStroke?.points[pointIndex].altitude = update.altitude
+        }
+    }
+
     /// The finger lifted. `isTap` when it barely moved.
     func toolEnded(isTap: Bool, at point: CGPoint) {
+        predictedStrokePoints = []
+        estimatedPointIndices.removeAll()
         if selectionEditDraft?.refining == true {
             if !edgeStroke.isEmpty, composition.canvasRect.contains(point) { edgeStroke.append(point) }
             finishEdgeStroke()
@@ -1373,6 +1458,8 @@ final class EditorState {
     func toolCancelled() {
         edgeStroke = []
         activeStroke = nil
+        predictedStrokePoints = []
+        estimatedPointIndices.removeAll()
         isSamplingColor = false
         colorSampler = nil
         colorSamplerSource = nil

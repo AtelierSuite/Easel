@@ -902,7 +902,6 @@ private struct BarNumberField: View {
 /// Everything about the brush or eraser that does not fit the bar.
 private struct BrushSettingsButton: View {
     @Bindable var state: EditorState
-    @State private var isPresented = false
     @State private var isNaming = false
     @State private var newName = ""
     @State private var isPickingTipPhoto = false
@@ -937,10 +936,10 @@ private struct BrushSettingsButton: View {
     }
 
     var body: some View {
-        GlassIconButton(symbol: "slider.horizontal.3", label: "Options.BrushSettings", isOn: isPresented) {
-            isPresented = true
+        GlassIconButton(symbol: "slider.horizontal.3", label: "Options.BrushSettings", isOn: state.isShowingInkAttributes) {
+            state.isShowingInkAttributes = true
         }
-        .popover(isPresented: $isPresented) {
+        .popover(isPresented: $state.isShowingInkAttributes) {
             Form {
                 if state.tool == .brush || state.tool == .eraser {
                     Section {

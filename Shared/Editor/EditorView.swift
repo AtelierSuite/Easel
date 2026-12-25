@@ -33,6 +33,7 @@ struct EditorView<Actions: View>: View {
     @State private var panelDetent: PresentationDetent = .medium
     @State private var bottomToolbarInset: CGFloat = 0
     @State private var isShowingUnsupportedFeatures = false
+    @AppStorage("drawWithApplePencilOnly") private var drawWithApplePencilOnly = false
 
     init(
         composition: Binding<Composition>, documentURL: URL? = nil, copyBeforeEditing: CopyBeforeEditing? = nil,
@@ -153,7 +154,11 @@ struct EditorView<Actions: View>: View {
                 return true
             }
             .onPencilDoubleTap { _ in
-                state.tool = state.tool == .eraser ? .brush : .eraser
+                state.performPencilAction(EditorState.PencilAction(UIPencilInteraction.preferredTapAction))
+            }
+            .onPencilSqueeze { phase in
+                guard case .ended = phase else { return }
+                state.performPencilAction(EditorState.PencilAction(UIPencilInteraction.preferredSqueezeAction))
             }
             .sensoryFeedback(.selection, trigger: state.tool)
             .errorAlert(state, isActive: !isCompact || state.presentedPanel == nil)
@@ -334,6 +339,7 @@ struct EditorView<Actions: View>: View {
                         set: { isOn in withAnimation(.snappy) { state.rotatesWithGestures = isOn } }
                     )
                 )
+                Toggle("Canvas.DrawWithApplePencilOnly", systemImage: "pencil.tip", isOn: $drawWithApplePencilOnly)
             }
             Section {
                 Toggle("Canvas.ShowRulers", systemImage: "ruler", isOn: $state.showsRulers)
@@ -390,6 +396,20 @@ struct EditorView<Actions: View>: View {
             controller.printInfo = info
             controller.printingItem = UIImage(cgImage: rendered)
             controller.present(animated: true)
+        }
+    }
+}
+
+extension EditorState.PencilAction {
+    init(_ preferred: UIPencilPreferredAction) {
+        switch preferred {
+        case .ignore, .runSystemShortcut: self = .ignore
+        case .switchEraser: self = .switchEraser
+        case .switchPrevious: self = .switchPrevious
+        case .showColorPalette: self = .showColorPalette
+        case .showInkAttributes: self = .showInkAttributes
+        case .showContextualPalette: self = .showContextualPalette
+        @unknown default: self = .ignore
         }
     }
 }
