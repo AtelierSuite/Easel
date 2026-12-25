@@ -60,6 +60,7 @@ struct CanvasView: View {
             )
             #if os(iOS)
             .typing(state.presentedPanel == .text)
+            .contextMenu { canvasContextMenu() }
             #elseif os(macOS)
             .drawingOwnCursor(state.tool.usesStrokes || state.tool == .liquify)
             .erasingWithEraserTip { state.useEraserTip($0) }
@@ -554,6 +555,60 @@ struct CanvasView: View {
             return tinted
         }
     }
+
+    #if os(iOS)
+    private func canvasContextMenu() -> UIMenu {
+        let hasLayer = state.activeLayer != nil
+        let hasSelection = state.selection != nil
+        let canMergeDown = state.activeLayerID.flatMap { state.composition.index(of: $0) }.map { $0 > 0 } ?? false
+
+        func action(
+            _ key: String.LocalizationValue, symbol: String, enabled: Bool = true, handler: @escaping () -> Void
+        ) -> UIAction {
+            UIAction(
+                title: String(localized: key),
+                image: UIImage(systemName: symbol),
+                attributes: enabled ? [] : [.disabled]
+            ) { _ in handler() }
+        }
+
+        let clipboard = UIMenu(options: .displayInline, children: [
+            action("Edit.Cut", symbol: "scissors", enabled: hasSelection) { state.cutToClipboard() },
+            action("Edit.Copy", symbol: "doc.on.doc", enabled: hasLayer) { state.copyToClipboard() },
+            action("Edit.Paste", symbol: "doc.on.clipboard") { state.pasteFromClipboard() },
+        ])
+        let selection = UIMenu(options: .displayInline, children: [
+            action("Select.All", symbol: "selection.pin.in.out") { state.selectAll() },
+            action("Select.Deselect", symbol: "xmark.square", enabled: hasSelection) { state.deselect() },
+            action("Select.Invert", symbol: "square.on.square.intersection.dashed", enabled: hasSelection) {
+                state.invertSelection()
+            },
+            action("Select.CopyToLayer", symbol: "plus.square.on.square", enabled: hasSelection) {
+                state.copySelectionToNewLayer(cut: false)
+            },
+            action("Select.Fill", symbol: "drop.fill", enabled: hasSelection) { state.fillSelection() },
+            action("Select.CropToSelection", symbol: "crop", enabled: hasSelection) { state.cropToSelection() },
+        ])
+        let layers = UIMenu(options: .displayInline, children: [
+            action("Layers.NewLayer", symbol: "plus") { state.addEmptyLayer() },
+            action("Layers.Duplicate", symbol: "square.on.square", enabled: hasLayer) {
+                if let id = state.activeLayerID { state.duplicateLayer(id) }
+            },
+            action("Layers.MergeDown", symbol: "square.3.layers.3d.down.forward", enabled: canMergeDown) {
+                if let id = state.activeLayerID { state.mergeDown(id) }
+            },
+        ])
+        let view = UIMenu(options: .displayInline, children: [
+            action("Canvas.FitToScreen", symbol: "arrow.down.right.and.arrow.up.left") {
+                withAnimation(.snappy) { state.fitCanvas() }
+            },
+            action("Canvas.ActualSize", symbol: "1.magnifyingglass") {
+                withAnimation(.snappy) { state.zoomToActualSize(displayScale: displayScale) }
+            },
+        ])
+        return UIMenu(children: [clipboard, selection, layers, view])
+    }
+    #endif
 }
 
 /// Retouching shown over a layer before it is painted in.

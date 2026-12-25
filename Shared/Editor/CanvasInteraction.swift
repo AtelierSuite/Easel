@@ -55,10 +55,17 @@ struct CanvasInteraction: UIViewRepresentable {
     var rulerTurned: (Double, CGPoint) -> Void = { _, _ in /* Optional. */ }
     var rulerResized: (Double) -> Void = { _ in /* Optional. */ }
     var isTyping = false
+    var contextMenu: (() -> UIMenu?)?
 
     func typing(_ isTyping: Bool) -> Self {
         var interaction = self
         interaction.isTyping = isTyping
+        return interaction
+    }
+
+    func contextMenu(_ menu: @escaping () -> UIMenu?) -> Self {
+        var interaction = self
+        interaction.contextMenu = menu
         return interaction
     }
 
@@ -79,7 +86,7 @@ struct CanvasInteraction: UIViewRepresentable {
         let pinch = UIPinchGestureRecognizer(target: coordinator, action: #selector(Coordinator.pinch(_:)))
         let pan = UIPanGestureRecognizer(target: coordinator, action: #selector(Coordinator.pan(_:)))
         pan.minimumNumberOfTouches = 2
-        pan.allowedScrollTypesMask = .continuous
+        pan.allowedScrollTypesMask = .all
         let rotation = UIRotationGestureRecognizer(target: coordinator, action: #selector(Coordinator.rotate(_:)))
         let undo = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.undo(_:)))
         undo.numberOfTouchesRequired = 2
@@ -88,10 +95,12 @@ struct CanvasInteraction: UIViewRepresentable {
         let hover = UIHoverGestureRecognizer(target: coordinator, action: #selector(Coordinator.hover(_:)))
         coordinator.strokeRecognizer = stroke
         coordinator.spacePanRecognizer = spacePan
+        coordinator.panRecognizer = pan
         for recognizer in [stroke, spacePan, pinch, pan, rotation, undo, redo, hover] as [UIGestureRecognizer] {
             recognizer.delegate = coordinator
             view.addGestureRecognizer(recognizer)
         }
+        view.addInteraction(UIContextMenuInteraction(delegate: coordinator))
 
         let rulerPan = UIPanGestureRecognizer(target: coordinator, action: #selector(Coordinator.rulerPan(_:)))
         rulerPan.maximumNumberOfTouches = 2
@@ -114,11 +123,12 @@ struct CanvasInteraction: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate, UIContextMenuInteractionDelegate {
         var parent: CanvasInteraction
         weak var canvasView: CanvasTouchView?
         weak var strokeRecognizer: StrokeGestureRecognizer?
         weak var spacePanRecognizer: UIPanGestureRecognizer?
+        weak var panRecognizer: UIPanGestureRecognizer?
         private var lastPinchScale: CGFloat = 1
         /// Where the turn was last passed on; nil until the fingers have
         /// turned far enough to mean it, so a pinch doesn't wobble the view.
@@ -175,10 +185,16 @@ struct CanvasInteraction: UIViewRepresentable {
         }
 
         @objc func pan(_ recognizer: UIPanGestureRecognizer) {
-            guard recognizer.state == .changed else { return }
+            guard recognizer.state == .changed || recognizer.state == .ended else { return }
             let translation = recognizer.translation(in: recognizer.view)
+            guard translation != .zero else { return }
             recognizer.setTranslation(.zero, in: recognizer.view)
-            parent.panned(CGSize(width: translation.x, height: translation.y))
+            if recognizer === panRecognizer,
+               recognizer.modifierFlags.contains(.command) || recognizer.modifierFlags.contains(.alternate) {
+                parent.zoomed(exp(Double(translation.y) * 0.01), recognizer.location(in: recognizer.view))
+            } else {
+                parent.panned(CGSize(width: translation.x, height: translation.y))
+            }
         }
 
         @objc func rotate(_ recognizer: UIRotationGestureRecognizer) {
@@ -293,6 +309,18 @@ struct CanvasInteraction: UIViewRepresentable {
             // Two fingers tapping is an undo, not the start of a three
             // finger redo.
             gestureRecognizer.numberOfTouchesForTap == 2 && other.numberOfTouchesForTap == 3
+        }
+
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            configurationForMenuAtLocation location: CGPoint
+        ) -> UIContextMenuConfiguration? {
+            if let view = canvasView,
+               view.gestureRecognizers?.contains(where: { $0.delegate === self && $0.numberOfTouches > 0 }) == true {
+                return nil
+            }
+            guard let menu = parent.contextMenu?() else { return nil }
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
         }
     }
 }
