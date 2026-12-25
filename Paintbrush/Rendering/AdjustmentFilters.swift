@@ -146,17 +146,12 @@ extension LayerFilter {
         for (weight, ink) in zip(weights, inks) where weight > 0 && ink.contains(where: { $0 != 0 }) {
             for channel in 0..<3 {
                 let value = color[channel]
-                var changed: Double
-                if relative {
-                    changed = min(max(value - (1 - value) * ink[channel], 0), 1)
-                    changed = min(max(changed - (1 - changed) * ink[3], 0), 1)
-                } else {
-                    changed = min(max(value - ink[channel] - ink[3], 0), 1)
-                }
-                result[channel] += (changed - value) * weight
+                var delta = (-1 - ink[channel]) * ink[3] - ink[channel]
+                if relative { delta *= 1 - value }
+                result[channel] += min(max(delta, -value), 1 - value) * weight
             }
         }
-        return result
+        return result.clamped(lowerBound: .zero, upperBound: .one)
     }
 
     /// Variations: each tonal range's push towards red, green and blue and
