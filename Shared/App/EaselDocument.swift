@@ -28,12 +28,12 @@ struct EaselDocument: FileDocument {
     /// then they are saved as an Easel copy before they are edited, as is
     /// a picture too large to be read whole.
     static let readableContentTypes: [UTType] = [
-        .easelImage, .pdf, .illustratorArtwork, .zip, .png, .jpeg, .heic, .photoshopImage, .photoshopLargeImage,
-        .pixelmatorProImage, .pixelmatorProPackage,
+        .easelImage, .pdf, .illustratorArtwork, .zip, .png, .jpeg, .heic, .tiff, .webP, .gif,
+        .photoshopImage, .photoshopLargeImage, .pixelmatorProImage, .pixelmatorProPackage,
     ]
     static let writableContentTypes: [UTType] = [
-        .easelImage, .zip, .png, .jpeg, .heic, .photoshopImage, .photoshopLargeImage,
-        .pixelmatorProImage, .pixelmatorProPackage,
+        .easelImage, .zip, .png, .jpeg, .heic, .tiff, .webP, .gif,
+        .photoshopImage, .photoshopLargeImage, .pixelmatorProImage, .pixelmatorProPackage,
     ]
 
     var composition: Composition
@@ -147,6 +147,6 @@ struct EaselDocument: FileDocument {
     }
 
     private static func pictureType(for contentType: UTType) -> UTType? {
-        [UTType.png, .heic, .jpeg].first { contentType.conforms(to: $0) }
+        [UTType.png, .heic, .jpeg, .tiff, .webP, .gif].first { contentType.conforms(to: $0) }
     }
 }
