@@ -319,8 +319,6 @@ package enum PSDSmartFilters {
             guard case .rawData(let bytes) = settings["LqMe"], let mesh = PSDLiquifyMesh.mesh(from: bytes, placement: placement) else { return nil }
             return make(.liquify) { $0.mesh = mesh }
         case "adaptCorrect":
-            // Shadows/Highlights. Photoshop's id for it is not known, so one
-            // changed here goes back to Photoshop as pixels.
             return make(.shadowsHighlights) { filter in
                 for (offset, key) in [(0, "sdwM"), (3, "hglM")] {
                     guard let tone = settings[key]?.descriptor else { continue }
@@ -821,6 +819,20 @@ package enum PSDSmartFilters {
             }
             return entry("Levels...", "Lvls", [
                 ("presetKind", .enumerated(type: "presetKindType", value: "presetKindCustom")), ("Adjs", .list(adjustments)),
+            ])
+        case .shadowsHighlights:
+            func tone(_ offset: Int) -> PSDDescriptor.Value {
+                .descriptor(PSDDescriptor(classID: "adaptCorrectTones", items: [
+                    ("Amnt", .unit("#Prc", filter.value(offset))),
+                    ("Wdth", .unit("#Prc", filter.value(offset + 1))),
+                    ("Rds ", .integer(Int32(min(max((filter.value(offset + 2) * unit).rounded(), 0), 2500)))),
+                ]))
+            }
+            return numbered("Shadows/Highlights...", 626, "adaptCorrect", [
+                ("sdwM", tone(0)), ("hglM", tone(3)),
+                ("BlcC", .double(filter.value(8))), ("WhtC", .double(filter.value(9))),
+                ("Cntr", .integer(Int32(filter.value(7).rounded()))),
+                ("ClrC", .integer(Int32(filter.value(6).rounded()))),
             ])
         case .brightness where filter.hasPhotoshopSettings, .contrast where filter.hasPhotoshopSettings:
             return entry("Brightness/Contrast...", "BrgC", [

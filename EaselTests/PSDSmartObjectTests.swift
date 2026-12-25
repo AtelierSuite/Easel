@@ -344,6 +344,20 @@ struct PSDSmartObjectTests {
         #expect(read.photoshopFilter?.id == 1)
     }
 
+    @Test func editedShadowsHighlightsRoundTripsAsSmartFilter() throws {
+        var filter = LayerFilter(kind: .shadowsHighlights)
+        filter.values = [45, 55, 750, 20, 35, 500, 15, -12, 0.25, 0.15]
+        var layer = smartLayer(transform: LayerTransform(position: CGPoint(x: 40, y: 30), scaleX: 2, scaleY: 2))
+        layer.filters = [filter]
+        let readLayer = try #require(try roundTrip([layer]).layers.first)
+        #expect(readLayer.isSmartObject)
+        let read = try #require(readLayer.filters.first)
+        #expect(read.kind == .shadowsHighlights)
+        for index in 0..<10 {
+            #expect(abs(read.value(index) - filter.value(index)) < 0.01)
+        }
+    }
+
     @Test func aFilterLeftAloneGoesBackAsPhotoshopHadIt() throws {
         var layer = smartLayer(transform: LayerTransform(position: CGPoint(x: 40, y: 30)))
         layer.filters = [LayerFilter(kind: .reduceNoise)]
