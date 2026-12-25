@@ -233,13 +233,49 @@ package enum PSDWriter {
                                             maskParameters: group.photoshop?.maskParameters.map { [UInt8]($0) } ?? [], large: large))
             }
         }
+        func needsFallback(_ layer: Layer) -> Bool {
+            layer.adjustment != nil && layer.photoshop?.adjustmentBlocks(for: layer) == nil
+                && layer.adjustment.flatMap(PSDAdjustments.blocks(for:)) == nil
+        }
+        let hasFallback = composition.layers.contains(where: needsFallback)
+        let visibleLayers = hasFallback ? composition.displayLayers.enumerated().filter(\.element.isVisible) : []
+        var runningContext: CGContext?
+        var compositedCount = 0
+        func flattenAdjustment(_ original: Layer, at index: Int) -> Layer {
+            var layer = original
+            var plain = layer.with(opacity: 1, blendMode: .normal)
+            plain.mask = nil
+            plain.isVisible = true
+            if runningContext == nil { runningContext = Bitmap.context(size: composition.size) }
+            guard let context = runningContext else { return composition.flattenedAdjustment(at: index) }
+            let upto = visibleLayers.firstIndex { $0.offset >= index } ?? visibleLayers.count
+            var commitEnd = upto
+            if plain.isClipped {
+                while commitEnd > compositedCount {
+                    commitEnd -= 1
+                    if !visibleLayers[commitEnd].element.isClipped { break }
+                }
+            }
+            if commitEnd > compositedCount {
+                CompositionRenderer.draw(visibleLayers[compositedCount..<commitEnd].map(\.element), in: context)
+                compositedCount = commitEnd
+            }
+            let image = Bitmap.render(size: composition.size) { temp in
+                if let base = context.makeImage() {
+                    Bitmap.draw(base, in: CGRect(origin: .zero, size: composition.size), context: temp)
+                }
+                let tail = visibleLayers[commitEnd..<upto].map(\.element) + [plain]
+                CompositionRenderer.draw(tail, in: temp)
+            }
+            layer.image = LayerImage(image)
+            layer.adjustment = nil
+            layer.transform = LayerTransform(position: CGPoint(x: composition.size.width / 2, y: composition.size.height / 2))
+            return layer
+        }
         for (index, original) in composition.layers.enumerated() {
             var layer = original
-            if layer.adjustment != nil, layer.photoshop?.adjustmentBlocks(for: layer) == nil,
-               layer.adjustment.flatMap(PSDAdjustments.blocks(for:)) == nil {
-                // An adjustment Photoshop has nothing like goes as what it
-                // makes of the layers beneath, shown as the adjustment is.
-                layer = composition.flattenedAdjustment(at: index)
+            if needsFallback(layer) {
+                layer = flattenAdjustment(layer, at: index)
             }
             let chain = composition.ancestors(of: layer.groupID).reversed().map(\.id)
             var common = 0
@@ -365,13 +401,12 @@ package enum PSDWriter {
             plain.fillOpacity = 1
             blocks.append(("iOpa", [UInt8((min(max(layer.fillOpacity, 0), 1) * 255).rounded()), 0, 0, 0]))
         }
-        // What is drawn out: the canvas, and a layer only moved also
-        // whatever of it lies past the canvas's edges, so nothing is lost.
-        let frame = drawnFrame(for: layer, canvasSize: canvasSize)
+        let frame = drawnFrame(for: plain, canvasSize: canvasSize)
         plain.transform.position.x -= frame.minX
         plain.transform.position.y -= frame.minY
         let entry = native?.entries[layer.id]
-        let pixels = adjustment == nil && entry == nil ? Self.pixels(of: CompositionRenderer.render(layers: [plain], size: frame.size), in: space) : nil
+        let pixels = adjustment == nil && entry == nil && !frame.isEmpty
+            ? Self.pixels(of: CompositionRenderer.render(layers: [plain], size: frame.size), in: space) : nil
         let rect = entry?.rect ?? pixels.map { opaqueBounds($0).offsetBy(dx: frame.minX, dy: frame.minY) } ?? .zero
         // A mask over an adjustment covers the canvas; otherwise the pixels.
         let maskRect: CGRect
@@ -401,21 +436,21 @@ package enum PSDWriter {
             mask = (maskRect, data, layer.mask?.isEnabled != true)
             channels.append((-2, data))
         } else if let layerMask = layer.mask {
-            // The mask drawn where the layer sits; the rest of the canvas
-            // shows, as an Easel mask does past the layer's edges.
-            let maskFrame = adjustment == nil ? frame : CGRect(origin: .zero, size: canvasSize)
-            let maskImage = Bitmap.render(size: maskFrame.size) { context in
-                context.setFillColor(RGBAColor.white.cgColor)
-                context.fill(CGRect(origin: .zero, size: maskFrame.size))
-                context.translateBy(x: -maskFrame.minX, y: -maskFrame.minY)
-                context.concatenate(layer.affineTransform)
-                context.clear(CGRect(origin: .zero, size: layer.image.size))
-                Bitmap.draw(layerMask.image.cgImage, in: CGRect(origin: .zero, size: layer.image.size), context: context)
-            }
-            if let maskPixels = Bitmap.pixels(of: maskImage), maskRect.width > 0 {
-                let alpha = planes(maskPixels, rect: maskRect.offsetBy(dx: -maskFrame.minX, dy: -maskFrame.minY))[3]
-                mask = (maskRect, channelData(alpha, width: Int(maskRect.width), height: Int(maskRect.height), large: large), !layerMask.isEnabled)
-                channels.append((-2, mask!.data))
+            let maskFrame = adjustment == nil ? maskRect : CGRect(origin: .zero, size: canvasSize)
+            if maskFrame.width > 0, maskFrame.height > 0 {
+                let maskImage = Bitmap.render(size: maskFrame.size) { context in
+                    context.setFillColor(RGBAColor.white.cgColor)
+                    context.fill(CGRect(origin: .zero, size: maskFrame.size))
+                    context.translateBy(x: -maskFrame.minX, y: -maskFrame.minY)
+                    context.concatenate(layer.affineTransform)
+                    context.clear(CGRect(origin: .zero, size: layer.image.size))
+                    Bitmap.draw(layerMask.image.cgImage, in: CGRect(origin: .zero, size: layer.image.size), context: context)
+                }
+                if let maskPixels = Bitmap.pixels(of: maskImage) {
+                    let alpha = planes(maskPixels, rect: CGRect(origin: .zero, size: maskFrame.size))[3]
+                    mask = (maskRect, channelData(alpha, width: Int(maskRect.width), height: Int(maskRect.height), large: large), !layerMask.isEnabled)
+                    channels.append((-2, mask!.data))
+                }
             }
         }
 
@@ -584,20 +619,29 @@ package enum PSDWriter {
         return drawn ? PixelBuffer(width: width, height: height, bytes: data) : nil
     }
 
-    /// The canvas, grown to take in a layer that is only moved, whole
-    /// pixels at a time, so its pixels go out as they are, past the
-    /// canvas's edges too. Turned or scaled layers would be redrawn, so
-    /// they go as they show on the canvas.
     private static func drawnFrame(for layer: Layer, canvasSize: CGSize) -> CGRect {
         let canvas = CGRect(origin: .zero, size: canvasSize)
+        guard layer.adjustment == nil else { return canvas }
+        let bounds: CGRect
+        if layer.hasActiveEffects {
+            let styled = layer.styledImage
+            bounds = layer.paddedRect(imageWidth: styled.composite.width, padding: styled.padding)
+                .applying(layer.affineTransform)
+        } else {
+            bounds = layer.bounds
+        }
+        guard !bounds.isEmpty else { return .zero }
         let transform = layer.transform
-        guard layer.adjustment == nil, transform.scaleX == 1, transform.scaleY == 1, transform.rotation == 0 else { return canvas }
-        let own = layer.bounds
-        let origin = CGPoint(x: own.minX.rounded(), y: own.minY.rounded())
-        guard abs(own.minX - origin.x) < 0.001, abs(own.minY - origin.y) < 0.001 else { return canvas }
-        let frame = canvas.union(CGRect(origin: origin, size: own.size))
-        guard Bitmap.fits(frame.size) else { return canvas }
-        return frame
+        if transform.scaleX == 1, transform.scaleY == 1, transform.rotation == 0 {
+            let own = layer.bounds
+            let origin = CGPoint(x: own.minX.rounded(), y: own.minY.rounded())
+            if abs(own.minX - origin.x) < 0.001, abs(own.minY - origin.y) < 0.001 {
+                let frame = bounds.integral
+                if Bitmap.fits(frame.size) { return frame }
+            }
+        }
+        let clipped = bounds.insetBy(dx: -1, dy: -1).integral.intersection(canvas)
+        return clipped.isNull ? .zero : clipped
     }
 
     /// The smallest rectangle holding every visible pixel.

@@ -979,6 +979,35 @@ struct PSDWriterTests {
         #expect(written.alpha > 250 && abs(written.red - expected.red) < 4 && abs(written.green - expected.green) < 4)
     }
 
+    @Test func multipleUnsupportedAdjustmentsShareRunningComposite() throws {
+        var composition = Composition(size: size, layers: [
+            Layer(name: "Back", image: LayerImage(TestImages.solid(RGBAColor(red: 0.9, green: 0.2, blue: 0.2), width: 20, height: 10)), canvasSize: size),
+        ])
+        var sepia = composition.adjustmentLayer(.sepia)
+        sepia.adjustment?.amount = 0.8
+        var accent = Layer(
+            name: "Accent",
+            image: LayerImage(TestImages.solid(RGBAColor(red: 0.1, green: 0.4, blue: 0.9), width: 6, height: 6)),
+            transform: LayerTransform(position: CGPoint(x: 15, y: 5))
+        )
+        accent.opacity = 0.7
+        var second = composition.adjustmentLayer(.sepia)
+        second.adjustment?.amount = 0.5
+        composition.layers += [sepia, accent, second]
+
+        let read = try PSDReader.composition(from: try PSDWriter.data(for: composition))
+        #expect(read.layers.count == 4)
+        let expected = CompositionRenderer.render(composition)
+        let actual = CompositionRenderer.render(read)
+        for point in [(4, 5), (15, 5)] {
+            let a = TestImages.pixel(actual, x: point.0, y: point.1)
+            let b = TestImages.pixel(expected, x: point.0, y: point.1)
+            #expect(abs(a.red - b.red) <= 4)
+            #expect(abs(a.green - b.green) <= 4)
+            #expect(abs(a.blue - b.blue) <= 4)
+        }
+    }
+
     @Test func largeDocumentsSurviveTheRoundTrip() throws {
         var composition = sample()
         composition.photoshop = PhotoshopDocumentExtras(blocks: [.init(key: "cinf", data: Data([1, 2, 3, 4]))])
