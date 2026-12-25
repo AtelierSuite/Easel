@@ -310,6 +310,13 @@ struct EditorView<Actions: View>: View {
                     .disabled(composition.guides.isEmpty)
             }
             Section {
+                if Bundle.main.bundleURL.pathExtension != "appex", UIPrintInteractionController.isPrintingAvailable {
+                    Button("Toolbar.Print", systemImage: "printer") {
+                        printComposition()
+                    }
+                    .keyboardShortcut("p", modifiers: .command)
+                    .accessibilityIdentifier("print")
+                }
                 if !composition.writeBackLosses.isEmpty {
                     Button("Toolbar.UnsupportedFeatures", systemImage: "exclamationmark.triangle") {
                         isShowingUnsupportedFeatures = true
@@ -336,6 +343,23 @@ struct EditorView<Actions: View>: View {
         Button("Edit.Copy", systemImage: "doc.on.doc") { state.copyToClipboard() }
             .disabled(state.activeLayer == nil)
         Button("Edit.Paste", systemImage: "doc.on.clipboard") { state.pasteFromClipboard() }
+    }
+
+    private func printComposition() {
+        guard UIPrintInteractionController.isPrintingAvailable else { return }
+        let snapshot = state.composition
+        Task {
+            let rendered = await Task.detached(priority: .userInitiated) {
+                CompositionRenderer.render(snapshot)
+            }.value
+            let controller = UIPrintInteractionController.shared
+            let info = UIPrintInfo(dictionary: nil)
+            info.outputType = .photo
+            info.jobName = String(localized: "Export.DefaultName")
+            controller.printInfo = info
+            controller.printingItem = UIImage(cgImage: rendered)
+            controller.present(animated: true)
+        }
     }
 }
 

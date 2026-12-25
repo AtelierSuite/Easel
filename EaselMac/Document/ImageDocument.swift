@@ -182,6 +182,42 @@ final class ImageDocument: NSDocument {
     func convertToEasel() {
         saveCopy { _ in /* The window follows the copy, or stays as it was. */ }
     }
+
+    // MARK: - Printing
+
+    override func printOperation(withSettings printSettings: [NSPrintInfo.AttributeKey: Any]) throws -> NSPrintOperation {
+        let info = printInfo.copy() as! NSPrintInfo
+        info.dictionary().addEntries(from: printSettings)
+        info.horizontalPagination = .fit
+        info.verticalPagination = .fit
+        info.isHorizontallyCentered = true
+        info.isVerticallyCentered = true
+
+        let rendered = CompositionRenderer.render(composition)
+        let view = PrintableImageView(image: rendered)
+        let operation = NSPrintOperation(view: view, printInfo: info)
+        operation.jobTitle = displayName
+        operation.printPanel.options.insert([.showsPaperSize, .showsOrientation, .showsScaling])
+        return operation
+    }
+}
+
+private final class PrintableImageView: NSView {
+    private let image: CGImage
+
+    init(image: CGImage) {
+        self.image = image
+        super.init(frame: NSRect(x: 0, y: 0, width: image.width, height: image.height))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.interpolationQuality = .high
+        context.draw(image, in: bounds)
+    }
 }
 
 /// Hands the result of a Save panel run for a document to a closure, as the

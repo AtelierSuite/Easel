@@ -64,6 +64,9 @@ enum MainMenu {
         menu.addItem(export)
         menu.addItem(item(String(localized: "TitleMenu.ConvertToEasel"), #selector(EditorWindowController.convertToEasel(_:))))
         menu.addItem(item(String(localized: "Toolbar.UnsupportedFeatures"), #selector(EditorViewController.showUnsupportedFeatures(_:))))
+        menu.addItem(.separator())
+        menu.addItem(item(String(localized: "Menu.PageSetup"), #selector(NSDocument.runPageLayout(_:)), "p", [.command, .shift]))
+        menu.addItem(item(String(localized: "Menu.Print"), #selector(NSDocument.printDocument(_:)), "p"))
         return menu
     }
 
