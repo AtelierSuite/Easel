@@ -386,6 +386,7 @@ final class EditorState {
     /// The adjustment or filter preview being worked out, which a newer one
     /// replaces.
     @ObservationIgnored var previewTask: Task<Void, Never>?
+    var isDraggingFilterSlider = false
     /// For each layer with filters, its newest filtered pixels and what they
     /// were worked out from. Kept on screen while newer ones are worked out,
     /// and observed, so the canvas redraws as each arrives.
@@ -663,12 +664,17 @@ final class EditorState {
     /// Longest side of the copy a filtered layer is shown from: plenty for a
     /// screen, and small enough for filters to follow a slider.
     nonisolated static let filterDisplaySize = 3000
+    nonisolated static let filterDragPreviewSize = 800
+
+    var currentFilterDisplaySize: Int {
+        isDraggingFilterSlider ? Self.filterDragPreviewSize : Self.filterDisplaySize
+    }
 
     /// What to show for a layer: its own pixels, or — when it has filters —
     /// the newest filtered copy ready, asking for a fresher one if needed.
     func displayImage(for layer: Layer) -> CGImage {
         guard layer.hasActiveFilters else { return layer.image.cgImage }
-        let key = FilterCache.Key(layer: layer, maxPixelSize: Self.filterDisplaySize)
+        let key = FilterCache.Key(layer: layer, maxPixelSize: currentFilterDisplaySize)
         let shown = filteredDisplay[layer.id]
         if let shown, shown.key == key { return shown.image }
         requestFiltering(layer.id, key: key, source: layer.image, filterMask: layer.activeFilterMask)
@@ -710,7 +716,7 @@ final class EditorState {
     /// without effects, or before the first copy is ready.
     func styledDisplay(for layer: Layer) -> StyledLayer? {
         guard layer.isStyled else { return nil }
-        let key = StyleCache.Key(layer: layer, maxPixelSize: Self.filterDisplaySize)
+        let key = StyleCache.Key(layer: layer, maxPixelSize: currentFilterDisplaySize)
         let shown = styledDisplay[layer.id]
         if let shown, shown.key == key { return shown.styled }
         wantedStyles[layer.id] = (key, layer)

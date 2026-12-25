@@ -396,7 +396,9 @@ struct FilterRow: View {
                 if filter.kind == .hsl { hslControls }
                 if filter.kind == .replaceColor { replaceControls }
                 if filter.kind == .curves {
-                    CurveEditor(values: filter.curve ?? LayerFilter.straightCurve, histogram: histogram) { values in
+                    CurveEditor(values: filter.curve ?? LayerFilter.straightCurve, histogram: histogram, onEditingChanged: { editing in
+                        state.isDraggingFilterSlider = editing
+                    }) { values in
                         state.updateFilter(filter.id) { filter in
                             filter.curve = values
                             // The combined curve now follows the five points.
@@ -415,6 +417,7 @@ struct FilterRow: View {
                     valueText: "\(Int((filter.amount * 100).rounded()))"
                 )
                 .typed(scale: 100)
+                .onEditingChanged { state.isDraggingFilterSlider = $0 }
                 .accessibilityIdentifier("filterAmount.\(filter.kind.rawValue)")
                 }
                 if filter.kind.hasAngle {
@@ -423,6 +426,7 @@ struct FilterRow: View {
                         valueText: "\(Int(filter.angle.rounded()))°"
                     )
                     .typed(scale: 1, suffix: "°")
+                    .onEditingChanged { state.isDraggingFilterSlider = $0 }
                 }
                 if filter.kind.hasRadius {
                     LabeledSlider(
@@ -430,6 +434,7 @@ struct FilterRow: View {
                         valueText: "\(Int(((filter.radius ?? 0.3) * 100).rounded()))"
                     )
                     .typed(scale: 100)
+                    .onEditingChanged { state.isDraggingFilterSlider = $0 }
                 }
                 if filter.kind.hasCenter {
                     LabeledSlider(
@@ -437,11 +442,13 @@ struct FilterRow: View {
                         valueText: "\(Int((filter.centerX * 100).rounded()))%"
                     )
                     .typed(scale: 100, suffix: "%")
+                    .onEditingChanged { state.isDraggingFilterSlider = $0 }
                     LabeledSlider(
                         label: "LayerFilters.CenterY", value: binding(\.centerY),
                         valueText: "\(Int((filter.centerY * 100).rounded()))%"
                     )
                     .typed(scale: 100, suffix: "%")
+                    .onEditingChanged { state.isDraggingFilterSlider = $0 }
                 }
             }
             .disabled(!filter.isEnabled)
@@ -449,6 +456,7 @@ struct FilterRow: View {
         }
         .padding(.vertical, 4)
         .contextMenu { menuItems }
+        .onDisappear { state.isDraggingFilterSlider = false }
         // Keyed on what lies beneath an adjustment layer too, so the
         // histogram follows changes there.
         .task(id: filter.kind == .levels || filter.kind == .curves ? state.histogramSourceForActiveLayer() : nil) {
@@ -626,6 +634,7 @@ struct FilterRow: View {
                 ),
                 range: -200...200, valueText: "\(Int(filter.value(index).rounded()))%"
             )
+            .onEditingChanged { state.isDraggingFilterSlider = $0 }
         }
     }
 
@@ -651,6 +660,7 @@ struct FilterRow: View {
                 ),
                 range: range, valueText: "\(Int(filter.value(index).rounded()))%"
             )
+            .onEditingChanged { state.isDraggingFilterSlider = $0 }
         }
         settingControls(from: extra)
     }
@@ -735,6 +745,7 @@ struct FilterRow: View {
                 ),
                 range: -64...64, valueText: "\(Int(points[index].x.rounded()))"
             )
+            .onEditingChanged { state.isDraggingFilterSlider = $0 }
         }
     }
 
@@ -804,6 +815,7 @@ struct FilterRow: View {
                     label: LocalizedStringKey(parameter.labelKey), value: value, range: parameter.range,
                     valueText: valueText(value.wrappedValue, style: parameter.style)
                 )
+                .onEditingChanged { state.isDraggingFilterSlider = $0 }
             }
         }
     }
@@ -832,14 +844,17 @@ struct FilterRow: View {
             label: "LayerFilters.Black", value: optionalBinding(\.black, default: 0), range: 0...0.9,
             valueText: "\(Int(((filter.black ?? 0) * 255).rounded()))"
         )
+        .onEditingChanged { state.isDraggingFilterSlider = $0 }
         LabeledSlider(
             label: "LayerFilters.Gamma", value: optionalBinding(\.gamma, default: 1), range: 0.2...3,
             valueText: String(format: "%.2f", filter.gamma ?? 1)
         )
+        .onEditingChanged { state.isDraggingFilterSlider = $0 }
         LabeledSlider(
             label: "LayerFilters.White", value: optionalBinding(\.white, default: 1), range: 0.1...1,
             valueText: "\(Int(((filter.white ?? 1) * 255).rounded()))"
         )
+        .onEditingChanged { state.isDraggingFilterSlider = $0 }
     }
 
     @ViewBuilder
@@ -879,6 +894,7 @@ struct FilterRow: View {
                 range: -1...1,
                 valueText: "\(Int(((filter.hslBands ?? LayerFilter.neutralHSL)[band * 3 + part] * 100).rounded()))"
             )
+            .onEditingChanged { state.isDraggingFilterSlider = $0 }
         }
     }
 
@@ -890,6 +906,7 @@ struct FilterRow: View {
             label: "LayerFilters.Fuzziness", value: binding(\.amount), range: 0.02...1,
             valueText: "\(Int((filter.amount * 100).rounded()))"
         )
+        .onEditingChanged { state.isDraggingFilterSlider = $0 }
         let labels: [LocalizedStringKey] = ["LayerFilters.Hue", "Adjust.Saturation", "LayerFilters.Lightness"]
         ForEach(0..<3, id: \.self) { part in
             LabeledSlider(
@@ -907,6 +924,7 @@ struct FilterRow: View {
                 range: -1...1,
                 valueText: "\(Int(((filter.replaceShift ?? [0, 0, 0])[part] * 100).rounded()))"
             )
+            .onEditingChanged { state.isDraggingFilterSlider = $0 }
         }
     }
 
@@ -916,15 +934,18 @@ struct FilterRow: View {
             label: "LayerFilters.Distortion", value: binding(\.amount), range: -1...1,
             valueText: "\(Int((filter.amount * 100).rounded()))"
         )
+        .onEditingChanged { state.isDraggingFilterSlider = $0 }
         .accessibilityIdentifier("lensDistortion")
         LabeledSlider(
             label: "LayerFilters.Fringing", value: optionalBinding(\.fringing, default: 0), range: -1...1,
             valueText: "\(Int(((filter.fringing ?? 0) * 100).rounded()))"
         )
+        .onEditingChanged { state.isDraggingFilterSlider = $0 }
         LabeledSlider(
             label: "LayerFilters.VignetteFix", value: optionalBinding(\.vignetteFix, default: 0), range: -1...1,
             valueText: "\(Int(((filter.vignetteFix ?? 0) * 100).rounded()))"
         )
+        .onEditingChanged { state.isDraggingFilterSlider = $0 }
     }
 
     @ViewBuilder
@@ -946,6 +967,7 @@ struct FilterRow: View {
                 range: -1...1,
                 valueText: "\(Int(((filter.balance ?? LayerFilter.neutralBalance)[channel] * 100).rounded()))"
             )
+            .onEditingChanged { state.isDraggingFilterSlider = $0 }
         }
     }
 
@@ -1021,6 +1043,7 @@ struct CurveEditor: View {
     let values: [Double]
     /// The picture's shades, drawn behind the curve.
     var histogram: [Double] = []
+    var onEditingChanged: (Bool) -> Void = { _ in }
     let change: ([Double]) -> Void
     @State private var dragging: Int?
 
@@ -1073,12 +1096,16 @@ struct CurveEditor: View {
             .background(Color.secondary.opacity(0.08), in: .rect(cornerRadius: 8))
             .contentShape(.rect)
             .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+                if dragging == nil { onEditingChanged(true) }
                 let index = dragging ?? Int(((drag.startLocation.x - plot.minX) / plot.width * 4).rounded())
                 dragging = min(max(index, 0), 4)
                 var updated = values
                 updated[dragging!] = min(max(1 - (drag.location.y - plot.minY) / plot.height, 0), 1)
                 change(updated)
-            }.onEnded { _ in dragging = nil })
+            }.onEnded { _ in
+                dragging = nil
+                onEditingChanged(false)
+            })
         }
     }
 }

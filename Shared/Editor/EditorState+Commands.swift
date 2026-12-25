@@ -540,10 +540,11 @@ extension EditorState {
         let selection = selection
         let canvasSize = read().size
         let source = layer.image
+        let maxPixelSize = isDraggingFilterSlider ? Self.filterDragPreviewSize : Self.previewPixelSize
         previewTask?.cancel()
         previewTask = Task { @MainActor in
             let image = await Task.detached(priority: .userInitiated) { () -> CGImage? in
-                let proxy = source.preview(maxPixelSize: Self.previewPixelSize)
+                let proxy = source.preview(maxPixelSize: maxPixelSize)
                 let processed = ImageProcessing.apply(process, to: proxy)
                 // A selection confines the change, which can be shown when
                 // the layer's pixels line up with the canvas.
