@@ -274,6 +274,7 @@ package enum PSDWriter {
         }
         for (index, original) in composition.layers.enumerated() {
             var layer = original
+            let preservedAdjustment = needsFallback(layer) ? layer.adjustment : nil
             if needsFallback(layer) {
                 layer = flattenAdjustment(layer, at: index)
             }
@@ -309,7 +310,7 @@ package enum PSDWriter {
             }) {
                 extra.append(("shmd", block))
             }
-            records.append(layerRecord(layer, canvasSize: composition.size, swatches: composition.patterns, space: space, large: large, native: native, extraBlocks: extra))
+            records.append(layerRecord(layer, canvasSize: composition.size, swatches: composition.patterns, space: space, large: large, native: native, extraBlocks: extra, preservedAdjustment: preservedAdjustment))
         }
         close(down: 0)
         return records
@@ -317,7 +318,7 @@ package enum PSDWriter {
 
     private static func layerRecord(
         _ layer: Layer, canvasSize: CGSize, swatches: [PatternSwatch], space: CGColorSpace, large: Bool,
-        native: PrecisionStack?, extraBlocks: [(key: String, data: [UInt8])] = []
+        native: PrecisionStack?, extraBlocks: [(key: String, data: [UInt8])] = [], preservedAdjustment: LayerFilter? = nil
     ) -> Record {
         // An adjustment Photoshop has a record for is written as one, with
         // no pixels; it may take some of its strength from the opacity.
@@ -417,17 +418,30 @@ package enum PSDWriter {
         }
 
         var channels: [(id: Int, data: [UInt8])] = []
+        var writtenPlanes: [[UInt8]] = [[], [], [], []]
         if let entry {
             channels = entry.planes.enumerated().map { index, plane in
                 (index == entry.planes.count - 1 ? -1 : index, [0, 0] + plane)
             }
         } else if let pixels, rect.width > 0 {
             let planes = Self.planes(pixels, rect: rect.offsetBy(dx: -frame.minX, dy: -frame.minY))
+            writtenPlanes = planes
             channels = [(-1, planes[3]), (0, planes[0]), (1, planes[1]), (2, planes[2])].map { id, plane in
                 (id, channelData(plane, width: Int(rect.width), height: Int(rect.height), large: large))
             }
         } else {
             channels = [-1, 0, 1, 2].map { ($0, [0, 0]) }
+        }
+        if entry == nil {
+            if let preservedAdjustment,
+               let easel = PSDEaselBlock.encodeAdjustment(preservedAdjustment, rect: rect, planes: writtenPlanes) {
+                blocks.append((PSDEaselBlock.key, easel))
+            } else if adjustment == nil, smartFilters == nil, !layer.filters.isEmpty {
+                let embeddedPSD = layer.smartObject.flatMap { try? data(for: $0.contents) }
+                if let easel = PSDEaselBlock.encodeFilteredLayer(layer, embeddedPSD: embeddedPSD, rect: rect, planes: writtenPlanes) {
+                    blocks.append((PSDEaselBlock.key, easel))
+                }
+            }
         }
 
         var mask: WrittenMask?

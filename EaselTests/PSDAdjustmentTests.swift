@@ -196,4 +196,58 @@ struct PSDAdjustmentTests {
         #expect(abs(left.red - left.blue) < 15)
         #expect(TestImages.isBlue(image, x: 15, y: 5))
     }
+
+    @Test func variationsAdjustmentRoundTripsViaEaselBlock() throws {
+        var filter = LayerFilter(kind: .variations)
+        filter.values = [20, -10, 5, 15, -25, 30, 0, -5, 10, 5, -15, 20, 40]
+        let read = try roundTrip(filter)
+        #expect(read.isAdjustment)
+        #expect(read.adjustment?.kind == .variations)
+        for index in 0..<13 {
+            #expect(abs((read.adjustment?.value(index) ?? 0) - filter.value(index)) < 0.01)
+        }
+    }
+
+    @Test func easelOnlyLayerFiltersRoundTripViaEaselBlock() throws {
+        var matchColor = LayerFilter(kind: .matchColor)
+        matchColor.values = [120, 80, 15, 1, 55, 12, -8, 18, 9, 7, 1]
+        var hdrToning = LayerFilter(kind: .hdrToning)
+        hdrToning.values = [40, 1.5, 1.1, 0.25, 30, 20, -15, 10, 5]
+        var variations = LayerFilter(kind: .variations)
+        variations.values = [10, 0, -10, 5, 0, 20, 0, 0, 0, 0, 0, 0, 15]
+
+        for filter in [matchColor, hdrToning, variations] {
+            var layer = Layer(name: "Photo", image: LayerImage(TestImages.halves(width: 20, height: 10)), canvasSize: size)
+            layer.filters = [filter]
+            let data = try PSDWriter.data(for: Composition(size: size, layers: [layer]))
+            let read = try PSDReader.composition(from: data)
+            let restored = try #require(read.layers.first)
+            #expect(restored.filters.map(\.kind) == [filter.kind])
+            for index in filter.kind.parameters.indices {
+                #expect(abs(restored.filters[0].value(index) - filter.value(index)) < 0.01)
+            }
+        }
+    }
+
+    @Test func easelBlockIsDroppedWhenPixelsAreEdited() throws {
+        var filter = LayerFilter(kind: .hdrToning)
+        filter.values = [40, 1.5, 1.1, 0.25, 30, 20, -15, 10, 5]
+        let planes: [[UInt8]] = [
+            [UInt8](repeating: 100, count: 16),
+            [UInt8](repeating: 120, count: 16),
+            [UInt8](repeating: 140, count: 16),
+            [UInt8](repeating: 255, count: 16),
+        ]
+        var layer = Layer(name: "Photo", image: LayerImage(TestImages.halves(width: 4, height: 4)), canvasSize: CGSize(width: 4, height: 4))
+        layer.filters = [filter]
+        let encoded = try #require(PSDEaselBlock.encodeFilteredLayer(layer, embeddedPSD: nil, rect: CGRect(x: 0, y: 0, width: 4, height: 4), planes: planes))
+
+        let unchanged: [Int: [UInt8]] = [0: planes[0], 1: planes[1], 2: planes[2], -1: planes[3]]
+        #expect(PSDEaselBlock.decode(encoded, left: 0, top: 0, right: 4, bottom: 4, planes: unchanged) != nil)
+
+        var edited = unchanged
+        edited[0]?[0] = 200
+        #expect(PSDEaselBlock.decode(encoded, left: 0, top: 0, right: 4, bottom: 4, planes: edited) == nil)
+        #expect(PSDEaselBlock.decode(encoded, left: 1, top: 0, right: 5, bottom: 4, planes: unchanged) == nil)
+    }
 }
