@@ -88,6 +88,28 @@ extension EditorState {
         }
     }
 
+    func toggleActiveLayerVisibility() {
+        if let groupID = activeGroupID, composition.group(groupID) != nil {
+            updateGroup(groupID) { $0.isVisible.toggle() }
+            return
+        }
+        if let layer = activeLayer { setVisibility(!layer.isVisible, of: layer.id) }
+    }
+
+    func toggleActiveLayerLock() {
+        if let groupID = activeGroupID, composition.group(groupID) != nil {
+            updateGroup(groupID) { $0.isLocked.toggle() }
+            return
+        }
+        if let layer = activeLayer { setLocked(!layer.isLocked, of: layer.id) }
+    }
+
+    func ungroupActive() {
+        if let groupID = activeGroupID ?? activeLayer?.groupID {
+            ungroup(groupID)
+        }
+    }
+
     /// Picks the layer above or below the active one in the stack.
     func selectLayer(above: Bool) {
         let layers = composition.layers
@@ -132,6 +154,7 @@ private struct PasteResult: @unchecked Sendable {
 /// when they are the text's.
 struct KeyboardCommands: View {
     @Bindable var state: EditorState
+    var onExportWithPresets: (() -> Void)?
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
@@ -153,6 +176,8 @@ struct KeyboardCommands: View {
                 ForEach(0..<10) { digit in
                     key(KeyEquivalent(Character(String(digit)))) { state.setOpacity(fromDigit: digit) }
                 }
+                key(.delete) { state.clearSelection() }
+                key(.deleteForward) { state.clearSelection() }
                 key(.delete, .option) { state.fillSelection() }
                 key("x", .command) { state.cutToClipboard() }
                 key("c", .command) { state.copyToClipboard() }
@@ -161,6 +186,11 @@ struct KeyboardCommands: View {
             }
             key("d", .command) { state.deselect() }
             key("i", [.command, .shift]) { state.invertSelection() }
+            key("i", [.command, .control]) { state.presentedPanel = .imageSize }
+            key("i", [.command, .option]) { state.isImportingFiles = true }
+            if let onExportWithPresets {
+                key("e", [.command, .shift], action: onExportWithPresets)
+            }
             key("0", .command) { withAnimation(.snappy) { state.fitCanvas() } }
             key("1", .command) {
                 withAnimation(.snappy) { state.zoomToActualSize(displayScale: displayScale) }
@@ -176,8 +206,18 @@ struct KeyboardCommands: View {
             key("e", .command) {
                 if let id = state.activeLayerID { state.mergeDown(id) }
             }
+            key("g", .command) { state.groupActiveLayer() }
+            key("g", [.command, .shift]) { state.ungroupActive() }
+            key("]", .command) {
+                if let id = state.activeLayerID { state.moveLayer(id, by: 1) }
+            }
+            key("[", .command) {
+                if let id = state.activeLayerID { state.moveLayer(id, by: -1) }
+            }
             key("]", .option) { state.selectLayer(above: true) }
             key("[", .option) { state.selectLayer(above: false) }
+            key(",", .command) { state.toggleActiveLayerVisibility() }
+            key("/", .command) { state.toggleActiveLayerLock() }
         }
         .frame(width: 0, height: 0)
         .opacity(0)

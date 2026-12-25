@@ -58,7 +58,9 @@ struct CanvasView: View {
                 rulerTurned: { state.turnRuler(by: $0, around: $1) },
                 rulerResized: { state.resizeRuler(by: $0) }
             )
-            #if os(macOS)
+            #if os(iOS)
+            .typing(state.presentedPanel == .text)
+            #elseif os(macOS)
             .drawingOwnCursor(state.tool.usesStrokes || state.tool == .liquify)
             .erasingWithEraserTip { state.useEraserTip($0) }
             #endif

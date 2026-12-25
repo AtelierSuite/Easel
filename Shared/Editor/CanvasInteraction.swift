@@ -54,16 +54,28 @@ struct CanvasInteraction: UIViewRepresentable {
     /// between them.
     var rulerTurned: (Double, CGPoint) -> Void = { _, _ in /* Optional. */ }
     var rulerResized: (Double) -> Void = { _ in /* Optional. */ }
+    var isTyping = false
+
+    func typing(_ isTyping: Bool) -> Self {
+        var interaction = self
+        interaction.isTyping = isTyping
+        return interaction
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
+    func makeUIView(context: Context) -> CanvasTouchView {
+        let view = CanvasTouchView()
         view.backgroundColor = .clear
         view.isMultipleTouchEnabled = true
+        view.isTyping = isTyping
         let coordinator = context.coordinator
+        coordinator.canvasView = view
 
         let stroke = StrokeGestureRecognizer(target: coordinator, action: #selector(Coordinator.stroke(_:)))
+        let spacePan = UIPanGestureRecognizer(target: coordinator, action: #selector(Coordinator.pan(_:)))
+        spacePan.minimumNumberOfTouches = 1
+        spacePan.maximumNumberOfTouches = 1
         let pinch = UIPinchGestureRecognizer(target: coordinator, action: #selector(Coordinator.pinch(_:)))
         let pan = UIPanGestureRecognizer(target: coordinator, action: #selector(Coordinator.pan(_:)))
         pan.minimumNumberOfTouches = 2
@@ -74,7 +86,9 @@ struct CanvasInteraction: UIViewRepresentable {
         let redo = UITapGestureRecognizer(target: coordinator, action: #selector(Coordinator.redo(_:)))
         redo.numberOfTouchesRequired = 3
         let hover = UIHoverGestureRecognizer(target: coordinator, action: #selector(Coordinator.hover(_:)))
-        for recognizer in [stroke, pinch, pan, rotation, undo, redo, hover] as [UIGestureRecognizer] {
+        coordinator.strokeRecognizer = stroke
+        coordinator.spacePanRecognizer = spacePan
+        for recognizer in [stroke, spacePan, pinch, pan, rotation, undo, redo, hover] as [UIGestureRecognizer] {
             recognizer.delegate = coordinator
             view.addGestureRecognizer(recognizer)
         }
@@ -93,15 +107,19 @@ struct CanvasInteraction: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ uiView: UIView, context: Context) {
+    func updateUIView(_ uiView: CanvasTouchView, context: Context) {
         context.coordinator.parent = self
+        uiView.isTyping = isTyping
+        if isTyping { uiView.isSpaceDown = false }
     }
 
     @MainActor
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var parent: CanvasInteraction
+        weak var canvasView: CanvasTouchView?
+        weak var strokeRecognizer: StrokeGestureRecognizer?
+        weak var spacePanRecognizer: UIPanGestureRecognizer?
         private var lastPinchScale: CGFloat = 1
-        private var lastPanTranslation: CGPoint = .zero
         /// Where the turn was last passed on; nil until the fingers have
         /// turned far enough to mean it, so a pinch doesn't wobble the view.
         private var lastRotation: CGFloat?
@@ -117,6 +135,9 @@ struct CanvasInteraction: UIViewRepresentable {
         @objc func stroke(_ recognizer: StrokeGestureRecognizer) {
             switch recognizer.state {
             case .began:
+                if let view = canvasView, !view.isFirstResponder, !parent.isTyping {
+                    view.becomeFirstResponder()
+                }
                 if let first = recognizer.samples.first {
                     parent.began(first)
                     let rest = Array(recognizer.samples.dropFirst())
@@ -154,18 +175,10 @@ struct CanvasInteraction: UIViewRepresentable {
         }
 
         @objc func pan(_ recognizer: UIPanGestureRecognizer) {
-            switch recognizer.state {
-            case .began:
-                lastPanTranslation = .zero
-            case .changed:
-                let translation = recognizer.translation(in: recognizer.view)
-                parent.panned(CGSize(
-                    width: translation.x - lastPanTranslation.x, height: translation.y - lastPanTranslation.y
-                ))
-                lastPanTranslation = translation
-            default:
-                break
-            }
+            guard recognizer.state == .changed else { return }
+            let translation = recognizer.translation(in: recognizer.view)
+            recognizer.setTranslation(.zero, in: recognizer.view)
+            parent.panned(CGSize(width: translation.x, height: translation.y))
         }
 
         @objc func rotate(_ recognizer: UIRotationGestureRecognizer) {
@@ -241,7 +254,23 @@ struct CanvasInteraction: UIViewRepresentable {
             parent.redo()
         }
 
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            if gestureRecognizer === spacePanRecognizer {
+                return canvasView?.isSpaceDown == true
+            }
+            if gestureRecognizer === strokeRecognizer {
+                return canvasView?.isSpaceDown != true
+            }
+            return true
+        }
+
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if canvasView?.isSpaceDown == true {
+                return gestureRecognizer === spacePanRecognizer
+            }
+            if gestureRecognizer === spacePanRecognizer {
+                return false
+            }
             // A finger on the ruler, or joining one already there, is the
             // ruler's alone.
             let isRulerTouch = touch.type != .pencil && (
@@ -265,6 +294,55 @@ struct CanvasInteraction: UIViewRepresentable {
             // finger redo.
             gestureRecognizer.numberOfTouchesForTap == 2 && other.numberOfTouchesForTap == 3
         }
+    }
+}
+
+final class CanvasTouchView: UIView {
+    var isSpaceDown = false
+    var isTyping = false
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: UIApplication.willResignActiveNotification, object: nil)
+        if window != nil {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(applicationWillResignActive),
+                name: UIApplication.willResignActiveNotification, object: nil
+            )
+            if !isTyping { becomeFirstResponder() }
+        } else {
+            isSpaceDown = false
+        }
+    }
+
+    @objc private func applicationWillResignActive() {
+        isSpaceDown = false
+    }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if !isTyping, presses.contains(where: { $0.key?.keyCode == .keyboardSpacebar }) {
+            isSpaceDown = true
+            return
+        }
+        super.pressesBegan(presses, with: event)
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if presses.contains(where: { $0.key?.keyCode == .keyboardSpacebar }) {
+            isSpaceDown = false
+            return
+        }
+        super.pressesEnded(presses, with: event)
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if presses.contains(where: { $0.key?.keyCode == .keyboardSpacebar }) {
+            isSpaceDown = false
+            return
+        }
+        super.pressesCancelled(presses, with: event)
     }
 }
 

@@ -100,6 +100,29 @@ struct KeyboardCommandTests {
         state.zoomStep(larger: false)
         #expect(abs(state.zoom - 1) < 0.0001)
     }
+
+    @Test func togglingVisibilityAndLockAppliesToActiveLayerOrGroup() {
+        let (state, published) = host()
+        state.toggleActiveLayerVisibility()
+        #expect(published().layers[0].isVisible == false)
+        state.toggleActiveLayerVisibility()
+        #expect(published().layers[0].isVisible == true)
+
+        state.toggleActiveLayerLock()
+        #expect(published().layers[0].isLocked == true)
+        state.toggleActiveLayerLock()
+        #expect(published().layers[0].isLocked == false)
+
+        state.groupActiveLayer()
+        #expect(state.activeGroupID != nil)
+        state.toggleActiveLayerVisibility()
+        #expect(published().groups[0].isVisible == false)
+        state.toggleActiveLayerLock()
+        #expect(published().groups[0].isLocked == true)
+        state.ungroupActive()
+        #expect(published().groups.isEmpty)
+        #expect(state.activeGroupID == nil)
+    }
 }
 
 @MainActor

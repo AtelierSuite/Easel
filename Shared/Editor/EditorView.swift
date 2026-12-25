@@ -19,6 +19,7 @@ struct EditorView<Actions: View>: View {
     @Binding var composition: Composition
     private let documentURL: URL?
     private let copyBeforeEditing: CopyBeforeEditing?
+    private let onExportWithPresets: (() -> Void)?
     private let actions: Actions
     @State private var state = EditorState()
     @State private var history = CompositionHistory()
@@ -35,11 +36,13 @@ struct EditorView<Actions: View>: View {
 
     init(
         composition: Binding<Composition>, documentURL: URL? = nil, copyBeforeEditing: CopyBeforeEditing? = nil,
+        onExportWithPresets: (() -> Void)? = nil,
         @ViewBuilder actions: () -> Actions
     ) {
         _composition = composition
         self.documentURL = documentURL
         self.copyBeforeEditing = copyBeforeEditing
+        self.onExportWithPresets = onExportWithPresets
         self.actions = actions()
     }
 
@@ -53,7 +56,7 @@ struct EditorView<Actions: View>: View {
         )
         .allowsHitTesting(!state.isComparing)
             .background(Color.workspace.ignoresSafeArea())
-            .background { KeyboardCommands(state: state) }
+            .background { KeyboardCommands(state: state, onExportWithPresets: onExportWithPresets) }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if isCompact {
                     VStack(spacing: 8) {
