@@ -5,6 +5,14 @@ import SwiftUI
 struct EaselApp: App {
     @State private var photoEditLauncher = PhotoEditLauncher()
 
+    init() {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "UITestSeedPSD") {
+            Self.seedUITestPSD()
+        }
+        #endif
+    }
+
     var body: some Scene {
         DocumentGroup(newDocument: EaselDocument()) { configuration in
             DocumentView(document: configuration.$document, fileURL: configuration.fileURL)
@@ -14,6 +22,7 @@ struct EaselApp: App {
         // With no title at all, the scene falls back to the app's name.
         DocumentGroupLaunchScene(Text(verbatim: "")) {
             NewDocumentButton("Launch.NewImage")
+                .accessibilityIdentifier("newImage")
             // A new image made from the picture on the clipboard. With
             // nothing there, no document is made and the launch screen says so.
             NewDocumentButton(Text("Launch.FromClipboard"), for: EaselDocument.self) { @MainActor in
@@ -39,4 +48,21 @@ struct EaselApp: App {
             DocumentLaunchPainting(geometry: geometry)
         }
     }
+
+    #if DEBUG
+    private static func seedUITestPSD() {
+        guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let url = documents.appendingPathComponent("UITestSample.psd")
+        let size = CGSize(width: 64, height: 64)
+        let back = Layer(name: "Background", image: LayerImage(Bitmap.solid(size: size, color: .white)), canvasSize: size)
+        let top = Layer(
+            name: "Accent",
+            image: LayerImage(Bitmap.solid(size: size, color: RGBAColor(red: 0.2, green: 0.5, blue: 0.9))),
+            canvasSize: size
+        )
+        if let data = try? PSDWriter.data(for: Composition(size: size, layers: [back, top])) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+    #endif
 }
