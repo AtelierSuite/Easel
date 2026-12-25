@@ -165,6 +165,7 @@ struct LayersPanel: View {
                     }
                     .accessibilityIdentifier("layer.\(layer.name)")
                     .accessibilityAddTraits(layer.id == state.activeLayerID ? .isSelected : [])
+                    .modifier(LayerDragModifier(layer: layer))
     }
 
     @ViewBuilder
@@ -964,6 +965,29 @@ private struct GroupMaskSection: View {
             Text("Mask.Title")
         } footer: {
             if group.mask != nil { Text("GroupMask.Footer") }
+        }
+    }
+}
+
+private struct LayerDragModifier: ViewModifier {
+    let layer: Layer
+
+    func body(content: Content) -> some View {
+        if layer.isAdjustment {
+            content
+        } else {
+            content.draggable(LayerExport(layer: layer)) {
+                HStack(spacing: 8) {
+                    Image(decorative: layer.image.thumbnail(), scale: 1)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 44, height: 44)
+                        .clipShape(.rect(cornerRadius: 6))
+                    Text(layer.name)
+                        .lineLimit(1)
+                }
+                .padding(6)
+            }
         }
     }
 }

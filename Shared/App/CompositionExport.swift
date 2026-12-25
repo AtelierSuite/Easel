@@ -105,7 +105,11 @@ struct CompositionExport: Transferable, Sendable {
 
     /// The name, safe to use as a file's.
     var sanitizedName: String {
-        let cleaned = name.components(separatedBy: CharacterSet(charactersIn: "/:\\?%*|\"<>"))
+        Self.sanitizedFilename(name)
+    }
+
+    static func sanitizedFilename(_ raw: String) -> String {
+        let cleaned = raw.components(separatedBy: CharacterSet(charactersIn: "/:\\?%*|\"<>"))
             .joined(separator: "-")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned.isEmpty ? String(localized: "Export.DefaultName") : cleaned
@@ -135,8 +139,51 @@ struct ImageShare: Transferable, Sendable {
             try ImageCodec.encode(CompositionRenderer.render(share.composition), as: .png)
         }
         .suggestedFileName { share in
-            "\(CompositionExport(composition: share.composition, name: share.name, format: .png).sanitizedName).png"
+            "\(CompositionExport.sanitizedFilename(share.name)).png"
         }
+    }
+}
+
+struct PictureDragItem: Transferable, Sendable {
+    var composition: Composition
+    var name: String
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .png) { item in
+            let folder = FileManager.default.temporaryDirectory
+                .appending(path: "Drag-\(UUID().uuidString)", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = folder.appending(path: "\(CompositionExport.sanitizedFilename(item.name)).png")
+            try ImageCodec.encode(CompositionRenderer.render(item.composition), as: .png)
+                .write(to: url, options: .atomic)
+            return SentTransferredFile(url)
+        }
+        .suggestedFileName { "\(CompositionExport.sanitizedFilename($0.name)).png" }
+        DataRepresentation(exportedContentType: .png) { item in
+            try ImageCodec.encode(CompositionRenderer.render(item.composition), as: .png)
+        }
+        .suggestedFileName { "\(CompositionExport.sanitizedFilename($0.name)).png" }
+    }
+}
+
+struct LayerExport: Transferable, Sendable {
+    var layer: Layer
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .png) { export in
+            let folder = FileManager.default.temporaryDirectory
+                .appending(path: "Drag-\(UUID().uuidString)", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = folder.appending(path: "\(CompositionExport.sanitizedFilename(export.layer.name)).png")
+            try ImageCodec.encode(export.layer.renderedImage, as: .png)
+                .write(to: url, options: .atomic)
+            return SentTransferredFile(url)
+        }
+        .suggestedFileName { "\(CompositionExport.sanitizedFilename($0.layer.name)).png" }
+        DataRepresentation(exportedContentType: .png) { export in
+            try ImageCodec.encode(export.layer.renderedImage, as: .png)
+        }
+        .suggestedFileName { "\(CompositionExport.sanitizedFilename($0.layer.name)).png" }
     }
 }
 

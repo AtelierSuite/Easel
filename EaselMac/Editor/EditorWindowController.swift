@@ -171,6 +171,7 @@ extension EditorWindowController: NSMenuItemValidation {
 extension NSToolbarItem.Identifier {
     static let undoRedo = NSToolbarItem.Identifier("undoRedo")
     static let zoom = NSToolbarItem.Identifier("zoom")
+    static let dragImage = NSToolbarItem.Identifier("dragImage")
     static let share = NSToolbarItem.Identifier("share")
     static let export = NSToolbarItem.Identifier("export")
     static let inspectorPages = NSToolbarItem.Identifier("inspectorPages")
@@ -179,11 +180,11 @@ extension NSToolbarItem.Identifier {
 extension EditorWindowController: NSToolbarDelegate {
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [.flexibleSpace, .undoRedo, .space, .zoom, .flexibleSpace,
-         .export, .share, .inspectorTrackingSeparator, .flexibleSpace, .inspectorPages]
+         .dragImage, .export, .share, .inspectorTrackingSeparator, .flexibleSpace, .inspectorPages]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.undoRedo, .zoom, .export, .share,
+        [.undoRedo, .zoom, .dragImage, .export, .share,
          .inspectorTrackingSeparator, .inspectorPages, .toggleInspector, .space, .flexibleSpace]
     }
 
@@ -227,6 +228,15 @@ extension EditorWindowController: NSToolbarDelegate {
             // Two buttons always, never folded into a pop-up.
             group.controlRepresentation = .expanded
             return group
+        case .dragImage:
+            let item = NSToolbarItem(itemIdentifier: identifier)
+            item.label = String(localized: "Toolbar.DragImage")
+            item.toolTip = item.label
+            item.view = PictureDragButton(
+                composition: { [weak self] in self?.session.state.composition ?? .blank() },
+                name: { [weak self] in self?.imageDocument?.displayName ?? "" }
+            )
+            return item
         case .export:
             let item = NSMenuToolbarItem(itemIdentifier: identifier)
             item.image = NSImage(systemSymbolName: "square.and.arrow.down", accessibilityDescription: nil)
@@ -284,5 +294,100 @@ extension EditorWindowController: NSSharingServicePickerToolbarItemDelegate {
             return nil
         }
         return [provider]
+    }
+}
+
+@MainActor
+private final class PictureDragButton: NSView, NSDraggingSource, NSFilePromiseProviderDelegate {
+    private let composition: () -> Composition
+    private let name: () -> String
+    private let iconView: NSImageView
+    private var mouseDownLocation: NSPoint?
+    private nonisolated let workQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+
+    init(composition: @escaping () -> Composition, name: @escaping () -> String) {
+        self.composition = composition
+        self.name = name
+        iconView = NSImageView()
+        iconView.image = NSImage(
+            systemSymbolName: "photo.on.rectangle.angled",
+            accessibilityDescription: String(localized: "Toolbar.DragImage")
+        )
+        iconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
+        super.init(frame: NSRect(x: 0, y: 0, width: 32, height: 24))
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(iconView)
+        NSLayoutConstraint.activate([
+            iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
+            iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: 32, height: 24) }
+
+    override func mouseDown(with event: NSEvent) {
+        mouseDownLocation = convert(event.locationInWindow, from: nil)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = mouseDownLocation else { return }
+        let current = convert(event.locationInWindow, from: nil)
+        guard hypot(current.x - start.x, current.y - start.y) >= 3 else { return }
+        mouseDownLocation = nil
+
+        let currentComposition = composition()
+        let export = CompositionExport(composition: currentComposition, name: name(), format: .png)
+        let provider = NSFilePromiseProvider(fileType: UTType.png.identifier, delegate: self)
+        provider.userInfo = export
+
+        let preview = CompositionRenderer.render(currentComposition)
+        let maxSide: CGFloat = 96
+        let aspect = CGFloat(preview.width) / max(1, CGFloat(preview.height))
+        let previewSize = aspect >= 1
+            ? NSSize(width: maxSide, height: max(24, maxSide / aspect))
+            : NSSize(width: max(24, maxSide * aspect), height: maxSide)
+        let draggingItem = NSDraggingItem(pasteboardWriter: provider)
+        let origin = NSPoint(x: current.x - previewSize.width / 2, y: current.y - previewSize.height / 2)
+        draggingItem.setDraggingFrame(NSRect(origin: origin, size: previewSize), contents: NSImage(cgImage: preview, size: previewSize))
+        beginDraggingSession(with: [draggingItem], event: event, source: self)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        mouseDownLocation = nil
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        .copy
+    }
+
+    nonisolated func filePromiseProvider(_ filePromiseProvider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
+        let name = (filePromiseProvider.userInfo as? CompositionExport)?.sanitizedName ?? "Image"
+        return "\(name).png"
+    }
+
+    nonisolated func filePromiseProvider(
+        _ filePromiseProvider: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: @escaping (Error?) -> Void
+    ) {
+        guard let export = filePromiseProvider.userInfo as? CompositionExport else {
+            completionHandler(CocoaError(.fileWriteUnknown))
+            return
+        }
+        do {
+            try export.write(to: url)
+            completionHandler(nil)
+        } catch {
+            completionHandler(error)
+        }
+    }
+
+    nonisolated func operationQueue(for filePromiseProvider: NSFilePromiseProvider) -> OperationQueue {
+        workQueue
     }
 }

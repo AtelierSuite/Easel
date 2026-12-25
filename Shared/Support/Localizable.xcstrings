@@ -40180,6 +40180,23 @@
           }
         }
       }
+    },
+    "Toolbar.DragImage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drag Image"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画像をドラッグ"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

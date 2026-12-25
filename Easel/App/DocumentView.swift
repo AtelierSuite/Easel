@@ -125,6 +125,10 @@ struct DocumentView: View {
         } label: {
             Label("Toolbar.Share", systemImage: "square.and.arrow.up")
         }
+        .draggable(PictureDragItem(composition: document.composition, name: name)) {
+            Label(name, systemImage: "photo")
+                .padding(8)
+        }
         .accessibilityIdentifier("export")
     }
 
