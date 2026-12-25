@@ -15,6 +15,7 @@ final class EditorViewController: NSSplitViewController {
     private var isFollowingInspector = false
     /// The panel each page of the inspector last showed, to come back to.
     private var lastPanels: [InspectorPage: EditorPanel] = [.format: .layers, .document: .history]
+    private var lastObservedPanel: EditorPanel?
     private var collapseObservation: NSKeyValueObservation?
 
     var state: EditorState { session.state }
@@ -46,19 +47,40 @@ final class EditorViewController: NSSplitViewController {
         inspectorItem.maximumThickness = 420
         inspectorItem.preferredThicknessFraction = 0.25
         inspectorItem.canCollapse = true
+        inspectorItem.isCollapsed = !state.isInspectorPresented
+        lastObservedPanel = state.presentedPanel
+        if let panel = state.presentedPanel {
+            lastPanels[InspectorPage(panel)] = panel
+        }
 
         splitViewItems = [canvasItem, inspectorItem]
 
         // A panel picked from a menu brings the inspector out.
         observeChanges { [weak self] in
-            guard let self, let panel = state.presentedPanel else { return }
+            guard let self else { return }
+            let panel = state.presentedPanel
+            defer { lastObservedPanel = panel }
+            guard let panel else { return }
             lastPanels[InspectorPage(panel)] = panel
-            if inspectorItem.isCollapsed { inspectorItem.animator().isCollapsed = false }
+            if panel != lastObservedPanel, inspectorItem.isCollapsed {
+                inspectorItem.animator().isCollapsed = false
+            }
             showInspectorPageInToolbar()
         }
         collapseObservation = inspectorItem.observe(\.isCollapsed) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.showInspectorPageInToolbar() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.state.isInspectorPresented = !self.inspectorItem.isCollapsed
+                self.showInspectorPageInToolbar()
+            }
         }
+    }
+
+    func setInspectorCollapsed(_ collapsed: Bool) {
+        lastObservedPanel = state.presentedPanel
+        inspectorItem?.isCollapsed = collapsed
+        state.isInspectorPresented = !collapsed
+        showInspectorPageInToolbar()
     }
 
     override func viewDidAppear() {

@@ -8,8 +8,10 @@ import UniformTypeIdentifiers
 @MainActor
 final class EditorWindowController: NSWindowController, NSWindowDelegate {
     let session: EditorSession
+    private let editor: EditorViewController
     private var smartObjectSheet: SmartObjectSheetController?
     private weak var zoomItem: NSMenuToolbarItem?
+    private var lastSavedViewState: DocumentViewState?
 
     private var imageDocument: ImageDocument? { document as? ImageDocument }
 
@@ -17,10 +19,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         let session = EditorSession(composition: document.composition) { [weak document] in
             document?.publish($0)
         }
+        if let url = document.fileURL, let saved = DocumentViewStateStore.load(for: url) {
+            saved.apply(to: session.state)
+        }
         self.session = session
         let editor = EditorViewController(session: session) { [weak document] in
             document?.displayName ?? String(localized: "Export.DefaultName")
         }
+        self.editor = editor
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
@@ -64,6 +70,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         }
         observeChanges { [weak self] in self?.followSmartObjectEditing() }
         observeChanges { [weak self] in self?.showZoomAndSize() }
+        observeChanges { [weak self] in self?.persistViewStateIfChanged() }
     }
 
     /// The zoom in the toolbar's pop-up, and the picture's size under the
@@ -93,6 +100,52 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     /// Undo and Redo in the toolbar follow the window that is in front.
     func windowDidBecomeKey(_ notification: Notification) {
         window?.toolbar?.validateVisibleItems()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        persistViewState()
+    }
+
+    private static let viewStateRestorationKey = "editorViewState"
+
+    override func encodeRestorableState(with coder: NSCoder) {
+        super.encodeRestorableState(with: coder)
+        let snapshot = currentViewState
+        if let data = try? JSONEncoder().encode(snapshot) {
+            coder.encode(data, forKey: Self.viewStateRestorationKey)
+        }
+    }
+
+    override func restoreState(with coder: NSCoder) {
+        super.restoreState(with: coder)
+        guard let data = coder.decodeObject(of: NSData.self, forKey: Self.viewStateRestorationKey) as Data?,
+              let restored = try? JSONDecoder().decode(DocumentViewState.self, from: data) else { return }
+        restored.apply(to: session.state)
+        editor.setInspectorCollapsed(!restored.isInspectorPresented)
+        lastSavedViewState = restored
+    }
+
+    private var currentViewState: DocumentViewState {
+        let inspectorOpen = editor.inspectorItem.map { !$0.isCollapsed } ?? session.state.isInspectorPresented
+        return DocumentViewState(from: session.state, inspectorPresented: inspectorOpen)
+    }
+
+    private func persistViewStateIfChanged() {
+        let snapshot = currentViewState
+        guard snapshot != lastSavedViewState else { return }
+        lastSavedViewState = snapshot
+        invalidateRestorableState()
+        if let url = imageDocument?.fileURL {
+            DocumentViewStateStore.save(snapshot, for: url)
+        }
+    }
+
+    private func persistViewState() {
+        let snapshot = currentViewState
+        lastSavedViewState = snapshot
+        if let url = imageDocument?.fileURL {
+            DocumentViewStateStore.save(snapshot, for: url)
+        }
     }
 
     // MARK: - Smart objects

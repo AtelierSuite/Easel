@@ -31,7 +31,7 @@ struct DocumentView: View {
     }
 
     var body: some View {
-        EditorView(composition: $document.composition, copyBeforeEditing: copyBeforeEditing) { exportMenu }
+        EditorView(composition: $document.composition, documentURL: fileURL, copyBeforeEditing: copyBeforeEditing) { exportMenu }
             .navigationBarTitleDisplayMode(.inline)
             .toolbarTitleMenu { titleMenu }
             .alert(

@@ -17,10 +17,13 @@ import UniformTypeIdentifiers
 /// first edit.
 struct EditorView<Actions: View>: View {
     @Binding var composition: Composition
+    private let documentURL: URL?
     private let copyBeforeEditing: CopyBeforeEditing?
     private let actions: Actions
     @State private var state = EditorState()
     @State private var history = CompositionHistory()
+    @SceneStorage("editorViewState") private var sceneViewStateData: Data?
+    @State private var hasRestoredViewState = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.displayScale) private var displayScale
     @Namespace private var panelTransition
@@ -31,10 +34,11 @@ struct EditorView<Actions: View>: View {
     @State private var isShowingUnsupportedFeatures = false
 
     init(
-        composition: Binding<Composition>, copyBeforeEditing: CopyBeforeEditing? = nil,
+        composition: Binding<Composition>, documentURL: URL? = nil, copyBeforeEditing: CopyBeforeEditing? = nil,
         @ViewBuilder actions: () -> Actions
     ) {
         _composition = composition
+        self.documentURL = documentURL
         self.copyBeforeEditing = copyBeforeEditing
         self.actions = actions()
     }
@@ -86,7 +90,7 @@ struct EditorView<Actions: View>: View {
             .onChange(of: state.presentedPanel) { _, panel in
                 panelDetent = panel?.keepsCanvasVisible == false ? .large : .medium
                 updateInsets()
-                if !isCompact, panel != nil { state.isInspectorPresented = true }
+                if hasRestoredViewState, !isCompact, panel != nil { state.isInspectorPresented = true }
             }
             .animation(.snappy(duration: 0.3), value: state.canvasInsets)
             .animation(.snappy(duration: 0.3), value: state.missingLinkNames + state.missingMapNames)
@@ -156,6 +160,10 @@ struct EditorView<Actions: View>: View {
                 SmartObjectEditor(state: state, layerID: editing.layerID)
             }
             .onAppear(perform: attach)
+            .onDisappear(perform: persistViewState)
+            .onChange(of: currentViewState) { _, _ in
+                if hasRestoredViewState { persistViewState() }
+            }
             .onChange(of: composition) { _, new in state.sync(new) }
             #if DEBUG
             .modifier(ScreenshotFocus(state: state))
@@ -179,6 +187,26 @@ struct EditorView<Actions: View>: View {
             write: { state.write($0) },
             restored: { state.showRestored($0) }
         )
+        if !hasRestoredViewState {
+            let restored = documentURL.flatMap { DocumentViewStateStore.load(for: $0) }
+                ?? sceneViewStateData.flatMap { try? JSONDecoder().decode(DocumentViewState.self, from: $0) }
+            restored?.apply(to: state)
+            hasRestoredViewState = true
+        }
+    }
+
+    private var currentViewState: DocumentViewState {
+        DocumentViewState(from: state)
+    }
+
+    private func persistViewState() {
+        let snapshot = currentViewState
+        if let data = try? JSONEncoder().encode(snapshot) {
+            sceneViewStateData = data
+        }
+        if let documentURL {
+            DocumentViewStateStore.save(snapshot, for: documentURL)
+        }
     }
 
     /// Room kept clear for the bars over the canvas, so a fitted picture is
