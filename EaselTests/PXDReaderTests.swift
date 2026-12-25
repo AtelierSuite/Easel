@@ -420,6 +420,34 @@ struct PXDReaderTests {
         #expect(PXDFormat.Warp(json: PXDBuilder.warp(quad: quad, mesh: Array(mesh.prefix(16)), columns: 2)) == nil)
     }
 
+    @Test func warpCutListEdgeCasesFallBackGracefully() throws {
+        let quad = [CGPoint(x: 0, y: 0), CGPoint(x: 60, y: 0), CGPoint(x: 60, y: 40), CGPoint(x: 0, y: 40)]
+        let mesh = (0..<7).flatMap { row in
+            (0..<7).map { column in CGPoint(x: Double(column) * 10, y: Double(row) * 20 / 3) }
+        }
+        let even = [0.0, 0.5, 1.0]
+
+        let empty = try #require(PXDFormat.Warp(json: PXDBuilder.warp(quad: quad, mesh: mesh, columns: 2, rows: 2, across: [], up: [])))
+        #expect(empty.cutsAcross == even && empty.cutsUp == even)
+
+        let mismatched = try #require(PXDFormat.Warp(json: PXDBuilder.warp(quad: quad, mesh: mesh, columns: 2, rows: 2, across: [0.2, 0.8], up: [0.5, 0.6, 0.7])))
+        #expect(mismatched.cutsAcross == even && mismatched.cutsUp == even)
+
+        let invalid = try #require(PXDFormat.Warp(json: PXDBuilder.warp(quad: quad, mesh: mesh, columns: 2, rows: 2, across: [-0.2], up: [1.0])))
+        #expect(invalid.cutsAcross == even && invalid.cutsUp == even)
+
+        let withEndpoints = try #require(PXDFormat.Warp(json: PXDBuilder.warp(quad: quad, mesh: mesh, columns: 2, rows: 2, across: [0, 0.3, 1], up: [0, 0.7, 1])))
+        #expect(withEndpoints.cutsAcross == [0, 0.3, 1] && withEndpoints.cutsUp == [0, 0.7, 1])
+
+        let unsorted = try #require(PXDFormat.Warp(json: PXDBuilder.warp(quad: quad, mesh: (0..<4).flatMap { row in
+            (0..<10).map { column in CGPoint(x: Double(column) * 10, y: Double(row) * 10) }
+        }, columns: 3, rows: 1, across: [0.7, 0.3], up: [])))
+        #expect(unsorted.cutsAcross.count == 4 && abs(unsorted.cutsAcross[1] - 1.0 / 3.0) < 1e-9)
+
+        let nanPoint = empty.point(across: .nan, up: 2)
+        #expect(nanPoint.x.isFinite && nanPoint.y.isFinite)
+    }
+
     /// Groups come in faded and hidden as they were, and every layer and
     /// group remembers its identifier in the document.
     @Test func groupsAndLayersKeepTheirSettingsAndIdentifiers() throws {
