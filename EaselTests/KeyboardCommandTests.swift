@@ -1,6 +1,10 @@
 import CoreGraphics
 import Testing
+#if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 @testable import Easel
 @testable import Paintbrush
 
@@ -81,7 +85,11 @@ struct KeyboardCommandTests {
     @Test func cuttingCopiesTheSelectionAndClearsIt() async throws {
         let (state, published) = host()
         state.selection = Selection(shape: .rectangle(CGRect(x: 0, y: 0, width: 10, height: 20)))
+        #if canImport(UIKit)
         UIPasteboard.general.items = []
+        #elseif canImport(AppKit)
+        NSPasteboard.general.clearContents()
+        #endif
         state.cutToClipboard()
         for _ in 0..<100 where state.isBusy { try await Task.sleep(for: .milliseconds(20)) }
         let copied = try #require(ImageImport.pasteboardImage()?.image)

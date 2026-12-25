@@ -200,6 +200,7 @@ struct HistoryTests {
         #expect(!EditScope(from: before, to: removed).coalesces)
     }
 
+    #if os(iOS)
     private func selectionHost(size: CGSize = CGSize(width: 40, height: 20)) -> (EditorState, CompositionHistory) {
         let state = EditorState()
         let history = CompositionHistory()
@@ -313,6 +314,7 @@ struct HistoryTests {
         #expect(state.composition.size == CGSize(width: 20, height: 40))
         #expect(state.selection == rotated)
     }
+    #endif
 }
 
 @MainActor

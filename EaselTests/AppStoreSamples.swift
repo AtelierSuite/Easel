@@ -1,3 +1,4 @@
+#if os(iOS)
 import CoreGraphics
 import Foundation
 import UIKit
@@ -1326,3 +1327,4 @@ private struct SampleRandom {
         return Double(state % 100_000) / 100_000
     }
 }
+#endif

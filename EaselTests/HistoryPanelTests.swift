@@ -17,11 +17,11 @@ struct HistoryStepTests {
         return (state, history, { published })
     }
 
-    /// Lets the run loop turn, closing the undo group, as between taps.
     private func nextEvent() async throws {
         try await Task.sleep(for: .milliseconds(20))
     }
 
+    #if os(iOS)
     @Test func eachStepIsNamedAfterWhatItDid() async throws {
         let (state, history, _) = host()
         state.addEmptyLayer()
@@ -35,6 +35,7 @@ struct HistoryStepTests {
         ])
         #expect(history.position == 3)
     }
+    #endif
 
     @Test func changesInOneEventAreOneStep() {
         let (state, history, published) = host()
