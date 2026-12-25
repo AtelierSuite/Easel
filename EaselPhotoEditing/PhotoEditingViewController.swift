@@ -2,11 +2,13 @@
 import Paintbrush
 import PhotosUI
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
-/// Easel inside the Photos app: picked from a photo's Edit menu, it opens the
-/// full editor on the photo, and Done saves the edit back onto it — layers
-/// included, so they are there again the next time.
+#if canImport(UIKit)
 final class PhotoEditingViewController: UIViewController, PHContentEditingController {
     private let model = PhotoEditingModel()
 
@@ -25,31 +27,11 @@ final class PhotoEditingViewController: UIViewController, PHContentEditingContro
     }
 
     func startContentEditing(with contentEditingInput: PHContentEditingInput, placeholderImage: UIImage) {
-        let model = model
-        Task { @MainActor in
-            do {
-                let session = try await PhotoEditingSession.load(contentEditingInput)
-                model.start(session)
-            } catch {
-                model.errorMessage = error.localizedDescription
-            }
-        }
+        model.load(contentEditingInput)
     }
 
     func finishContentEditing(completionHandler: @escaping (PHContentEditingOutput?) -> Void) {
-        let model = model
-        nonisolated(unsafe) let completionHandler = completionHandler
-        Task { @MainActor in
-            guard let session = model.session, let composition = model.composition else {
-                completionHandler(nil)
-                return
-            }
-            let output = try? await session.output(for: composition)
-            // Photos saves the edit once it has the output; the layers of
-            // the edit it replaces are no longer needed.
-            if output != nil { PhotoEditPayload.discard(session.previousPayload) }
-            completionHandler(output)
-        }
+        model.finish(completionHandler: completionHandler)
     }
 
     var shouldShowCancelConfirmation: Bool {
@@ -57,12 +39,53 @@ final class PhotoEditingViewController: UIViewController, PHContentEditingContro
     }
 
     func cancelContentEditing() {
-        model.session = nil
+        model.cancel()
     }
 }
+#elseif canImport(AppKit)
+final class PhotoEditingViewController: NSViewController, PHContentEditingController {
+    private let model = PhotoEditingModel()
 
-/// The photo being edited, shared between the controller Photos talks to and
-/// the editor on screen.
+    override func loadView() {
+        view = NSView(frame: NSRect(x: 0, y: 0, width: 960, height: 640))
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        let host = NSHostingController(rootView: PhotoEditingRoot(model: model))
+        addChild(host)
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(host.view)
+        NSLayoutConstraint.activate([
+            host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            host.view.topAnchor.constraint(equalTo: view.topAnchor),
+            host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+    }
+
+    func canHandle(_ adjustmentData: PHAdjustmentData) -> Bool {
+        PhotoEditingSession.canHandle(adjustmentData)
+    }
+
+    func startContentEditing(with contentEditingInput: PHContentEditingInput, placeholderImage: NSImage) {
+        model.load(contentEditingInput)
+    }
+
+    func finishContentEditing(completionHandler: @escaping (PHContentEditingOutput?) -> Void) {
+        model.finish(completionHandler: completionHandler)
+    }
+
+    var shouldShowCancelConfirmation: Bool {
+        model.hasChanges
+    }
+
+    func cancelContentEditing() {
+        model.cancel()
+    }
+}
+#endif
+
 @MainActor
 @Observable
 final class PhotoEditingModel {
@@ -78,6 +101,34 @@ final class PhotoEditingModel {
         composition = session.composition
         loaded = session.composition
     }
+
+    func load(_ input: PHContentEditingInput) {
+        Task { @MainActor in
+            do {
+                let session = try await PhotoEditingSession.load(input)
+                start(session)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func finish(completionHandler: @escaping (PHContentEditingOutput?) -> Void) {
+        nonisolated(unsafe) let completionHandler = completionHandler
+        Task { @MainActor in
+            guard let session, let composition else {
+                completionHandler(nil)
+                return
+            }
+            let output = try? await session.output(for: composition)
+            if output != nil { PhotoEditPayload.discard(session.previousPayload) }
+            completionHandler(output)
+        }
+    }
+
+    func cancel() {
+        session = nil
+    }
 }
 
 private struct PhotoEditingRoot: View {
@@ -87,7 +138,11 @@ private struct PhotoEditingRoot: View {
         NavigationStack {
             Group {
                 if let composition = Binding($model.composition) {
+                    #if os(iOS)
                     EditorView(composition: composition)
+                    #else
+                    MacPhotoEditorView(composition: composition)
+                    #endif
                 } else if let message = model.errorMessage {
                     ContentUnavailableView(
                         "Alert.Error.Title", systemImage: "exclamationmark.triangle", description: Text(message)
@@ -98,7 +153,84 @@ private struct PhotoEditingRoot: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
+            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
         }
     }
 }
+
+#if os(macOS)
+private struct MacPhotoEditorView: View {
+    @Binding var composition: Composition
+    @State private var state = EditorState()
+    @State private var history = CompositionHistory()
+    @State private var undoManager = UndoManager()
+    @Namespace private var toolNamespace
+
+    var body: some View {
+        HSplitView {
+            CanvasView(composition: composition, state: state, history: history)
+                .overlay(alignment: .bottom) {
+                    ToolOptionsBar(state: state)
+                        .padding(.bottom, 12)
+                }
+                .overlay(alignment: .leading) {
+                    ToolPicker(layout: .rail, state: state, namespace: toolNamespace)
+                        .padding(.leading, 12)
+                }
+                .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Button { history.undo() } label: {
+                        Image(systemName: "arrow.uturn.backward")
+                    }
+                    .disabled(!history.canUndo)
+                    Button { history.redo() } label: {
+                        Image(systemName: "arrow.uturn.forward")
+                    }
+                    .disabled(!history.canRedo)
+                    Spacer()
+                    Picker(
+                        "",
+                        selection: Binding(
+                            get: { state.presentedPanel ?? .layers },
+                            set: { state.presentedPanel = $0 }
+                        )
+                    ) {
+                        Text("Panel.Layers").tag(EditorPanel.layers)
+                        Text("Panel.Adjustments").tag(EditorPanel.adjustments)
+                        Text("Panel.Filters").tag(EditorPanel.filters)
+                        Text("Panel.Effects").tag(EditorPanel.effects)
+                        Text("Panel.History").tag(EditorPanel.history)
+                    }
+                    .labelsHidden()
+                }
+                .padding(8)
+                Divider()
+                EditorPanelContent(panel: state.presentedPanel ?? .layers, state: state, history: history)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(minWidth: 280, idealWidth: 300, maxWidth: 360)
+        }
+        .onAppear {
+            state.attach(to: composition) { updated in
+                let previous = composition
+                composition = updated
+                history.record(from: previous, to: updated, tool: state.tool)
+            }
+            history.attach(
+                to: undoManager,
+                read: { composition },
+                write: { composition = $0 },
+                restored: { restored in
+                    composition = restored
+                    state.sync(restored)
+                }
+            )
+            state.presentedPanel = .layers
+        }
+    }
+}
+#endif
