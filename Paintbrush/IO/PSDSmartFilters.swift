@@ -385,10 +385,10 @@ package enum PSDSmartFilters {
     /// Easel's map runs between two colours.
     private static func gradientMap(_ settings: PSDDescriptor) -> LayerFilter? {
         guard let gradient = settings["Grad"]?.descriptor, gradient["GrdF"]?.enumValue != "ClNs" else { return nil }
-        let stops = (gradient["Clrs"]?.list?.compactMap(\.descriptor) ?? [])
+        let rawStops = (gradient["Clrs"]?.list?.compactMap(\.descriptor) ?? [])
             .sorted { ($0["Lctn"]?.number ?? 0) < ($1["Lctn"]?.number ?? 0) }
-            .compactMap { $0["Clr "]?.color }
-        guard stops.count == 2 else { return nil }
+        let stops = rawStops.compactMap { $0["Clr "]?.color }
+        guard rawStops.count == 2, stops.count == 2 else { return nil }
         let reversed = settings["Rvrs"]?.bool ?? false
         return make(.gradientMap) {
             $0.amount = 1

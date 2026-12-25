@@ -392,4 +392,143 @@ struct PSDSmartObjectTests {
             #expect(abs(p.red - q.red) < 6 && abs(p.green - q.green) < 6 && abs(p.blue - q.blue) < 6)
         }
     }
+
+    @Test func hstrClrBGrMpDescriptorsMatchPhotoshopLayout() throws {
+        let placement = PSDSmartFilters.Placement(LayerTransform(position: CGPoint(x: 40, y: 30)), size: CGSize(width: 20, height: 20))
+
+        func binaryRoundTrip(_ descriptor: PSDDescriptor) throws -> PSDDescriptor {
+            var reader = BigEndianReader(bytes: descriptor.versionedBytes)
+            _ = try reader.uint32()
+            return try PSDDescriptor.read(&reader)
+        }
+
+        // HStr: verify descriptor structure and Photoshop sparse-range reading + Colorize fallback.
+        var hsl = LayerFilter(kind: .hsl)
+        var bands = LayerFilter.neutralHSL
+        bands[0] = 0.25
+        bands[1] = 0.4
+        bands[2] = -0.2
+        bands[3 + 1] = -0.5
+        hsl.hslBands = bands
+        let hstrStyle = try #require(PSDSmartFilters.style(for: [hsl], placement: placement))
+        let hstrRead = try binaryRoundTrip(hstrStyle)
+        let hstrEntry = try #require(hstrRead["filterFXList"]?.list?.first?.descriptor)
+        #expect(hstrEntry["filterID"]?.number == Double(0x48537472))
+        let hstrFltr = try #require(hstrEntry["Fltr"]?.descriptor)
+        #expect(hstrFltr.classID == "HStr")
+        #expect(hstrFltr["Clrz"]?.bool == false)
+        #expect(hstrFltr["presetKind"]?.enumValue == "presetKindCustom")
+        let hstrAdjs = try #require(hstrFltr["Adjs"]?.list).compactMap(\.descriptor)
+        #expect(hstrAdjs.count == 7)
+        #expect(hstrAdjs.allSatisfy { $0.classID == "Hst2" })
+
+        let sparseHStr = PSDDescriptor(classID: "filterFXStyle", items: [
+            ("enab", .bool(true)),
+            ("filterFXList", .list([.descriptor(PSDDescriptor(classID: "filterFX", items: [
+                ("Nm  ", .text("Hue/Saturation...")),
+                ("enab", .bool(true)),
+                ("filterID", .integer(0x48537472)),
+                ("Fltr", .descriptor(PSDDescriptor(classID: "HStr", items: [
+                    ("Clrz", .bool(false)),
+                    ("Adjs", .list([.descriptor(PSDDescriptor(classID: "Hst2", items: [
+                        ("LclR", .integer(2)), ("BgnR", .integer(15)), ("BgnS", .integer(45)),
+                        ("EndS", .integer(75)), ("EndR", .integer(105)),
+                        ("H   ", .integer(30)), ("Strt", .integer(-40)), ("Lght", .integer(10)),
+                    ]))])),
+                ]))),
+            ]))])),
+        ])
+        let sparseRead = try binaryRoundTrip(sparseHStr)
+        let parsedSparse = try #require(PSDSmartFilters.filters(from: sparseRead, placement: placement)?.first)
+        #expect(parsedSparse.kind == .hsl)
+        #expect(abs((parsedSparse.hslBands?[2 * 3 + 1] ?? 0) + 0.4) < 0.01)
+
+        let colorizeHStr = PSDDescriptor(classID: "filterFXStyle", items: [
+            ("enab", .bool(true)),
+            ("filterFXList", .list([.descriptor(PSDDescriptor(classID: "filterFX", items: [
+                ("filterID", .integer(0x48537472)),
+                ("Fltr", .descriptor(PSDDescriptor(classID: "HStr", items: [("Clrz", .bool(true))]))),
+            ]))])),
+        ])
+        #expect(PSDSmartFilters.filters(from: colorizeHStr, placement: placement) == nil)
+
+        // ClrB: verify ShdL/MdtL/HghL/PrsL keys and non-zero ShdL fallback.
+        var balance = LayerFilter(kind: .colorBalance)
+        balance.balance = [0.3, -0.5, 0.2]
+        let clrbStyle = try #require(PSDSmartFilters.style(for: [balance], placement: placement))
+        let clrbRead = try binaryRoundTrip(clrbStyle)
+        let clrbEntry = try #require(clrbRead["filterFXList"]?.list?.first?.descriptor)
+        #expect(clrbEntry["filterID"]?.number == Double(0x436C7242))
+        let clrbFltr = try #require(clrbEntry["Fltr"]?.descriptor)
+        #expect(clrbFltr.classID == "ClrB")
+        #expect(clrbFltr["ShdL"]?.list?.compactMap(\.number) == [0, 0, 0])
+        #expect(clrbFltr["MdtL"]?.list?.compactMap(\.number) == [30, -50, 20])
+        #expect(clrbFltr["HghL"]?.list?.compactMap(\.number) == [0, 0, 0])
+        #expect(clrbFltr["PrsL"]?.bool == false)
+
+        let shadowClrB = PSDDescriptor(classID: "filterFXStyle", items: [
+            ("enab", .bool(true)),
+            ("filterFXList", .list([.descriptor(PSDDescriptor(classID: "filterFX", items: [
+                ("filterID", .integer(0x436C7242)),
+                ("Fltr", .descriptor(PSDDescriptor(classID: "ClrB", items: [
+                    ("ShdL", .list([.integer(20), .integer(0), .integer(0)])),
+                    ("MdtL", .list([.integer(0), .integer(0), .integer(0)])),
+                    ("HghL", .list([.integer(0), .integer(0), .integer(0)])),
+                ]))),
+            ]))])),
+        ])
+        #expect(PSDSmartFilters.filters(from: shadowClrB, placement: placement) == nil)
+
+        // GrMp/GdMp: verify Grad/Clrs/Trns/Dthr/Rvrs layout, GdMp alias + Rvrs swap, and 3-stop fallback.
+        var map = LayerFilter(kind: .gradientMap)
+        map.amount = 0.75
+        map.shadowColor = RGBAColor(red: 0.1, green: 0.2, blue: 0.3)
+        map.highlightColor = RGBAColor(red: 0.9, green: 0.8, blue: 0.7)
+        let grmpStyle = try #require(PSDSmartFilters.style(for: [map], placement: placement))
+        let grmpRead = try binaryRoundTrip(grmpStyle)
+        let grmpEntry = try #require(grmpRead["filterFXList"]?.list?.first?.descriptor)
+        #expect(grmpEntry["filterID"]?.number == Double(0x47724D70))
+        #expect(grmpEntry["blendOptions"]?.descriptor?["Opct"]?.number == 75)
+        let grmpFltr = try #require(grmpEntry["Fltr"]?.descriptor)
+        #expect(grmpFltr.classID == "GrMp")
+        #expect(grmpFltr["Dthr"]?.bool == false)
+        #expect(grmpFltr["Rvrs"]?.bool == false)
+        let grad = try #require(grmpFltr["Grad"]?.descriptor)
+        #expect(grad.classID == "Grdn")
+        #expect(grad["GrdF"]?.enumValue == "CstS")
+        #expect(grad["Clrs"]?.list?.count == 2)
+        #expect(grad["Trns"]?.list?.count == 2)
+
+        let reversedGdMp = PSDDescriptor(classID: "filterFXStyle", items: [
+            ("enab", .bool(true)),
+            ("filterFXList", .list([.descriptor(PSDDescriptor(classID: "filterFX", items: [
+                ("filterID", .integer(0x47724D70)),
+                ("Fltr", .descriptor(PSDDescriptor(classID: "GdMp", items: [
+                    ("Grad", .descriptor(grad)), ("Dthr", .bool(true)), ("Rvrs", .bool(true)),
+                ]))),
+            ]))])),
+        ])
+        let reversedRead = try binaryRoundTrip(reversedGdMp)
+        let parsedReversed = try #require(PSDSmartFilters.filters(from: reversedRead, placement: placement)?.first)
+        #expect(parsedReversed.kind == .gradientMap)
+        #expect(abs((parsedReversed.shadowColor?.red ?? 0) - 0.9) < 0.01)
+        #expect(abs((parsedReversed.highlightColor?.red ?? 0) - 0.1) < 0.01)
+
+        var threeStopGrad = grad
+        if case .list(var stops) = grad["Clrs"] {
+            stops.append(.descriptor(PSDDescriptor(classID: "Clrt", items: [
+                ("Type", .enumerated(type: "Clry", value: "FrgC")), ("Lctn", .integer(2048)), ("Mdpn", .integer(50)),
+            ])))
+            threeStopGrad.items.removeAll { $0.key == "Clrs" }
+            threeStopGrad.items.append(("Clrs", .list(stops)))
+        }
+        let threeStopStyle = PSDDescriptor(classID: "filterFXStyle", items: [
+            ("enab", .bool(true)),
+            ("filterFXList", .list([.descriptor(PSDDescriptor(classID: "filterFX", items: [
+                ("filterID", .integer(0x47724D70)),
+                ("Fltr", .descriptor(PSDDescriptor(classID: "GrMp", items: [("Grad", .descriptor(threeStopGrad))]))),
+            ]))])),
+        ])
+        #expect(PSDSmartFilters.filters(from: threeStopStyle, placement: placement) == nil)
+    }
 }
