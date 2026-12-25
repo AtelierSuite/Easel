@@ -391,14 +391,10 @@ final class EditorState {
     /// were worked out from. Kept on screen while newer ones are worked out,
     /// and observed, so the canvas redraws as each arrives.
     private var filteredDisplay: [Layer.ID: (key: FilterCache.Key, image: CGImage)] = [:]
-    /// The filtering each layer is waiting for. Only the newest is kept: a
-    /// slider being dragged asks far faster than filters can run.
-    @ObservationIgnored private var wantedFilters: [Layer.ID: (key: FilterCache.Key, source: LayerImage, filterMask: LayerMask?)] = [:]
-    @ObservationIgnored private var filteringLayers: Set<Layer.ID> = []
+    @ObservationIgnored private var filterTasks: [Layer.ID: (key: FilterCache.Key, task: Task<Void, Never>)] = [:]
     /// The same for layers with effects.
     private var styledDisplay: [Layer.ID: (key: StyleCache.Key, styled: StyledLayer)] = [:]
-    @ObservationIgnored private var wantedStyles: [Layer.ID: (key: StyleCache.Key, layer: Layer)] = [:]
-    @ObservationIgnored private var stylingLayers: Set<Layer.ID> = []
+    @ObservationIgnored private var styleTasks: [Layer.ID: (key: StyleCache.Key, task: Task<Void, Never>)] = [:]
 
     struct PendingStroke: Identifiable {
         let id = UUID()
@@ -682,32 +678,34 @@ final class EditorState {
     }
 
     private func requestFiltering(_ layerID: Layer.ID, key: FilterCache.Key, source: LayerImage, filterMask: LayerMask?) {
-        // Asked for during a canvas update: only note it here, and start the
-        // work once the update is over.
-        wantedFilters[layerID] = (key, source, filterMask)
-        guard filteringLayers.insert(layerID).inserted else { return }
-        Task { @MainActor in
-            while let wanted = wantedFilters.removeValue(forKey: layerID) {
-                let image = await Task.detached(priority: .userInitiated) {
-                    FilterCache.shared.image(for: wanted.key, source: wanted.source, filterMask: wanted.filterMask)
-                }.value
-                filteredDisplay[layerID] = (wanted.key, image)
-                dropLandedStrokes()
-            }
-            filteringLayers.remove(layerID)
+        if filterTasks[layerID]?.key == key { return }
+        filterTasks[layerID]?.task.cancel()
+        let task = Task { @MainActor in
+            let image = await FilterCache.shared.render(for: key, source: source, filterMask: filterMask)
+            guard !Task.isCancelled, let image else { return }
+            if filterTasks[layerID]?.key == key { filterTasks[layerID] = nil }
+            filteredDisplay[layerID] = (key, image)
+            dropLandedStrokes()
         }
+        filterTasks[layerID] = (key, task)
     }
 
     /// Lets go of the filtered and styled copies of layers that are gone or
     /// no longer have filters or effects.
     private func dropUnusedPreviews() {
-        guard !filteredDisplay.isEmpty || !styledDisplay.isEmpty else { return }
+        guard !filteredDisplay.isEmpty || !styledDisplay.isEmpty || !filterTasks.isEmpty || !styleTasks.isEmpty else { return }
         let layers = Dictionary(composition.layers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for id in filteredDisplay.keys where layers[id]?.hasActiveFilters != true {
             filteredDisplay[id] = nil
         }
+        for id in filterTasks.keys where layers[id]?.hasActiveFilters != true {
+            filterTasks.removeValue(forKey: id)?.task.cancel()
+        }
         for id in styledDisplay.keys where layers[id]?.isStyled != true {
             styledDisplay[id] = nil
+        }
+        for id in styleTasks.keys where layers[id]?.isStyled != true {
+            styleTasks.removeValue(forKey: id)?.task.cancel()
         }
     }
 
@@ -719,18 +717,17 @@ final class EditorState {
         let key = StyleCache.Key(layer: layer, maxPixelSize: currentFilterDisplaySize)
         let shown = styledDisplay[layer.id]
         if let shown, shown.key == key { return shown.styled }
-        wantedStyles[layer.id] = (key, layer)
-        if stylingLayers.insert(layer.id).inserted {
-            Task { @MainActor in
-                while let wanted = wantedStyles.removeValue(forKey: layer.id) {
-                    let styled = await Task.detached(priority: .userInitiated) {
-                        StyleCache.shared.styled(for: wanted.key, layer: wanted.layer)
-                    }.value
-                    styledDisplay[layer.id] = (wanted.key, styled)
-                    dropLandedStrokes()
-                }
-                stylingLayers.remove(layer.id)
+        if styleTasks[layer.id]?.key != key {
+            styleTasks[layer.id]?.task.cancel()
+            let layerID = layer.id
+            let task = Task { @MainActor in
+                let styled = await StyleCache.shared.render(for: key, layer: layer)
+                guard !Task.isCancelled, let styled else { return }
+                if styleTasks[layerID]?.key == key { styleTasks[layerID] = nil }
+                styledDisplay[layerID] = (key, styled)
+                dropLandedStrokes()
             }
+            styleTasks[layerID] = (key, task)
         }
         return shown?.styled
     }

@@ -136,6 +136,7 @@ extension LayerFilter {
         kernel = kernel.map { $0 / total }
         var across = [Double](repeating: 0, count: plane.count), out = across
         for y in 0..<height {
+            if FilterCancellation.isCancelled { return plane }
             for x in 0..<width {
                 var sum = 0.0
                 for (i, k) in kernel.enumerated() { sum += plane[y * width + min(max(x + i - reach, 0), width - 1)] * k }
@@ -143,6 +144,7 @@ extension LayerFilter {
             }
         }
         for y in 0..<height {
+            if FilterCancellation.isCancelled { return plane }
             for x in 0..<width {
                 var sum = 0.0
                 for (i, k) in kernel.enumerated() { sum += across[min(max(y + i - reach, 0), height - 1) * width + x] * k }
@@ -182,6 +184,7 @@ extension LayerFilter {
         let lines = across ? height : width, length = across ? width : height
         let window = Double(2 * radius + 1)
         for line in 0..<lines {
+            if FilterCancellation.isCancelled { return plane }
             func at(_ i: Int) -> Double {
                 let clamped = min(max(i, 0), length - 1)
                 return across ? plane[line * width + clamped] : plane[clamped * width + line]
@@ -229,6 +232,8 @@ extension LayerFilter {
         let passes: [(dx: Int, dy: Int, radius: Int)] = radius > 8 ? [(1, 0, radius), (0, 1, radius)] : [(0, 0, radius)]
         var current = source
         for pass in passes {
+            if FilterCancellation.isCancelled { return }
+            let cancellation = FilterCancellation.current
             var out = current
             let steps = pass.dx == 0 && pass.dy == 0
                 ? (-radius...radius).flatMap { dy in (-radius...radius).map { dx in (dx, dy) } }
@@ -239,6 +244,7 @@ extension LayerFilter {
                         let out = out
                         // Rows at once, each written only by its own.
                         DispatchQueue.concurrentPerform(iterations: height) { y in
+                            if cancellation?.isCancelled == true { return }
                             for x in 0..<width {
                                 let center = (y * width + x) * 4
                                 guard current[center + 3] > 0 else { continue }
@@ -268,7 +274,8 @@ extension LayerFilter {
     /// Each channel the median of a square round it, kept to channels that
     /// differ from it by more than `threshold` if one is given.
     package static func median(_ pixels: inout PixelFilters.Pixels, radius: Int, threshold: Int?) {
-        guard radius > 0 else { return }
+        guard radius > 0, !FilterCancellation.isCancelled else { return }
+        let cancellation = FilterCancellation.current
         let width = pixels.width, height = pixels.height
         let source = pixels.bytes
         source.withUnsafeBufferPointer { source in
@@ -278,6 +285,7 @@ extension LayerFilter {
                 // the rows at once. Its counts are kept in sixteens as well,
                 // so finding the middle skips most of it.
                 DispatchQueue.concurrentPerform(iterations: height) { y in
+                    if cancellation?.isCancelled == true { return }
                     var histogram = [Int](repeating: 0, count: 256), coarse = [Int](repeating: 0, count: 16)
                     for channel in 0..<4 {
                         for value in 0..<256 { histogram[value] = 0 }
@@ -335,12 +343,15 @@ extension LayerFilter {
         let window = 2 * radius + 1
         func pick(_ a: UInt8, _ b: UInt8) -> UInt8 { minimum ? min(a, b) : max(a, b) }
         for (across, lines, length) in [(true, height, width), (false, width, height)] {
+            if FilterCancellation.isCancelled { return }
+            let cancellation = FilterCancellation.current
             let source = pixels.bytes
             let step = across ? 4 : width * 4
             source.withUnsafeBufferPointer { source in
                 pixels.bytes.withUnsafeMutableBufferPointer { output in
                     let output = output
                     DispatchQueue.concurrentPerform(iterations: lines) { line in
+                        if cancellation?.isCancelled == true { return }
                         let start = across ? line * width * 4 : line * 4
                         // The line with its ends carried on a radius further,
                         // and the extremes so far within each block a window
@@ -389,7 +400,9 @@ extension LayerFilter {
             }
             return (next() * 2 - 1) * amount * 255
         }
-        for index in stride(from: 0, to: pixels.bytes.count, by: 4) where pixels.bytes[index + 3] > 0 {
+        for index in stride(from: 0, to: pixels.bytes.count, by: 4) {
+            if index & 0x3FFF == 0, FilterCancellation.isCancelled { return }
+            guard pixels.bytes[index + 3] > 0 else { continue }
             let shared = mono ? sample() : 0
             for channel in 0..<3 {
                 let noise = mono ? shared : sample()

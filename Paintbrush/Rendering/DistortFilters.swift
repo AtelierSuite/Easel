@@ -228,11 +228,13 @@ extension LayerFilter {
     /// Photoshop's Radial Blur in its spin mode: the even average round an
     /// arc about the centre, `arc` radians in all.
     package static func spinBlur(_ pixels: inout PixelFilters.Pixels, centre: SIMD2<Double>, arc: Double) {
-        guard arc > 0 else { return }
+        guard arc > 0, !FilterCancellation.isCancelled else { return }
+        let cancellation = FilterCancellation.current
         let original = pixels, width = pixels.width, height = pixels.height
         pixels.bytes.withUnsafeMutableBufferPointer { output in
             let output = output
             DispatchQueue.concurrentPerform(iterations: height) { y in
+                if cancellation?.isCancelled == true { return }
                 for x in 0..<width {
                     let offset = SIMD2(Double(x) + 0.5, Double(y) + 0.5) - centre
                     // About a sample a pixel along the arc, so a long one far
@@ -266,6 +268,7 @@ extension LayerFilter {
     package static func remap(_ pixels: inout PixelFilters.Pixels, clamped: Bool = false, source: (SIMD2<Double>) -> SIMD2<Double>) {
         let original = pixels
         for y in 0..<pixels.height {
+            if FilterCancellation.isCancelled { return }
             for x in 0..<pixels.width {
                 let from = source(SIMD2(Double(x) + 0.5, Double(y) + 0.5)) - 0.5
                 let colour = sample(original, from.x, from.y, clamped: clamped)
@@ -281,6 +284,7 @@ extension LayerFilter {
         let original = pixels
         let width = Double(original.width), height = Double(original.height)
         for y in 0..<pixels.height {
+            if FilterCancellation.isCancelled { return }
             for x in 0..<pixels.width {
                 let mx: Int, my: Int
                 if tiled {
@@ -332,7 +336,8 @@ extension LayerFilter {
     /// Photoshop's Motion Blur: the even average of the picture along a
     /// line `length` long, centred on each pixel.
     package static func motionBlur(_ pixels: inout PixelFilters.Pixels, length: Double, direction: SIMD2<Double>) {
-        guard length >= 1 else { return }
+        guard length >= 1, !FilterCancellation.isCancelled else { return }
+        let cancellation = FilterCancellation.current
         let width = pixels.width, height = pixels.height
         let steps = max(2, Int((length * 2).rounded()))
         // Each sample along the line falls between pixels the same way for
@@ -354,6 +359,7 @@ extension LayerFilter {
             pixels.bytes.withUnsafeMutableBufferPointer { output in
                 let output = output
                 DispatchQueue.concurrentPerform(iterations: height) { y in
+                    if cancellation?.isCancelled == true { return }
                     for x in 0..<width {
                         // Premultiplied, so clear pixels add nothing; edges
                         // carry on.

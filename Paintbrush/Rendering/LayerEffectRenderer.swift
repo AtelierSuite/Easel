@@ -484,12 +484,19 @@ package final class StyleCache: Sendable {
             placement: CGAffineTransform(a: key.a, b: key.b, c: key.c, d: key.d, tx: 0, ty: 0),
             sourceScale: Double(source.width) / Double(layer.image.width)
         )
-        guard keeps else { return styled }
+        guard keeps, !FilterCancellation.isCancelled else { return styled }
         entries.withLock { entries in
             entries.append((key, styled))
             if entries.count > Self.capacity { entries.removeFirst(entries.count - Self.capacity) }
         }
         return styled
+    }
+
+    package func render(for key: Key, layer: Layer, keeps: Bool = true) async -> StyledLayer? {
+        if let cached = cached(key) { return cached }
+        return await FilterCancellation.run {
+            self.styled(for: key, layer: layer, keeps: keeps)
+        }
     }
 }
 

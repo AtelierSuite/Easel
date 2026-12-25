@@ -72,6 +72,7 @@ extension LayerFilter {
     package static func findEdges(_ pixels: inout PixelFilters.Pixels) {
         let source = pixels
         for y in 0..<pixels.height {
+            if FilterCancellation.isCancelled { return }
             for x in 0..<pixels.width where source[x, y, 3] > 0 {
                 for channel in 0..<3 {
                     func p(_ dx: Int, _ dy: Int) -> Double { Double(source.clamped(x + dx, y + dy, channel, or: (x, y))) }
@@ -88,6 +89,7 @@ extension LayerFilter {
     package static func traceContour(_ pixels: inout PixelFilters.Pixels, level: Double, upper: Bool) {
         let source = pixels
         for y in 0..<pixels.height {
+            if FilterCancellation.isCancelled { return }
             for x in 0..<pixels.width where source[x, y, 3] > 0 {
                 for channel in 0..<3 {
                     let value = Double(source[x, y, channel])
@@ -109,6 +111,7 @@ extension LayerFilter {
         let source = pixels
         let offsets = [(distance, distance), (-distance, distance), (distance, -distance), (-distance, -distance)]
         for y in 0..<pixels.height {
+            if FilterCancellation.isCancelled { return }
             for x in 0..<pixels.width {
                 var sum = SIMD4<Double>(repeating: 0)
                 for (dx, dy) in offsets {
@@ -130,6 +133,7 @@ extension LayerFilter {
     package static func offset(_ pixels: inout PixelFilters.Pixels, dx: Int, dy: Int, edges: Int) {
         let source = pixels, width = pixels.width, height = pixels.height
         for y in 0..<height {
+            if FilterCancellation.isCancelled { return }
             for x in 0..<width {
                 var sx = x - dx, sy = y - dy
                 switch edges {
@@ -149,6 +153,7 @@ extension LayerFilter {
     package static func custom(_ pixels: inout PixelFilters.Pixels, weights: [Double], scale: Double, bias: Double) {
         let source = pixels
         for y in 0..<pixels.height {
+            if FilterCancellation.isCancelled { return }
             for x in 0..<pixels.width where source[x, y, 3] > 0 {
                 for channel in 0..<3 {
                     var sum = 0.0
@@ -224,6 +229,7 @@ extension LayerFilter {
         for (channel, angle) in angles.enumerated() {
             let radians = -angle * .pi / 180, c = cos(radians), s = sin(radians)
             for y in 0..<pixels.height {
+                if FilterCancellation.isCancelled { return }
                 for x in 0..<pixels.width where source[x, y, 3] > 0 {
                     let px = Double(x) + 0.5, py = Double(y) + 0.5
                     let rx = px * c + py * s, ry = -px * s + py * c
@@ -253,6 +259,7 @@ extension LayerFilter {
         var owner = [Int](repeating: 0, count: pixels.width * pixels.height)
         var sums = [SIMD4<Double>](repeating: .zero, count: points.count)
         for y in 0..<pixels.height {
+            if FilterCancellation.isCancelled { return }
             for x in 0..<pixels.width {
                 let column = Int(Double(x) / size), row = Int(Double(y) / size)
                 var best = 0, bestDistance = Double.infinity
@@ -273,6 +280,7 @@ extension LayerFilter {
         // Pointillize colours each dot a little apart from its neighbours'.
         let jitter = sums.indices.map { _ in SIMD3(random.next(), random.next(), random.next()) * 60 - 30 }
         for y in 0..<pixels.height {
+            if FilterCancellation.isCancelled { return }
             for x in 0..<pixels.width where pixels[x, y, 3] > 0 {
                 let index = owner[y * pixels.width + x]
                 var colour = colours[index]
@@ -292,6 +300,7 @@ extension LayerFilter {
         let source = pixels, radius = 2
         let corners = [(-1, -1), (1, -1), (-1, 1), (1, 1)]
         for y in 0..<pixels.height {
+            if FilterCancellation.isCancelled { return }
             for x in 0..<pixels.width where source[x, y, 3] > 0 {
                 var best = SIMD3<Double>(repeating: 0), bestSpread = Double.infinity
                 for (sx, sy) in corners {
@@ -346,6 +355,7 @@ extension LayerFilter {
         // Photoshop's streaks run some tens of its pixels.
         let reach = Double([40, 80, 40][min(method, 2)]) * max(unit, 1)
         for y in 0..<pixels.height {
+            if FilterCancellation.isCancelled { return }
             // Upwind first, so streaks run with the wind.
             let xs = fromLeft ? Array(0..<width) : Array((0..<width).reversed())
             let step = fromLeft ? 1 : -1
@@ -380,6 +390,7 @@ extension LayerFilter {
         let source = pixels
         func lightness(_ x: Int, _ y: Int) -> Int { (0..<3).reduce(0) { $0 + Int(source.clamped(x, y, $1)) } }
         for y in 0..<pixels.height {
+            if FilterCancellation.isCancelled { return }
             for x in 0..<pixels.width where source[x, y, 3] > 0 {
                 var nx = x, ny = y
                 if mode == 3 {
@@ -418,6 +429,7 @@ extension LayerFilter {
         let foregroundValues = SIMD3(foreground.red, foreground.green, foreground.blue) * 255
         // The gaps first.
         for y in 0..<pixels.height {
+            if FilterCancellation.isCancelled { return }
             for x in 0..<pixels.width where source[x, y, 3] > 0 {
                 for channel in 0..<3 {
                     let value: Double
@@ -515,6 +527,7 @@ extension LayerFilter {
         let width = max(1, Int((across * scale).rounded())), height = max(1, Int((down * scale).rounded()))
         let isStroke = type >= 7, isGrainy = type == 2
         for y in 0..<pixels.height {
+            if FilterCancellation.isCancelled { return }
             for x in 0..<pixels.width where pixels[x, y, 3] > 0 {
                 // One mark for all three channels, as Photoshop draws them:
                 // fine and grainy dots each pixel's own, the rest the same

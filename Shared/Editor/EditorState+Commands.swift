@@ -543,15 +543,13 @@ extension EditorState {
         let maxPixelSize = isDraggingFilterSlider ? Self.filterDragPreviewSize : Self.previewPixelSize
         previewTask?.cancel()
         previewTask = Task { @MainActor in
-            let image = await Task.detached(priority: .userInitiated) { () -> CGImage? in
+            let image = await FilterCancellation.run { () -> CGImage in
                 let proxy = source.preview(maxPixelSize: maxPixelSize)
                 let processed = ImageProcessing.apply(process, to: proxy)
-                // A selection confines the change, which can be shown when
-                // the layer's pixels line up with the canvas.
                 guard let selection, layer.isAligned(to: canvasSize) else { return processed }
                 let factor = Double(proxy.width) / canvasSize.width
                 return Painter.merge(processed, over: proxy, inside: selection, canvasSize: canvasSize, scale: factor)
-            }.value
+            }
             guard !Task.isCancelled, let image else { return }
             layerPreview = LayerPreview(layerID: layer.id, image: image)
         }

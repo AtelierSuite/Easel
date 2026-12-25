@@ -18,6 +18,7 @@ extension LayerFilter {
                 // Photoshop's clouds are a few hundred of its pixels across.
                 let noise = Self.cloudNoise(width: pixels.width, height: pixels.height, scale: max(unit, 1) * 160, seed: seed)
                 for y in 0..<pixels.height {
+                    if FilterCancellation.isCancelled { return }
                     for x in 0..<pixels.width where pixels[x, y, 3] > 0 || !difference {
                         let t = noise[y * pixels.width + x]
                         let cloud = rgb(foreground) + (rgb(background) - rgb(foreground)) * t
@@ -40,6 +41,7 @@ extension LayerFilter {
                 let noise = Self.cloudNoise(width: pixels.width, height: pixels.height, scale: across, stretch: down / across, seed: seed)
                 let contrast = 0.5 + variance / 32
                 for y in 0..<pixels.height {
+                    if FilterCancellation.isCancelled { return }
                     for x in 0..<pixels.width where pixels[x, y, 3] > 0 {
                         let t = min(max(0.5 + (noise[y * pixels.width + x] - 0.5) * contrast * 2, 0), 1)
                         let colour = rgb(foreground) + (rgb(background) - rgb(foreground)) * t
@@ -61,6 +63,7 @@ extension LayerFilter {
                     (1.2, 0.05, SIMD3(0.5, 1, 0.6)), (1.6, 0.025, SIMD3(1, 0.5, 0.7)),
                 ]
                 for y in 0..<pixels.height {
+                    if FilterCancellation.isCancelled { return }
                     for x in 0..<pixels.width where pixels[x, y, 3] > 0 {
                         let point = SIMD2(Double(x) + 0.5, Double(y) + 0.5)
                         let toLight = point - source, distance = (toLight * toLight).sum().squareRoot()
@@ -112,6 +115,7 @@ extension LayerFilter {
             let columns = Int(Double(width) / size) + 2, rows = Int(Double(height) / tall) + 2
             let grid = (0..<(columns * rows)).map { _ in random.next() }
             for y in 0..<height {
+                if FilterCancellation.isCancelled { return field }
                 let gy = Double(y) / tall, y0 = Int(gy), fy = gy - Double(y0), sy = fy * fy * (3 - 2 * fy)
                 for x in 0..<width {
                     let gx = Double(x) / size, x0 = Int(gx), fx = gx - Double(x0), sx = fx * fx * (3 - 2 * fx)

@@ -20,6 +20,7 @@ extension LayerFilter {
     /// time, the rest on a smaller copy scaled back up, rather than left
     /// out.
     package func apply(to input: CIImage, pixelLimit: Int) -> CIImage {
+        guard !FilterCancellation.isCancelled else { return input }
         let extent = input.extent.integral
         guard kind.usesPixelFilters, Int(extent.width) * Int(extent.height) >= pixelLimit, extent.width >= 1 else {
             return applyShaded(to: input)
@@ -28,6 +29,7 @@ extension LayerFilter {
             let rows = max(1, pixelLimit / Int(extent.width) - 1)
             var output = CIImage.empty()
             for top in stride(from: extent.minY, to: extent.maxY, by: CGFloat(rows)) {
+                if FilterCancellation.isCancelled { return input }
                 let band = CGRect(x: extent.minX, y: top, width: extent.width, height: min(CGFloat(rows), extent.maxY - top))
                 output = applyShaded(to: input.cropped(to: band)).cropped(to: band).composited(over: output)
             }
@@ -340,7 +342,12 @@ extension LayerFilter {
 
     /// A chain of filters, run in order.
     package static func apply(_ filters: [LayerFilter], to input: CIImage) -> CIImage {
-        filters.reduce(input) { image, filter in filter.apply(to: image) }
+        var image = input
+        for filter in filters {
+            if FilterCancellation.isCancelled { return image }
+            image = filter.apply(to: image)
+        }
+        return image
     }
 }
 
@@ -428,12 +435,14 @@ package final class FilterCache: Sendable {
         var image = kept?.image ?? input
         var made: [Start] = []
         for (index, filter) in filters.enumerated().dropFirst(kept?.filters.count ?? 0) {
+            if FilterCancellation.isCancelled { return image }
             image = filter.apply(to: image)
+            if FilterCancellation.isCancelled { return image }
             if filter.kind.usesPixelFilters {
                 made.append(Start(imageID: key.imageID, maxPixelSize: key.maxPixelSize, filters: Array(filters[...index]), image: image))
             }
         }
-        guard keeps, !made.isEmpty else { return image }
+        guard keeps, !made.isEmpty, !FilterCancellation.isCancelled else { return image }
         starts.withLock { starts in
             // Starts of other chains on this picture are of no more use.
             starts.removeAll { start in
@@ -453,18 +462,29 @@ package final class FilterCache: Sendable {
     ) -> CGImage {
         if let cached = cached(key) { return cached }
         let input = key.maxPixelSize.map { source.preview(maxPixelSize: $0) } ?? source.cgImage
+        guard !FilterCancellation.isCancelled else { return input }
         let applyMask = key.maskID != nil ? mask : nil
         let applyFilterMask = key.filterMaskID != nil ? filterMask : nil
         let image = ImageProcessing.apply({ image in
             var filtered = chain(key, on: image, keeps: keeps)
+            guard !FilterCancellation.isCancelled else { return image }
             if let applyFilterMask { filtered = applyFilterMask.blend(filtered, over: image) }
             return applyMask?.apply(to: filtered) ?? filtered
         }, to: input)
-        guard keeps else { return image }
+        guard keeps, !FilterCancellation.isCancelled else { return image }
         entries.withLock { entries in
             entries.append((key, image))
             if entries.count > Self.capacity { entries.removeFirst(entries.count - Self.capacity) }
         }
         return image
+    }
+
+    package func render(
+        for key: Key, source: LayerImage, mask: LayerMask? = nil, filterMask: LayerMask? = nil, keeps: Bool = true
+    ) async -> CGImage? {
+        if let cached = cached(key) { return cached }
+        return await FilterCancellation.run {
+            self.image(for: key, source: source, mask: mask, filterMask: filterMask, keeps: keeps)
+        }
     }
 }
