@@ -388,23 +388,23 @@ struct CanvasView: View {
     /// and the shader mixes them into the left half.
     private func blended(_ below: AnyView, _ top: some View, mode: LayerBlendMode, _ viewport: CanvasViewport) -> some View {
         let size = viewport.viewportSize
+        let width = size.width.rounded(.up)
         let canvas = viewport.canvasFrame
-        return ZStack(alignment: .topLeading) {
+        return HStack(spacing: 0) {
             below
-                .frame(width: size.width, height: size.height, alignment: .topLeading)
+                .frame(width: width, height: size.height, alignment: .topLeading)
                 .clipped()
             top
-                .frame(width: size.width, height: size.height, alignment: .topLeading)
+                .frame(width: width, height: size.height, alignment: .topLeading)
                 .clipped()
-                .offset(x: size.width)
         }
-        .frame(width: size.width * 2, height: size.height, alignment: .topLeading)
+        .compositingGroup()
         .layerEffect(
             ShaderLibrary.blendLayers(
-                .float(size.width), .float(Float(BlendModes.Custom(mode)?.rawValue ?? 0)),
+                .float(width), .float(Float(BlendModes.Custom(mode)?.rawValue ?? 0)),
                 .float2(canvas.minX, canvas.minY), .float(viewport.scale)
             ),
-            maxSampleOffset: CGSize(width: size.width, height: 0)
+            maxSampleOffset: CGSize(width: width, height: 0)
         )
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .clipped()
