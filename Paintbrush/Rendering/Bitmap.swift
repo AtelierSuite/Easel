@@ -9,7 +9,14 @@ package enum Bitmap {
     package static let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
 
     package static let maximumDimension = 30_000
-    package static let maximumPixels = 67_108_864
+    package static let maximumPixels = pixelLimit(forPhysicalMemory: ProcessInfo.processInfo.physicalMemory)
+
+    package static func pixelLimit(forPhysicalMemory bytes: UInt64) -> Int {
+        let gibibyte: UInt64 = 1 << 30
+        if bytes >= 16 * gibibyte { return 268_435_456 }
+        if bytes >= 8 * gibibyte { return 134_217_728 }
+        return 67_108_864
+    }
 
     package static func fits(width: Int, height: Int) -> Bool {
         (1...maximumDimension).contains(width) && (1...maximumDimension).contains(height) && width <= maximumPixels / height

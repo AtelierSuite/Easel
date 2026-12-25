@@ -6,10 +6,14 @@ import Testing
 @Suite("Composition")
 struct CompositionTests {
     @Test func panoramaLimitsAndRoundTrips() throws {
+        #expect(Bitmap.pixelLimit(forPhysicalMemory: 4 << 30) == 67_108_864)
+        #expect(Bitmap.pixelLimit(forPhysicalMemory: 8 << 30) == 134_217_728)
+        #expect(Bitmap.pixelLimit(forPhysicalMemory: 16 << 30) == 268_435_456)
         #expect(Bitmap.fits(width: 8192, height: 8192))
-        #expect(Bitmap.fits(width: 30000, height: 2236))
-        #expect(!Bitmap.fits(width: 30000, height: 2237))
-        #expect(!Bitmap.fits(width: 30001, height: 1))
+        let maxHeightAtMaxWidth = Bitmap.maximumPixels / Bitmap.maximumDimension
+        #expect(Bitmap.fits(width: Bitmap.maximumDimension, height: maxHeightAtMaxWidth))
+        #expect(!Bitmap.fits(width: Bitmap.maximumDimension, height: maxHeightAtMaxWidth + 1))
+        #expect(!Bitmap.fits(width: Bitmap.maximumDimension + 1, height: 1))
         #expect(!Bitmap.fits(width: Int.max, height: Int.max))
         for size in [CGSize(width: 30000, height: 3), CGSize(width: 3, height: 30000)] {
             var picture = Composition.blank(size: size, fill: .white)
@@ -29,6 +33,16 @@ struct CompositionTests {
             let scale = Bitmap.fittingScale(source)
             #expect(Bitmap.fits(CGSize(width: ceil(source.width * scale), height: ceil(source.height * scale))))
         }
+    }
+
+    @Test func canvasesLargerThan8192RoundTripThroughPSDAndPSB() throws {
+        let size = CGSize(width: 8200, height: 8200)
+        guard Bitmap.fits(size) else { return }
+        #expect(Bitmap.fits(width: 10_000, height: 10_000))
+        let canvas = Composition.blank(size: size, fill: .clear)
+        let data = try PSDWriter.data(for: canvas, large: true)
+        let restored = try PSDReader.composition(from: data)
+        #expect(restored.size == size)
     }
 
     @Test func cleanMaskCopiesInteriorColorWithoutChangingAlphaOrCrossingHoles() throws {
@@ -74,7 +88,8 @@ struct CompositionTests {
         #expect(stride(from: 0, to: pixels.bytes.count, by: 4).allSatisfy { pixels.bytes[$0] <= pixels.bytes[$0 + 3] })
         #expect(Composition(size: CGSize(width: 15000, height: 1), layers: document.layers).canEnlarge)
         #expect(!Composition(size: CGSize(width: 15001, height: 1), layers: document.layers).canEnlarge)
-        #expect(!Composition(size: CGSize(width: 4097, height: 4096), layers: document.layers).canEnlarge)
+        let maxHalfSide = Int(sqrt(Double(Bitmap.maximumPixels / 4)))
+        #expect(!Composition(size: CGSize(width: maxHalfSide + 1, height: maxHalfSide), layers: document.layers).canEnlarge)
     }
 
     @Test func blankDocumentIsOneUntouchedTransparentLayer() {
