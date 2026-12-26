@@ -93,6 +93,8 @@ final class PhotoEditingModel {
     var composition: Composition?
     var loaded: Composition?
     var errorMessage: String?
+    var saveError: String?
+    private var pendingCompletion: ((PHContentEditingOutput?) -> Void)?
 
     var hasChanges: Bool { composition != nil && composition != loaded }
 
@@ -120,15 +122,38 @@ final class PhotoEditingModel {
                 completionHandler(nil)
                 return
             }
-            let output = try? await session.output(for: composition)
-            if let data = output?.adjustmentData?.data {
-                PhotoEditPayload.discard(session.previousPayload, onceSaved: data)
+            do {
+                let output = try await session.output(for: composition)
+                guard self.session != nil else {
+                    PhotoEditPayload.discard(output.adjustmentData?.data)
+                    completionHandler(nil)
+                    return
+                }
+                if let data = output.adjustmentData?.data {
+                    PhotoEditPayload.discard(session.previousPayload, onceSaved: data)
+                }
+                completionHandler(output)
+            } catch {
+                guard self.session != nil else {
+                    completionHandler(nil)
+                    return
+                }
+                pendingCompletion?(nil)
+                pendingCompletion = completionHandler
+                saveError = error.localizedDescription
             }
-            completionHandler(output)
         }
     }
 
+    func dismissSaveError() {
+        saveError = nil
+        let completion = pendingCompletion
+        pendingCompletion = nil
+        completion?(nil)
+    }
+
     func cancel() {
+        dismissSaveError()
         session = nil
     }
 }
@@ -158,6 +183,14 @@ private struct PhotoEditingRoot: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
+        }
+        .alert(
+            "Alert.Error.Title",
+            isPresented: Binding(get: { model.saveError != nil }, set: { if !$0 { model.dismissSaveError() } })
+        ) {
+            Button("Common.OK", role: .cancel) { model.dismissSaveError() }
+        } message: {
+            Text(model.saveError ?? "")
         }
     }
 }

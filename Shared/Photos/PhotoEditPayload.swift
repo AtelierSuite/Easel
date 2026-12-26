@@ -85,7 +85,12 @@ enum PhotoEditPayload {
     }
 
     private static var folder: URL? {
+        #if os(macOS)
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appending(path: "Easel/Photo Edits", directoryHint: .isDirectory)
+        #else
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: SharedContainer.appGroup)?
             .appending(path: "Photo Edits", directoryHint: .isDirectory)
+        #endif
     }
 }
