@@ -224,7 +224,7 @@ export class GPUCanvas {
     if (this.lost) return;
     const gl = this.gl;
     const { width, height } = response;
-    if (width !== this.width || height !== this.height) {
+    if (!this.targets || width !== this.width || height !== this.height) {
       this.width = width;
       this.height = height;
       this.element.width = width;
