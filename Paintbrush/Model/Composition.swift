@@ -589,7 +589,7 @@ package struct Composition: Equatable, Sendable {
                 channels[index].samples = Data(count: Int(newSize.width * newSize.height))
             }
         }
-        slices = slices.compactMap { region in
+        func movedRegion(_ region: Artboard) -> Artboard? {
             let mask = Selection(shape: .rectangle(region.rect)).mask(canvasSize: oldSize)
             guard let mask, let pixels = Bitmap.pixels(of: flattened(mask.image(inverted: false))) else { return nil }
             let bytes = stride(from: 0, to: pixels.bytes.count, by: 4).map { pixels.bytes[$0] }
@@ -598,6 +598,8 @@ package struct Composition: Equatable, Sendable {
             moved.rect = area.bounds
             return moved
         }
+        artboards = artboards.compactMap(movedRegion)
+        slices = slices.compactMap(movedRegion)
         // Every layer is plain pixels in one place now, whatever a comp had.
         let flatPlace = LayerTransform(position: CGPoint(x: newSize.width / 2, y: newSize.height / 2))
         for index in layerComps.indices {
