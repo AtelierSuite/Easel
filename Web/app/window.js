@@ -11,34 +11,19 @@ import { GPUCanvas } from "./canvas.js";
 import { layerItems, guideItems, drawGuides } from "./panels.js";
 import { LayersInspector } from "./inspector.js";
 
-const icon = (path, extra = "") => `<svg class="ds-icon" viewBox="0 0 16 16" aria-hidden="true"${extra}>${path}</svg>`;
+const icon = (path) => `<svg class="ds-icon" viewBox="0 0 16 16" aria-hidden="true">${path}</svg>`;
 const ICONS = {
-  eye: icon('<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z" fill="none" stroke="currentColor"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor"/>'),
-  eyeOff: icon('<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z" fill="none" stroke="currentColor" opacity=".45"/><path d="M2.5 13.5l11-11" stroke="currentColor"/>'),
   folder: icon('<path d="M1.5 4.5v8h13v-7h-6l-1.5-1.5h-5.5z" fill="none" stroke="currentColor"/>'),
-  chevron: icon('<path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5"/>'),
   zoomIn: icon('<circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor"/><path d="M10.5 10.5l3.5 3.5M5 7h4M7 5v4" stroke="currentColor"/>'),
   zoomOut: icon('<circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor"/><path d="M10.5 10.5l3.5 3.5M5 7h4" stroke="currentColor"/>'),
   fit: icon('<path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor"/>'),
-  open: icon('<path d="M1.5 4.5v8h13v-7h-6l-1.5-1.5h-5.5z" fill="none" stroke="currentColor"/>'),
   share: icon('<path d="M8 10V2M5 5l3-3 3 3M3.5 7.5v6h9v-6" fill="none" stroke="currentColor"/>'),
-  text: icon('<path d="M3 3.5h10M8 3.5v10" stroke="currentColor" stroke-width="1.5"/>'),
-  vector: icon('<path d="M3 13C5 5 11 11 13 3" fill="none" stroke="currentColor"/><rect x="1.5" y="11.5" width="3" height="3" fill="none" stroke="currentColor"/><rect x="11.5" y="1.5" width="3" height="3" fill="none" stroke="currentColor"/>'),
-  adjustment: icon('<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor"/><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/>'),
   picture: icon('<rect x="1.5" y="2.5" width="13" height="11" fill="none" stroke="currentColor"/><path d="M1.5 11l4-4 3 3 2-2 4 4" fill="none" stroke="currentColor"/><circle cx="11" cy="5.5" r="1" fill="currentColor"/>'),
   close: icon('<path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5"/>'),
   undo: icon('<path d="M5.5 3L2.5 6l3 3M2.5 6h7a4 4 0 0 1 0 8h-3" fill="none" stroke="currentColor"/>'),
   redo: icon('<path d="M10.5 3l3 3-3 3M13.5 6h-7a4 4 0 0 0 0 8h3" fill="none" stroke="currentColor"/>'),
   layers: icon('<path d="M8 2l6.5 3.5L8 9 1.5 5.5z" fill="none" stroke="currentColor"/><path d="M1.5 8.5L8 12l6.5-3.5M1.5 11.5L8 15l6.5-3.5" fill="none" stroke="currentColor"/>'),
   rotate: icon('<path d="M13 8a5 5 0 1 1-1.5-3.6M13 2v3h-3" fill="none" stroke="currentColor"/>'),
-  plus: icon('<path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5"/>'),
-  duplicate: icon('<rect x="5.5" y="5.5" width="8" height="8" fill="none" stroke="currentColor"/><path d="M3.5 10.5h-1v-8h8v1" fill="none" stroke="currentColor"/>'),
-  mergeDown: icon('<path d="M8 1.5v6M5.5 5L8 7.5 10.5 5" fill="none" stroke="currentColor"/><path d="M8 9l6.5 2.5L8 14l-6.5-2.5z" fill="currentColor"/>'),
-  trash: icon('<path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4" fill="none" stroke="currentColor"/>'),
-  more: icon('<circle cx="3.5" cy="8" r="1.2" fill="currentColor"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><circle cx="12.5" cy="8" r="1.2" fill="currentColor"/>'),
-  lock: icon('<rect x="3.5" y="7" width="9" height="7" rx="1" fill="currentColor"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor"/>'),
-  clipped: icon('<path d="M4 2.5v6.5h7M8.5 6.5L11 9l-2.5 2.5" fill="none" stroke="currentColor"/>'),
-  smart: icon('<rect x="2.5" y="2.5" width="11" height="11" fill="none" stroke="currentColor"/><path d="M5 11l2.5-3 2 2 1.5-2" fill="none" stroke="currentColor"/>'),
 };
 
 const ZOOMS = [0.05, 0.0833, 0.125, 0.1667, 0.25, 0.3333, 0.5, 0.6667, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32];

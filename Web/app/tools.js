@@ -2529,7 +2529,7 @@ export class Tools {
     this.renderOptions();
     this.picker.addEventListener("click", (event) => {
       const button = event.target.closest("[data-tool]");
-      if (button && !button.disabled) this.choose(button.dataset.tool);
+      if (button) this.choose(button.dataset.tool);
     });
     const viewport = window.viewport;
     viewport.addEventListener("pointerdown", (event) => this.down(event));
@@ -2545,13 +2545,12 @@ export class Tools {
   renderPicker() {
     this.picker.innerHTML = GROUPS.map((group) => group.map((id) => {
       const label = escapeHTML(t(LABELS[id]));
-      const works = id in this.tools;
-      return `<button class="ds-button ds-button--ghost ds-button--icon app__tool" data-tool="${id}" title="${label}" aria-label="${label}" aria-pressed="${id === this.id}"${works ? "" : " disabled"}>${icon(ICONS[id])}</button>`;
+      return `<button class="ds-button ds-button--ghost ds-button--icon app__tool" data-tool="${id}" title="${label}" aria-label="${label}" aria-pressed="${id === this.id}">${icon(ICONS[id])}</button>`;
     }).join("")).join('<div class="app__tools-separator" role="separator"></div>');
   }
 
   choose(id) {
-    if (!(id in this.tools) || id === this.id) return;
+    if (id === this.id) return;
     this.cancel();
     this.current.leave?.();
     if (id === "eyedropper") this.previous = this.id;
