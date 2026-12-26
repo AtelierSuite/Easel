@@ -412,18 +412,20 @@ try {
           await new Promise((resolve) => setTimeout(resolve, 100));
         }
         if (!record || !bytes?.length) throw Error("Missing recovery record");
+        const closed = record.id;
         const confirm = easel.confirm;
         easel.confirm = async () => true;
         try {
           await easel.close();
-          await easel.recovering;
+          if (easel.recents.some((r) => r.id === closed) || document.querySelector(`tr[data-id="${closed}"]`)) {
+            throw Error("Closed recovery still visible");
+          }
           const restoredID = "restored-recovery";
           const restored = { id: restoredID, name: record.name, openedAt: Date.now(), kept: true, recovery: true };
           await storage.writeCopy(restoredID, bytes);
           await storage.saveRecord(restored);
           await easel.openRecord(restored);
           await easel.close();
-          await easel.recovering;
           if (!(await storage.recentDocuments()).some((r) => r.id === restoredID)) {
             throw Error("Unmodified recovery dropped on close");
           }
@@ -438,7 +440,6 @@ try {
             else delete window.showSaveFilePicker;
           }
           await easel.close();
-          await easel.recovering;
           if ((await storage.recentDocuments()).some((r) => r.id === restoredID) || await storage.readCopy(restoredID)) {
             throw Error("Saved recovery not retired");
           }

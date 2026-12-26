@@ -282,7 +282,7 @@ export class EaselWindow {
   showStart() {
     this.root.querySelector(".app__loading")?.remove();
     this.showDocument(false);
-    this.refreshRecents();
+    return this.refreshRecents();
   }
 
   async refreshRecents() {
@@ -505,13 +505,14 @@ export class EaselWindow {
   async close() {
     if (this.doc === null || !(await this.discardChanges())) return;
     this.engine.call("close", { doc: this.doc }).catch(() => {});
-    this.dropRecovery();
+    const dropped = this.dropRecovery();
     this.doc = null;
     this.info = null;
     this.original = null;
     this.recoveredID = null;
     this.scheduleDetail();
-    this.showStart();
+    await dropped;
+    if (this.doc === null) await this.showStart();
   }
 
   newImage(mode = "new") {
@@ -785,10 +786,11 @@ export class EaselWindow {
 
   /** Forgets the open document's recovery copy: it was saved, or its changes were discarded. */
   dropRecovery() {
-    if (this.hasCrashed) return;
+    if (this.hasCrashed) return Promise.resolve();
     const id = this.recoveryID;
     clearTimeout(this.recoveryTimer);
     this.recovering = (this.recovering ?? Promise.resolve()).then(() => storage.removeRecord(id));
+    return this.recovering;
   }
 
   scheduleRecovery() {
