@@ -401,18 +401,52 @@ try {
       await page.waitForFunction(() => easel.selectedRow().adjustment?.fields.some((field) => field.key === "gamma" && field.value === 1.5));
       await page.evaluate(() => easel.update({ locked: true }));
       assert.ok(await gamma.isDisabled());
-      await page.waitForFunction(async () => {
-        const storage = await import("/app/storage.js");
-        const record = (await storage.recentDocuments()).find((r) => r.recovery);
-        return record && (await storage.readCopy(record.id))?.length > 0;
-      });
       await page.evaluate(async () => {
-        const doc = easel.doc;
-        await easel.engine.call("export", { doc, format: "easel" });
-        const { response } = await easel.engine.call("saved", { doc });
-        easel.info = response;
-        await easel.load(() => easel.engine.call("new", { width: 8000, height: 16 }), "Wide.easel");
-        easel.setZoom(1);
+        const storage = await import("/app/storage.js");
+        const deadline = Date.now() + 10_000;
+        let record, bytes;
+        while (Date.now() < deadline) {
+          record = (await storage.recentDocuments()).find((r) => r.recovery);
+          bytes = record ? await storage.readCopy(record.id) : null;
+          if (bytes?.length > 0) break;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        if (!record || !bytes?.length) throw Error("Missing recovery record");
+        const confirm = easel.confirm;
+        easel.confirm = async () => true;
+        try {
+          await easel.close();
+          await easel.recovering;
+          const restoredID = "restored-recovery";
+          const restored = { id: restoredID, name: record.name, openedAt: Date.now(), kept: true, recovery: true };
+          await storage.writeCopy(restoredID, bytes);
+          await storage.saveRecord(restored);
+          await easel.openRecord(restored);
+          await easel.close();
+          await easel.recovering;
+          if (!(await storage.recentDocuments()).some((r) => r.id === restoredID)) {
+            throw Error("Unmodified recovery dropped on close");
+          }
+          await easel.openRecord(restored);
+          const hasPicker = Object.prototype.hasOwnProperty.call(window, "showSaveFilePicker");
+          const picker = window.showSaveFilePicker;
+          window.showSaveFilePicker = async () => ({ createWritable: async () => ({ write: async () => {}, close: async () => {} }) });
+          try {
+            await easel.export("easel");
+          } finally {
+            if (hasPicker) window.showSaveFilePicker = picker;
+            else delete window.showSaveFilePicker;
+          }
+          await easel.close();
+          await easel.recovering;
+          if ((await storage.recentDocuments()).some((r) => r.id === restoredID) || await storage.readCopy(restoredID)) {
+            throw Error("Saved recovery not retired");
+          }
+          await easel.load(() => easel.engine.call("new", { width: 8000, height: 16 }), "Wide.easel");
+          easel.setZoom(1);
+        } finally {
+          easel.confirm = confirm;
+        }
       });
       await page.locator(".app__detail canvas").first().waitFor();
       assert.equal(await page.evaluate(() => {

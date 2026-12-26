@@ -463,6 +463,7 @@ export class EaselWindow {
       this.doc = response.doc;
       this.original = remembering?.directory ?? remembering?.handle ?? null;
       this.recoveryID = crypto.randomUUID();
+      this.recoveredID = remembering?.record?.recovery ? remembering.record.id : null;
       this.originalTimestamp = remembering?.lastModified;
       this.originalManifest = remembering?.manifest;
       this.name = name.replace(/\.(?:easel|pxd)\.zip$|\.[^.]+$/i, "");
@@ -478,7 +479,11 @@ export class EaselWindow {
       this.rotation = 0;
       this.layout();
       await this.render();
-      if (remembering) this.remember(name, remembering).catch(() => {});
+      if (remembering) {
+        const remember = () => this.remember(name, remembering).catch(() => {});
+        if (this.recoveredID) this.recovering = (this.recovering ?? Promise.resolve()).then(remember);
+        else remember();
+      }
     } catch (error) {
       this.alert(t("Web.Error.Open %@ %@", name, error.message));
     } finally {
@@ -504,6 +509,7 @@ export class EaselWindow {
     this.doc = null;
     this.info = null;
     this.original = null;
+    this.recoveredID = null;
     this.scheduleDetail();
     this.showStart();
   }
@@ -848,6 +854,11 @@ export class EaselWindow {
       const { response } = await this.engine.call("saved", { doc });
       if (this.doc === doc) {
         this.info = { ...this.info, ...response };
+        if (this.recoveredID) {
+          const recovered = this.recoveredID;
+          this.recoveredID = null;
+          this.recovering = (this.recovering ?? Promise.resolve()).then(() => storage.removeRecord(recovered));
+        }
         if (!this.edited) this.dropRecovery();
       }
     } catch (error) {
