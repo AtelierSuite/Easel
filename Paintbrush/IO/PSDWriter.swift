@@ -92,7 +92,8 @@ package enum PSDWriter {
         // Layers.
         var info = PSDBinaryWriter(isLarge: large)
         let records = Self.records(for: composition, space: space, large: large, native: native)
-        info.int16(composition.channels.isEmpty && native == nil ? records.count : -records.count)
+        // Negative: the first extra channel is the merged transparency.
+        info.int16(-records.count)
         for record in records { info.bytes(record.header) }
         for record in records { info.bytes(record.channels) }
         if info.data.count % 2 != 0 { info.zeros(1) }

@@ -414,4 +414,21 @@ struct PSDReaderTests {
         #expect(EaselDocument.readableContentTypes.contains { type.conforms(to: $0) })
         #expect(EaselDocument.writableContentTypes.contains { type.conforms(to: $0) })
     }
+
+
+    @Test func writtenFilesMarkTheirMergedTransparency() throws {
+        let size = CGSize(width: 4, height: 3)
+        let layer = Layer(name: "Red", image: LayerImage(TestImages.solid(RGBAColor(red: 1, green: 0, blue: 0), width: 2, height: 3)),
+                          transform: LayerTransform(position: CGPoint(x: 1, y: 1.5)))
+        let data = try PSDWriter.data(for: Composition(size: size, layers: [layer]))
+        var reader = BigEndianReader(bytes: [UInt8](data))
+        try reader.skip(26)
+        for _ in 0..<2 { try reader.skip(Int(try reader.uint32())) }
+        try reader.skip(8)
+        #expect(try reader.int16() == -1)
+        let read = try PSDReader.composition(from: data)
+        #expect(read.layers.map(\.name) == ["Red"])
+        #expect(read.channels.isEmpty)
+        #expect(read.writeBackLosses.isEmpty)
+    }
 }
