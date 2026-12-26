@@ -323,7 +323,13 @@ public sealed partial class MainWindow
         foreach (var type in PictureTypes.Append(".dng")) picker.FileTypeFilter.Add(type);
         var file = await picker.PickSingleFileAsync();
         if (file == null) return;
-        var bytes = await PictureBytes(file.Path);
+        byte[] bytes;
+        try { bytes = await PictureBytes(file.Path); }
+        catch (Exception error)
+        {
+            await Alert(Loc.T("Web.Error.Open %@ %@", file.Name, error.Message));
+            return;
+        }
         await Edit("layers", new JsonObject { ["action"] = "addImage", ["name"] = file.Name }, all: true, payload: bytes);
     }
 
