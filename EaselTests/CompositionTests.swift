@@ -312,4 +312,19 @@ struct CompositionTests {
         #expect(TestImages.isClear(image, x: 5, y: 10))
         #expect(TestImages.isBlue(image, x: 15, y: 10))
     }
+
+    @Test func mergingOntoAFadedLayerLooksTheSame() {
+        let size = CGSize(width: 8, height: 4)
+        var bottom = Layer(name: "Bottom", image: LayerImage(TestImages.halves()), canvasSize: size)
+        bottom.opacity = 0.5
+        let top = Layer(name: "Top", image: LayerImage(Bitmap.render(size: size) { context in
+            context.setFillColor(RGBAColor(red: 0, green: 0, blue: 1).cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: 2, height: 4))
+        }), canvasSize: size)
+        var composition = Composition(size: size, layers: [bottom, top])
+        composition.mergeDown(top.id)
+        let image = CompositionRenderer.render(composition)
+        #expect(TestImages.isBlue(image, x: 0, y: 0))
+        #expect(abs(TestImages.pixel(image, x: 3, y: 0).alpha - 128) < 3)
+    }
 }

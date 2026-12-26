@@ -226,14 +226,16 @@ package struct Composition: Equatable, Sendable {
         }
         // Drawn on their own: the lower layer as the base, the upper clipped
         // to it only if it was clipped to it rather than to a layer below.
-        var base = lower.with(opacity: 1, blendMode: .normal)
-        base.isClipped = false
         var top = upper
         top.isClipped = upper.isClipped && !lower.isClipped
+        // Only a layer clipped to the lower one fades with it.
+        let bakesOpacity = !top.isClipped
+        var base = lower.with(opacity: bakesOpacity ? lower.opacity : 1, blendMode: .normal)
+        base.isClipped = false
         let merged = Composition(size: size, layers: [base, top]).mergedImage()
         var result = Layer(name: lower.name, image: merged, canvasSize: size)
         result.id = lower.id
-        result.opacity = lower.opacity
+        result.opacity = bakesOpacity ? 1 : lower.opacity
         result.blendMode = lower.blendMode
         result.groupID = lower.groupID
         result.isClipped = lower.isClipped
