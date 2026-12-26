@@ -46,7 +46,8 @@ extension LayerFilter {
         guard count > 0 else { return (SIMD3(50, 0, 0), SIMD3(repeating: 1)) }
         let mean = sum / count
         let variance = squares / count - mean * mean
-        return (mean, SIMD3(variance.x.squareRoot(), variance.y.squareRoot(), variance.z.squareRoot()))
+        // Rounding can leave a flat colour's variance just below zero.
+        return (mean, SIMD3(max(variance.x, 0).squareRoot(), max(variance.y, 0).squareRoot(), max(variance.z, 0).squareRoot()))
     }
 
     /// Match Color, done as colour transfer is: each pixel's lightness, a

@@ -459,6 +459,17 @@ struct ColorFilterTests {
         #expect(toned[29, 4, 0] < 250)
     }
 
+    @Test(arguments: [RGBAColor(red: 128 / 255, green: 128 / 255, blue: 128 / 255), RGBAColor(red: 0, green: 122 / 255, blue: 1)])
+    func matchColorTakesALayerOfOneColour(color: RGBAColor) throws {
+        let layer = Layer(name: "Flat", image: LayerImage(TestImages.solid(color, width: 500, height: 500)),
+                          filters: [LayerFilter(kind: .matchColor)], transform: LayerTransform(position: CGPoint(x: 250, y: 250)))
+        let before = TestImages.pixel(layer.image.cgImage, x: 9, y: 9)
+        let after = TestImages.pixel(layer.styledImage.composite, x: 9, y: 9)
+        #expect(abs(before.red - after.red) < 4 && abs(before.green - after.green) < 4 && abs(before.blue - after.blue) < 4)
+        let pixels = PixelFilters.Pixels(width: 500, height: 500, bytes: [UInt8](repeating: 128, count: 1_000_000))
+        #expect(LayerFilter.labStatistics(pixels).spread.x.isFinite)
+    }
+
     @Test func matchColorTakesOnTheSourcesColour() {
         var pixels = PixelFilters.Pixels(width: 8, height: 8)
         for index in 0..<64 {
