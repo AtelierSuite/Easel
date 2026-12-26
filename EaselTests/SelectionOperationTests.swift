@@ -139,4 +139,11 @@ struct ColorRangeTests {
         #expect(region[1] > 0 && region[1] < 255)
         #expect(region[2] == 0)
     }
+
+    @Test func aColourRangeFindsTheColourItIsGiven() throws {
+        let color = RGBAColor(red: 0.2, green: 0.5, blue: 0.8)
+        let pixels = try #require(Bitmap.pixels(of: TestImages.solid(color, width: 2, height: 1)))
+        let region = Painter.colorRange(in: pixels, target: Painter.premultipliedBytes(of: color), tolerance: 0.15)
+        #expect(region == [255, 255])
+    }
 }

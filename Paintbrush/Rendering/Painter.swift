@@ -122,11 +122,11 @@ package enum Painter {
             for index in 0..<(width * height) where region[index] != 0 {
                 let share = allowed.map { Double($0[index]) / 255 } ?? 1
                 guard share > 0 else { continue }
-                let offset = index * 4, inverse = 1 - fill.alpha * share
+                let offset = index * 4, inverse = 1 - fill.alpha / 255 * share
                 bytes[offset] = UInt8(min(255, fill.red * share + Double(bytes[offset]) * inverse))
                 bytes[offset + 1] = UInt8(min(255, fill.green * share + Double(bytes[offset + 1]) * inverse))
                 bytes[offset + 2] = UInt8(min(255, fill.blue * share + Double(bytes[offset + 2]) * inverse))
-                bytes[offset + 3] = UInt8(min(255, fill.alpha * share * 255 + Double(bytes[offset + 3]) * inverse))
+                bytes[offset + 3] = UInt8(min(255, fill.alpha * share + Double(bytes[offset + 3]) * inverse))
             }
         }
         return pixels.makeImage()
@@ -236,7 +236,7 @@ package enum Painter {
         let components = converted?.components ?? [color.red, color.green, color.blue, color.alpha]
         let alpha = min(max(components[3], 0), 1)
         func channel(_ value: Double) -> Double { min(max(value, 0), 1) * alpha * 255 }
-        return (channel(components[0]), channel(components[1]), channel(components[2]), alpha)
+        return (channel(components[0]), channel(components[1]), channel(components[2]), alpha * 255)
     }
 }
 
