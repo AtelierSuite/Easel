@@ -366,6 +366,23 @@ struct GroupCommandTests {
         #expect(group(layers[0]) == groupID)
     }
 
+    @Test func commandsOnASelectedGroupLeaveOtherLayersAlone() throws {
+        let state = editor()
+        let outside = state.composition.layers[0].id
+        state.addEmptyLayer()
+        state.groupActiveLayer()
+        let groupID = try #require(state.activeGroupID)
+        state.activeLayerID = outside
+        state.activeGroupID = groupID
+        let before = state.composition
+        state.duplicateActiveLayer()
+        state.mergeActiveLayerDown()
+        #expect(state.composition == before)
+        state.deleteActive()
+        #expect(state.composition.layers.map(\.id) == [outside])
+        #expect(state.composition.groups.isEmpty)
+    }
+
     @Test func mergingAGroupLeavesOneLayer() async throws {
         let state = editor()
         state.addEmptyLayer()

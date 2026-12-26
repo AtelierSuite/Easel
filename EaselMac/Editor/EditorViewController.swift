@@ -213,15 +213,15 @@ final class EditorViewController: NSSplitViewController {
     @objc func newLayer(_ sender: Any?) { state.addEmptyLayer() }
 
     @objc func duplicateLayer(_ sender: Any?) {
-        if let id = state.activeLayerID { state.duplicateLayer(id) }
+        state.duplicateActiveLayer()
     }
 
     @objc func mergeLayerDown(_ sender: Any?) {
-        if let id = state.activeLayerID { state.mergeDown(id) }
+        state.mergeActiveLayerDown()
     }
 
     @objc func deleteLayer(_ sender: Any?) {
-        if let id = state.activeLayerID, state.canDelete(id) { state.deleteLayer(id) }
+        state.deleteActive()
     }
 
     @objc func flattenImage(_ sender: Any?) { state.flatten() }
@@ -394,7 +394,9 @@ extension EditorViewController: NSMenuItemValidation {
             return state.activeLayer?.filters.isEmpty == false
         case #selector(copy(_:)):
             return hasLayer
-        case #selector(duplicateLayer(_:)), #selector(groupLayer(_:)), #selector(moveLayerUp(_:)), #selector(moveLayerDown(_:)):
+        case #selector(duplicateLayer(_:)):
+            return hasLayer && state.activeGroupID == nil
+        case #selector(groupLayer(_:)), #selector(moveLayerUp(_:)), #selector(moveLayerDown(_:)):
             return hasLayer
         case #selector(selectLayerAbove(_:)):
             guard let id = state.activeLayerID else { return !state.composition.layers.isEmpty }
@@ -403,10 +405,11 @@ extension EditorViewController: NSMenuItemValidation {
             guard let id = state.activeLayerID else { return !state.composition.layers.isEmpty }
             return state.composition.layers.first?.id != id
         case #selector(mergeLayerDown(_:)):
-            guard let id = state.activeLayerID, let index = state.composition.index(of: id) else { return false }
+            guard state.activeGroupID == nil, let id = state.activeLayerID, let index = state.composition.index(of: id)
+            else { return false }
             return index > 0
         case #selector(deleteLayer(_:)):
-            return state.activeLayerID.map(state.canDelete) ?? false
+            return state.canDeleteActive
         case #selector(toggleLayerVisibility(_:)):
             item.title = state.activeLayer?.isVisible == false
                 ? String(localized: "Layers.Show") : String(localized: "Layers.Hide")

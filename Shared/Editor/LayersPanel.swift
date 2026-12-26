@@ -522,7 +522,7 @@ struct LayerActionsBar: View {
     }
 
     private var glassButtons: some View {
-        let active = state.activeLayer
+        let active = state.activeGroupID == nil ? state.activeLayer : nil
         return GlassEffectContainer(spacing: 10) {
             HStack(spacing: 10) {
                 GlassGroup {
@@ -539,9 +539,9 @@ struct LayerActionsBar: View {
                     }
                     .disabled(active.map { !state.composition.canMergeDown($0.id) } ?? true)
                     GlassIconButton(symbol: "trash", label: "Layers.Delete") {
-                        if let active { state.deleteLayer(active.id) }
+                        state.deleteActive()
                     }
-                    .disabled(active.map { !state.canDelete($0.id) } ?? true)
+                    .disabled(!state.canDeleteActive)
                     .accessibilityIdentifier("deleteLayer")
                 }
                 GlassGroup {
@@ -557,7 +557,7 @@ struct LayerActionsBar: View {
     /// Small buttons along the foot of the layer list, as under the lists
     /// in other Mac apps.
     private var inspectorButtons: some View {
-        let active = state.activeLayer
+        let active = state.activeGroupID == nil ? state.activeLayer : nil
         return HStack(spacing: 10) {
             Menu {
                 addItems
@@ -579,10 +579,10 @@ struct LayerActionsBar: View {
             .help(Text("Layers.MergeDown"))
             .disabled(active.map { !state.composition.canMergeDown($0.id) } ?? true)
             Button("Layers.Delete", systemImage: "trash") {
-                if let active { state.deleteLayer(active.id) }
+                state.deleteActive()
             }
             .help(Text("Layers.Delete"))
-            .disabled(active.map { !state.canDelete($0.id) } ?? true)
+            .disabled(!state.canDeleteActive)
             .accessibilityIdentifier("deleteLayer")
             Spacer()
             Menu {

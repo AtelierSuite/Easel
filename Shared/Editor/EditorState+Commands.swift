@@ -50,6 +50,22 @@ extension EditorState {
         if let mergedID { activeLayerID = mergedID }
     }
 
+    // With a group picked, no one layer is: these leave the last one alone.
+
+    var canDeleteActive: Bool { activeGroup.map { canDeleteGroup($0.id) } ?? activeLayerID.map(canDelete) ?? false }
+
+    func deleteActive() {
+        if let group = activeGroup { deleteGroup(group.id) } else if let id = activeLayerID { deleteLayer(id) }
+    }
+
+    func duplicateActiveLayer() {
+        if activeGroup == nil, let id = activeLayerID { duplicateLayer(id) }
+    }
+
+    func mergeActiveLayerDown() {
+        if activeGroup == nil, let id = activeLayerID { mergeDown(id) }
+    }
+
     func flatten() {
         var flattenedID: Layer.ID?
         update { flattenedID = $0.flatten() }
