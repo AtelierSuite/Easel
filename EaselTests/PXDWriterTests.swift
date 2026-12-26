@@ -852,4 +852,27 @@ struct PXDWriterTests {
             #expect(reopenedAdj.layers.first { $0.isAdjustment }?.adjustment?.amount == 0.25)
         }
     }
+
+    @Test func deletingLayerWithoutStorableInfoTableStillReportsRealErrors() throws {
+        func withSQL(_ sql: String) throws -> FileWrapper {
+            let parts = try PXDWriter.Parts(try document())
+            let database = try PXDFormat.Database(data: try #require(parts.data(PXDFormat.databaseName)), writable: true)
+            try database.execute(sql)
+            parts.replace(PXDFormat.databaseName, with: try database.finish())
+            return parts.write()
+        }
+
+        let withoutTable = try withSQL("DROP TABLE storable_info")
+        var deleted = try PXDReader.composition(from: withoutTable)
+        deleted.layers.removeAll { $0.name == "Red" }
+        let saved = try PXDWriter.fileWrapper(for: deleted, original: withoutTable)
+        #expect(try rows(saved).map(\.identifier) == ["TEXT", "BLUE"])
+
+        let failingDelete = try withSQL("CREATE TRIGGER fail_storable BEFORE DELETE ON storable_info BEGIN SELECT RAISE(ABORT, 'fail'); END")
+        var blocked = try PXDReader.composition(from: failingDelete)
+        blocked.layers.removeAll { $0.name == "Blue" }
+        #expect(throws: PXDWriter.Failure.self) {
+            _ = try PXDWriter.fileWrapper(for: blocked, original: failingDelete)
+        }
+    }
 }

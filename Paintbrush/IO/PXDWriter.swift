@@ -553,8 +553,12 @@ private struct Patch {
     private mutating func delete(_ row: PXDFormat.LayerRow) throws {
         for child in structure.children[row.identifier] ?? [] { try delete(child) }
         try database.execute("delete from layer_info where layer_id = ?", [row.id])
-        try database.execute("delete from layer_tiles where layer_id = ?", [row.id])
-        try database.execute("delete from storable_info where layer_identifier = ?", [row.identifier])
+        if database.hasTable("layer_tiles") {
+            try database.execute("delete from layer_tiles where layer_id = ?", [row.id])
+        }
+        if database.hasTable("storable_info") {
+            try database.execute("delete from storable_info where layer_identifier = ?", [row.identifier])
+        }
         try database.execute("delete from document_layers where id = ?", [row.id])
         parts.remove(PXDFormat.bitmapPath(row.identifier))
         parts.remove(PXDFormat.originalPath(row.identifier))
@@ -824,7 +828,9 @@ private struct Patch {
         parts.replace(PXDFormat.originalPath(identifier), with: try image.pngData())
         // No painted buffer is left to show instead.
         parts.remove(PXDFormat.bitmapPath(identifier))
-        try database.execute("delete from layer_tiles where layer_id = ?", [rowID])
+        if database.hasTable("layer_tiles") {
+            try database.execute("delete from layer_tiles where layer_id = ?", [rowID])
+        }
         try database.execute(
             "delete from storable_info where identifier = 'OriginalContentSource' and layer_identifier = ?", [identifier]
         )

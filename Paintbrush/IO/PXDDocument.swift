@@ -736,6 +736,14 @@ package enum PXDFormat {
             while sqlite3_step(statement) == SQLITE_ROW { row(statement) }
         }
 
+        package func hasTable(_ name: String) -> Bool {
+            var found = false
+            query("select 1 from sqlite_master where type = 'table' and name = ?", {
+                sqlite3_bind_text($0, 1, name, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+            }) { _ in found = true }
+            return found
+        }
+
         package static func text(_ statement: OpaquePointer?, _ column: Int32) -> String? {
             sqlite3_column_text(statement, column).map { String(cString: $0) }
         }
