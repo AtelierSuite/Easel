@@ -217,19 +217,16 @@ private struct MacPhotoEditorView: View {
             .frame(minWidth: 280, idealWidth: 300, maxWidth: 360)
         }
         .onAppear {
-            state.attach(to: composition) { updated in
-                let previous = composition
-                composition = updated
-                history.record(from: previous, to: updated, tool: state.tool)
+            state.attach(to: composition) { composition = $0 }
+            state.edited = { [weak state, weak history] in history?.record(from: $0, to: $1, tool: state?.tool) }
+            state.selectionEdited = { [weak state, weak history] before, after in
+                history?.recordSelection(from: before, to: after) { [weak state] in state?.restoreSelection($0) }
             }
             history.attach(
                 to: undoManager,
-                read: { composition },
-                write: { composition = $0 },
-                restored: { restored in
-                    composition = restored
-                    state.sync(restored)
-                }
+                read: { [weak state] in state?.read() ?? .blank() },
+                write: { [weak state] in state?.write($0) },
+                restored: { [weak state] in state?.showRestored($0) }
             )
             state.presentedPanel = .layers
         }
