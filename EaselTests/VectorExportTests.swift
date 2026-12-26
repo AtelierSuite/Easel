@@ -67,6 +67,31 @@ struct VectorExportTests {
         }
     }
 
+    /// A one-page PDF, 200 by 100, drawing `commands`.
+    private func pdf(_ commands: String) -> Data {
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> /Contents 4 0 R >>",
+            "<< /Length \(commands.utf8.count) >>\nstream\n\(commands)\nendstream",
+        ]
+        var pdf = "%PDF-1.5\n", table = "xref\n0 5\n0000000000 65535 f \n"
+        for (i, obj) in objects.enumerated() {
+            table += String(format: "%010d 00000 n \n", pdf.utf8.count)
+            pdf += "\(i + 1) 0 obj\n\(obj)\nendobj\n"
+        }
+        pdf += "\(table)trailer\n<< /Root 1 0 R /Size 5 >>\nstartxref\n\(pdf.utf8.count)\n%%EOF"
+        return Data(pdf.utf8)
+    }
+
+    @Test func pdfStrokesKeepOpenAndClosedOutlines() throws {
+        let open = try PDFImport.composition(from: pdf("4 w 10 10 m 50 90 l 90 10 l 110 10 m 150 90 l 190 10 l S"))
+        #expect(open.layers.first?.vector?.paths.map(\.isClosed) == [false, false])
+        #expect(TestImages.pixel(CompositionRenderer.render(open), x: 150, y: 90).alpha == 0)
+        let mixed = try PDFImport.composition(from: pdf("4 w 10 10 50 50 re 110 10 m 150 90 l S"))
+        #expect(mixed.layers.first?.vector?.paths.map(\.isClosed) == [true, false])
+    }
+
     private func sample() -> Composition {
         let paper = Layer(name: "Paper", image: LayerImage(TestImages.solid(.white, width: 200, height: 100)), canvasSize: size)
         var box = VectorPath.shape(ShapeSpec(kind: .rectangle, start: CGPoint(x: 20, y: 20), end: CGPoint(x: 80, y: 80),
