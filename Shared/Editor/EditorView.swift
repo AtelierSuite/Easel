@@ -150,7 +150,11 @@ struct EditorView<Actions: View>: View {
                 }
             }
             .dropDestination(for: DroppedImage.self) { items, _ in
-                Task { state.addSourceLayers(await ImageImport.loadLayers(items)) }
+                Task {
+                    let loaded = await ImageImport.loadLayers(items)
+                    state.addSourceLayers(loaded.images)
+                    if loaded.failed { state.errorMessage = String(localized: "Error.ImportFailed") }
+                }
                 return true
             }
             .onPencilDoubleTap { _ in

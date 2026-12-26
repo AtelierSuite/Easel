@@ -85,14 +85,14 @@ enum ImageImport {
         return (images, failed)
     }
 
-    static func loadLayers(_ dropped: [DroppedImage]) async -> [(image: LayerImage, name: String)] {
+    static func loadLayers(_ dropped: [DroppedImage]) async -> (images: [(image: LayerImage, name: String)], failed: Bool) {
         var images: [(LayerImage, String)] = []
         for item in dropped {
             if let image = await decodeLayer(item.data, raw: item.raw) {
                 images.append((image, String(localized: "Layer.DefaultName.Image")))
             }
         }
-        return images
+        return (images, images.count != dropped.count)
     }
 
     @concurrent
