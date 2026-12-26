@@ -20,8 +20,6 @@ struct StraightenTests {
     @Test func aNearlyUprightLineIsStoodUp() {
         let lean = Composition.straighteningAngle(from: .zero, to: CGPoint(x: 100 * tan(5 * Double.pi / 180), y: 100))
         #expect(abs(abs(degrees(lean)) - 5) < 0.01)
-        // The picture turns by a little, not by most of a quarter.
-        #expect(abs(degrees(lean)) < 45)
     }
 
     @Test func straighteningTurnsAndCropsToFill() {

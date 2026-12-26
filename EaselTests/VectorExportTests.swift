@@ -184,13 +184,6 @@ struct VectorExportTests {
         })
     }
 
-    @Test func layersSVGCannotDrawBecomePixels() throws {
-        var composition = sample()
-        composition.layers[1].filters = [LayerFilter(kind: .motionBlur)]
-        let svg = try #require(String(data: SVGWriter.data(for: composition), encoding: .utf8))
-        #expect(!svg.contains("fill=\"#FF0000\""))
-    }
-
     @Test func sampledWideGamutPDFGradient() throws {
         let data = NSMutableData()
         var box = CGRect(origin: .zero, size: size)

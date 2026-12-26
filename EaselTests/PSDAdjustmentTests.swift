@@ -25,7 +25,7 @@ struct PSDAdjustmentTests {
         ("invert", [Double]()), ("posterize", [6]), ("threshold", [90]), ("exposure", [1.25, 0.05, 1.4]),
         ("vibrance", [40, -15]), ("photoFilter", [60, 0]), ("blackAndWhite", [10, 70, 30, 50, 120, -20, 1]),
         ("channelMixer", [80, 20, 0, 0, 0, 90, 10, 5, -10, 0, 110, 0, 40, 40, 20, 0, 0]),
-        ("selectiveColor", Self.inks),
+        ("selectiveColor", Self.inks), ("variations", [20, -10, 5, 15, -25, 30, 0, -5, 10, 5, -15, 20, 40]),
     ])
     func newerAdjustmentsComeBack(_ kind: String, _ values: [Double]) throws {
         var filter = LayerFilter(kind: LayerFilter.Kind(rawValue: kind)!)
@@ -195,17 +195,6 @@ struct PSDAdjustmentTests {
         let left = TestImages.pixel(image, x: 2, y: 5)
         #expect(abs(left.red - left.blue) < 15)
         #expect(TestImages.isBlue(image, x: 15, y: 5))
-    }
-
-    @Test func variationsAdjustmentRoundTripsViaEaselBlock() throws {
-        var filter = LayerFilter(kind: .variations)
-        filter.values = [20, -10, 5, 15, -25, 30, 0, -5, 10, 5, -15, 20, 40]
-        let read = try roundTrip(filter)
-        #expect(read.isAdjustment)
-        #expect(read.adjustment?.kind == .variations)
-        for index in 0..<13 {
-            #expect(abs((read.adjustment?.value(index) ?? 0) - filter.value(index)) < 0.01)
-        }
     }
 
     @Test func easelOnlyLayerFiltersRoundTripViaEaselBlock() throws {

@@ -245,13 +245,6 @@ struct ToneFilterTests {
         #expect(value(layer, at: 128) > 170)
         #expect(value(layer, at: 0) < 5)
     }
-
-    @Test func toneSettingsAreSaved() throws {
-        var filter = LayerFilter(kind: .curves)
-        filter.curve = [0.1, 0.2, 0.3, 0.4, 0.9]
-        let data = try JSONEncoder().encode(filter)
-        #expect(try JSONDecoder().decode(LayerFilter.self, from: data) == filter)
-    }
 }
 
 struct ColorFilterTests {

@@ -398,23 +398,15 @@ struct PSDReaderTests {
         #expect(writer.data == bytes)
     }
 
-    /// A `.psd` has to resolve to a type Easel both opens and saves.
-    @Test func psdFilesResolveToReadableTypes() throws {
-        let type = try #require(UTType(filenameExtension: "psd"))
-        #expect(type.identifier == "com.adobe.photoshop-image")
+    /// Photoshop's files have to resolve to types Easel both opens and saves.
+    @Test(arguments: [("psd", "com.adobe.photoshop-image"), ("psb", "com.adobe.photoshop-large-image")])
+    func photoshopFilesResolveToReadableTypes(_ name: String, _ identifier: String) throws {
+        let type = try #require(UTType(filenameExtension: name))
+        #expect(type.identifier == identifier)
         #expect(type.isDeclared)
         #expect(EaselDocument.readableContentTypes.contains { type.conforms(to: $0) })
         #expect(EaselDocument.writableContentTypes.contains { type.conforms(to: $0) })
     }
-
-    /// A `.psb` has to resolve to a type Easel both opens and saves.
-    @Test func psbFilesResolveToReadableTypes() throws {
-        let type = try #require(UTType(filenameExtension: "psb"))
-        #expect(type.identifier == "com.adobe.photoshop-large-image")
-        #expect(EaselDocument.readableContentTypes.contains { type.conforms(to: $0) })
-        #expect(EaselDocument.writableContentTypes.contains { type.conforms(to: $0) })
-    }
-
 
     @Test func writtenFilesMarkTheirMergedTransparency() throws {
         let size = CGSize(width: 4, height: 3)
