@@ -206,7 +206,7 @@ class BrushTool {
         context.save();
         context.setTransform(scale, 0, 0, scale, 0, 0);
         context.transform(a, b, c, d, e, f);
-        drawStroke(context, stroke, scale, false);
+        drawStroke(context, stroke, scale);
         context.restore();
       }
       if (selection) context.restore();
@@ -239,9 +239,8 @@ class BrushTool {
 }
 
 /** The stroke's shape, near enough to what the engine paints: pressure thins it as Stroke.width(at:) does. */
-function drawStroke(context, stroke, scale, reset = true) {
+function drawStroke(context, stroke, scale) {
   const { points, size, softness } = stroke;
-  if (reset) context.setTransform(scale, 0, 0, scale, 0, 0);
   context.strokeStyle = context.fillStyle = stroke.color;
   context.lineCap = context.lineJoin = "round";
   if (softness > 0) context.filter = `blur(${size * softness * 0.25 * scale}px)`;
@@ -402,7 +401,7 @@ function handle(window, point) {
 }
 
 /** The points of a regular polygon or a star inside `rect`, as ShapeSpec draws them. */
-function shapePoints(rect, sides, star, inner = 0.45) {
+function shapePoints(rect, sides, star, inner) {
   const cx = rect.x + rect.width / 2, cy = rect.y + rect.height / 2;
   const count = star ? sides * 2 : sides;
   return Array.from({ length: count }, (_, i) => {

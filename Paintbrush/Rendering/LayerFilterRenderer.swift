@@ -479,12 +479,10 @@ package final class FilterCache: Sendable {
         return image
     }
 
-    package func render(
-        for key: Key, source: LayerImage, mask: LayerMask? = nil, filterMask: LayerMask? = nil, keeps: Bool = true
-    ) async -> CGImage? {
+    package func render(for key: Key, source: LayerImage, filterMask: LayerMask? = nil) async -> CGImage? {
         if let cached = cached(key) { return cached }
         return await FilterCancellation.run {
-            self.image(for: key, source: source, mask: mask, filterMask: filterMask, keeps: keeps)
+            self.image(for: key, source: source, mask: nil, filterMask: filterMask, keeps: true)
         }
     }
 }

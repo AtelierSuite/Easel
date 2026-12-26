@@ -143,22 +143,13 @@ extension EditorState {
         }
     }
 
-    func developRaw(_ layer: Layer, exposure: Float = 0, temperature: Float = 0, reset: Bool = false) {
+    func setRaw(_ layer: Layer, exposure: Float? = nil, temperature: Float? = nil, reset: Bool = false) {
         guard let source = layer.image.rawSource, !composition.isLocked(layer) else { return }
         var next = source
-        next.exposure = reset ? 0 : min(5, max(-5, source.exposure + exposure))
-        next.temperature = reset ? nil : (source.temperature ?? 5500) + temperature
-        enqueue({ [next] in ImageImport.develop(next) }, apply: { [weak self] result in
-            self?.update { composition in
-                guard let current = composition[layer.id], current.image === layer.image, !composition.isLocked(current) else { return }
-                composition[layer.id]?.image = result
-            }
-        })
-    }
-
-    func setRaw(_ layer: Layer, exposure: Float? = nil, temperature: Float? = nil) {
-        guard let source = layer.image.rawSource, !composition.isLocked(layer) else { return }
-        var next = source
+        if reset {
+            next.exposure = 0
+            next.temperature = nil
+        }
         if let exposure { next.exposure = min(5, max(-5, exposure)) }
         if let temperature { next.temperature = min(50000, max(2000, temperature)) }
         enqueue({ [next] in ImageImport.develop(next) }, apply: { [weak self] result in

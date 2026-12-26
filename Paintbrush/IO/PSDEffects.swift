@@ -74,17 +74,17 @@ package enum PSDEffects {
 
     // MARK: - Writing
 
-    /// The effects as an `lfx2` block, or nil for none. `tile` gives the
+    /// The effects as an `lfx2` block, or nil for none. `tile` is the
     /// pattern a pattern overlay names, written to the document apart.
-    package static func block(for effects: [LayerEffect], tile: (LayerEffect) -> PSDPatterns.Tile? = { _ in nil }) -> [UInt8]? {
+    package static func block(for effects: [LayerEffect], tile: PSDPatterns.Tile?) -> [UInt8]? {
         guard !effects.isEmpty else { return nil }
         var items: [(key: String, value: PSDDescriptor.Value)] = [
             ("Scl ", .unit("#Prc", 100)), ("masterFXSwitch", .bool(true)),
         ]
         for entry in keys {
             guard let effect = effects.first(where: { $0.kind == entry.kind }) else { continue }
-            if effect.kind == .patternOverlay, tile(effect) == nil { continue }
-            items.append((entry.key, .descriptor(descriptor(for: effect, key: entry.key, tile: tile(effect)))))
+            if effect.kind == .patternOverlay, tile == nil { continue }
+            items.append((entry.key, .descriptor(descriptor(for: effect, key: entry.key, tile: tile))))
         }
         var writer = PSDBinaryWriter()
         writer.uint32(0)

@@ -287,7 +287,7 @@ private struct RawSourceSection: View {
             }
             .disabled(locked)
             Button("Adjust.Reset", systemImage: "arrow.counterclockwise") {
-                state.developRaw(layer, reset: true)
+                state.setRaw(layer, reset: true)
             }
             .disabled(locked || !raw.isAdjusted)
         }

@@ -336,7 +336,7 @@ package enum PSDWriter {
         // Photoshop keeps one of a kind, as Easel does when it draws.
         let tile = layer.effects.first { $0.kind == .patternOverlay }.flatMap { PSDPatterns.tile(for: $0, swatches: swatches) }
         let keptEffects = adjustment == nil ? original?.effectBlocks(for: layer) : nil
-        let effects = adjustment == nil && keptEffects == nil ? PSDEffects.block(for: layer.effects) { _ in tile } : nil
+        let effects = adjustment == nil && keptEffects == nil ? PSDEffects.block(for: layer.effects, tile: tile) : nil
         let writesEffects = effects != nil || keptEffects != nil
         let originalShape = preserved.contains { ["vmsk", "vsms", "SoCo", "GdFl"].contains($0.key) }
         let shapeBlocks = !originalShape && (writesEffects || !layer.hasActiveEffects)
