@@ -248,16 +248,12 @@ extension PXDBuilder {
 
 @Suite("Pixelmator Pro documents")
 struct PXDReaderTests {
-    private func bgra(_ b: UInt8, _ g: UInt8, _ r: UInt8, width: Int, height: Int) -> PXDPixels {
-        .bgra(b, g, r, width: width, height: height)
-    }
-
     @Test func paintedAndPlacedLayersComeInPlaced() throws {
         let png = try ImageCodec.encode(TestImages.solid(RGBAColor(red: 0, green: 0, blue: 1), width: 4, height: 4), as: .png)
         let wrapper = try PXDBuilder(canvas: (20, 10), layers: [
             // Listed top first: the placed blue square is on top.
             .init(index: 1, type: 1, name: "Red", position: CGPoint(x: 10, y: 5), size: CGSize(width: 20, height: 10),
-                  pixels: bgra(0, 0, 255, width: 20, height: 10)),
+                  pixels: .bgra(0, 0, 255, width: 20, height: 10)),
             .init(index: 0, type: 1, name: "Blue", position: CGPoint(x: 4, y: 7), size: CGSize(width: 4, height: 4),
                   opacity: 50, blend: "mul ", original: png),
         ]).build()
@@ -280,9 +276,9 @@ struct PXDReaderTests {
             .init(identifier: group, index: 0, type: 4, name: "Group", position: CGPoint(x: 10, y: 10),
                   size: CGSize(width: 20, height: 20), angle: 90),
             .init(parent: group, index: 0, type: 1, name: "Child", position: CGPoint(x: 15, y: 10),
-                  size: CGSize(width: 2, height: 2), angle: 90, pixels: bgra(0, 0, 255, width: 2, height: 2)),
+                  size: CGSize(width: 2, height: 2), angle: 90, pixels: .bgra(0, 0, 255, width: 2, height: 2)),
             .init(index: 1, type: 1, name: "Hidden", position: CGPoint(x: 10, y: 10), size: CGSize(width: 2, height: 2),
-                  visible: false, pixels: bgra(0, 255, 0, width: 2, height: 2)),
+                  visible: false, pixels: .bgra(0, 255, 0, width: 2, height: 2)),
         ]).build()
         let layers = try PXDReader.composition(from: wrapper).layers
         let child = try #require(layers.first { $0.name == "Child" })
@@ -319,7 +315,7 @@ struct PXDReaderTests {
                 .init(identifier: "GROUP", index: 0, type: 4, name: "Group", position: CGPoint(x: 4, y: 2),
                       size: CGSize(width: 8, height: 4), blend: "pass"),
                 .init(parent: "GROUP", index: 0, type: 1, name: "Red", position: CGPoint(x: 4, y: 2),
-                      size: CGSize(width: 8, height: 4), pixels: bgra(0, 0, 255, width: 8, height: 4)),
+                      size: CGSize(width: 8, height: 4), pixels: .bgra(0, 0, 255, width: 8, height: 4)),
                 // Black over the middle 4×4: hidden there.
                 .init(parent: "GROUP", index: PXDFormat.maskIndex, type: 1, name: "Mask", position: CGPoint(x: 4, y: 2),
                       size: CGSize(width: 4, height: 4), isMask: true, maskBackground: background,
@@ -374,13 +370,13 @@ struct PXDReaderTests {
             .init(identifier: "NEST", parent: "WARP", index: 0, type: 4, name: "Multiplied", position: CGPoint(x: 20, y: 20),
                   size: CGSize(width: 20, height: 20), blend: "mul "),
             .init(parent: "NEST", index: 0, type: 1, name: "Red", position: CGPoint(x: 20, y: 20),
-                  size: CGSize(width: 20, height: 20), pixels: bgra(0, 0, 255, width: 20, height: 20)),
+                  size: CGSize(width: 20, height: 20), pixels: .bgra(0, 0, 255, width: 20, height: 20)),
             // Showing only the right half of the nested group.
             .init(parent: "NEST", index: PXDFormat.maskIndex, type: 1, name: "Mask", position: CGPoint(x: 25, y: 20),
                   size: CGSize(width: 10, height: 20), isMask: true, maskBackground: 0,
                   pixels: .grey([UInt8](repeating: 255, count: 200), width: 10, height: 20)),
             .init(parent: "WARP", index: 1, type: 1, name: "Blue", position: CGPoint(x: 20, y: 20),
-                  size: CGSize(width: 20, height: 20), pixels: bgra(255, 0, 0, width: 20, height: 20)),
+                  size: CGSize(width: 20, height: 20), pixels: .bgra(255, 0, 0, width: 20, height: 20)),
         ]).build()
         let composition = try PXDReader.composition(from: wrapper)
         #expect(composition.layers.map(\.name) == ["Warped"])
@@ -457,7 +453,7 @@ struct PXDReaderTests {
             .init(identifier: group, index: 0, type: 4, name: "Group", position: CGPoint(x: 2, y: 2),
                   size: CGSize(width: 4, height: 4), opacity: 40, visible: false, blend: "pass"),
             .init(identifier: child, parent: group, index: 0, type: 1, name: "Child", position: CGPoint(x: 2, y: 2),
-                  size: CGSize(width: 4, height: 4), pixels: bgra(0, 0, 255, width: 4, height: 4)),
+                  size: CGSize(width: 4, height: 4), pixels: .bgra(0, 0, 255, width: 4, height: 4)),
         ], zipped: true).build()
         let composition = try PXDReader.composition(from: wrapper)
         let folder = try #require(composition.groups.first)
@@ -480,7 +476,7 @@ struct PXDReaderTests {
         // The mask covers the left half of the 4×2 layer: white over black.
         let wrapper = try PXDBuilder(canvas: (4, 2), layers: [
             .init(identifier: layer, index: 0, type: 1, name: "Masked", position: CGPoint(x: 2, y: 1),
-                  size: CGSize(width: 4, height: 2), pixels: bgra(0, 0, 255, width: 4, height: 2)),
+                  size: CGSize(width: 4, height: 2), pixels: .bgra(0, 0, 255, width: 4, height: 2)),
             .init(identifier: mask, parent: layer, index: PXDFormat.maskIndex, type: 1, name: "Mask",
                   position: CGPoint(x: 1, y: 1), size: CGSize(width: 2, height: 2), blend: "scrn", isMask: true,
                   maskBackground: 0, pixels: .grey([255, 0, 255, 0], width: 2, height: 2)),
@@ -539,11 +535,11 @@ struct PXDReaderTests {
         let group = UUID().uuidString
         let wrapper = try PXDBuilder(canvas: (40, 20), layers: [
             .init(index: 0, type: 1, name: "Photo", position: CGPoint(x: 10, y: 5), size: CGSize(width: 20, height: 10),
-                  backingScale: 2, pixels: bgra(0, 0, 255, width: 40, height: 20)),
+                  backingScale: 2, pixels: .bgra(0, 0, 255, width: 40, height: 20)),
             .init(identifier: group, index: 1, type: 4, name: "Group", position: CGPoint(x: 5, y: 5),
                   size: CGSize(width: 4, height: 4), backingScale: 2),
             .init(parent: group, index: 0, type: 1, name: "Sticker", position: CGPoint(x: 6, y: 5),
-                  size: CGSize(width: 2, height: 2), backingScale: 2, pixels: bgra(0, 255, 0, width: 4, height: 4)),
+                  size: CGSize(width: 2, height: 2), backingScale: 2, pixels: .bgra(0, 255, 0, width: 4, height: 4)),
         ]).build()
         let layers = try PXDReader.composition(from: wrapper).layers
         let photo = try #require(layers.first { $0.name == "Photo" })
@@ -564,7 +560,7 @@ struct PXDReaderTests {
             .init(identifier: group, parent: group, index: 0, type: 4, name: "Loop", position: CGPoint(x: 4, y: 4),
                   size: CGSize(width: 8, height: 8)),
             .init(parent: group, index: 1, type: 1, name: "Paint", position: CGPoint(x: 4, y: 4), size: CGSize(width: 8, height: 8),
-                  pixels: bgra(0, 0, 255, width: 8, height: 8)),
+                  pixels: .bgra(0, 0, 255, width: 8, height: 8)),
         ]).build()
         let composition = try PXDReader.composition(from: wrapper)
         #expect(composition.layers.filter { $0.name == "Paint" }.count == 1)
@@ -574,7 +570,7 @@ struct PXDReaderTests {
         let wrapper = try PXDBuilder(canvas: (8, 8), layers: [
             .init(index: 0, type: 2, name: "Title", position: CGPoint(x: 4, y: 4), size: CGSize(width: 8, height: 2)),
             .init(index: 1, type: 1, name: "Paint", position: CGPoint(x: 4, y: 4), size: CGSize(width: 8, height: 8),
-                  pixels: bgra(0, 0, 255, width: 8, height: 8)),
+                  pixels: .bgra(0, 0, 255, width: 8, height: 8)),
         ]).build()
         let layers = try PXDReader.composition(from: wrapper).layers
         #expect(layers.count == 2)

@@ -9,7 +9,7 @@ import Testing
 struct WhiteBalanceTests {
     @Test func aWarmGreyIsMadeNeutral() {
         let warm = RGBAColor(red: 0.62, green: 0.58, blue: 0.52)
-        let balance = Adjustments.neutralBalance(for: warm)
+        let balance = WhiteBalance(neutralizing: warm)
         // Warm light is cooled.
         // Warm light is cooled: blue is raised more than red.
         #expect(balance.blue > balance.red)
@@ -22,14 +22,14 @@ struct WhiteBalanceTests {
     }
 
     @Test func aGreyAlreadyNeutralNeedsNothing() {
-        let balance = Adjustments.neutralBalance(for: RGBAColor(red: 0.5, green: 0.5, blue: 0.5))
+        let balance = WhiteBalance(neutralizing: RGBAColor(red: 0.5, green: 0.5, blue: 0.5))
         #expect(abs(balance.red - 1) < 0.001 && abs(balance.green - 1) < 0.001 && abs(balance.blue - 1) < 0.001)
     }
 
     @Test func aStrongCastPastTheSlidersIsStillMadeNeutral() {
         let orange = RGBAColor(red: 0.75, green: 0.55, blue: 0.3)
         var adjustments = Adjustments()
-        adjustments.balance = Adjustments.neutralBalance(for: orange)
+        adjustments.balance = WhiteBalance(neutralizing: orange)
         let pixel = TestImages.pixel(ImageProcessing.apply({ adjustments.apply(to: $0) }, to: TestImages.solid(orange)), x: 1, y: 1)
         #expect(abs(pixel.red - pixel.blue) < 15 && abs(pixel.red - pixel.green) < 15)
     }

@@ -11,13 +11,7 @@ package enum PSDWarpPresets {
     private struct Grid {
         var columns: Int
         var rows: Int
-        var points: [CGPoint]
-
-        init(columns: Int, rows: Int, points: [CGPoint] = []) {
-            self.columns = columns
-            self.rows = rows
-            self.points = points
-        }
+        var points: [CGPoint] = []
 
         /// Evenly over `width` by `height`.
         static func even(columns: Int, rows: Int, width: Double, height: Double) -> Grid {

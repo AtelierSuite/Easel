@@ -447,8 +447,6 @@ package enum PSDSmartFilters {
         ])
     }
 
-    private static var noSettings: [(key: String, value: PSDDescriptor.Value)] { .init() }
-
     /// One entry of the filter list.
     private static func filterItems(
         name: String, opacity: Double, filter: LayerFilter, settings: PSDDescriptor, id: Int32
@@ -567,7 +565,7 @@ package enum PSDSmartFilters {
                 ("Scl ", .integer(Int32(filter.value(25).rounded()))), ("Ofst", .integer(Int32(filter.value(26).rounded()))),
                 ("Mtrx", .list((0..<25).map { .integer(Int32(filter.value($0).rounded())) })),
             ])
-        case .findEdges: return entry("Find Edges", "FndE", noSettings)
+        case .findEdges: return entry("Find Edges", "FndE", [])
         case .traceContour:
             return entry("Trace Contour...", "TrcC", [
                 ("Lvl ", .integer(Int32(filter.value(0).rounded()))),
@@ -575,8 +573,8 @@ package enum PSDSmartFilters {
             ])
         case .fragment where abs(filter.value(0) * unit - 4) < 0.5:
             // Photoshop's copies are always four pixels apart.
-            return entry("Fragment", "Frgm", noSettings)
-        case .facet: return entry("Facet", "Fct ", noSettings)
+            return entry("Fragment", "Frgm", [])
+        case .facet: return entry("Facet", "Fct ", [])
         case .wind:
             return entry("Wind...", "Wnd ", [
                 ("WndM", .enumerated(type: "WndM", value: ["Wnd ", "Blst", "Stgr"][min(max(Int(filter.value(0).rounded()), 0), 2)])),
@@ -614,12 +612,12 @@ package enum PSDSmartFilters {
             return entry("Mosaic...", "Msc ", [("ClSz", .unit("#Pxl", max(2, filter.amount * 60 * unit)))])
         case .boxBlur:
             return numbered("Box Blur...", 697, "boxblur", [("Rds ", .unit("#Pxl", filter.value(0) * unit))])
-        case .blur: return entry("Blur", "Blr ", noSettings)
-        case .blurMore: return entry("Blur More", "BlrM", noSettings)
-        case .average: return entry("Average", "Avrg", noSettings)
-        case .sharpen: return entry("Sharpen", "Shrp", noSettings)
-        case .sharpenMore: return entry("Sharpen More", "ShrM", noSettings)
-        case .sharpenEdges: return entry("Sharpen Edges", "ShrE", noSettings)
+        case .blur: return entry("Blur", "Blr ", [])
+        case .blurMore: return entry("Blur More", "BlrM", [])
+        case .average: return entry("Average", "Avrg", [])
+        case .sharpen: return entry("Sharpen", "Shrp", [])
+        case .sharpenMore: return entry("Sharpen More", "ShrM", [])
+        case .sharpenEdges: return entry("Sharpen Edges", "ShrE", [])
         case .surfaceBlur:
             return numbered("Surface Blur...", 701, "surfaceBlur", [
                 ("Rds ", .unit("#Pxl", filter.value(0) * unit)), ("Thsh", .integer(Int32(filter.value(1).rounded()))),
@@ -653,7 +651,7 @@ package enum PSDSmartFilters {
                 ("removeJPEGArtifact", .bool(false)), ("channelDenoise", .list([.descriptor(channel)])), ("preset", .text("Default")),
             ])
         case .despeckle:
-            return entry("Despeckle", "Dspc", noSettings)
+            return entry("Despeckle", "Dspc", [])
         case .spinBlur:
             return entry("Radial Blur...", "RdlB", [
                 ("Amnt", .integer(Int32(min(max(filter.value(0), 1), 100).rounded()))),
@@ -703,7 +701,7 @@ package enum PSDSmartFilters {
                 ("IntE", .enumerated(type: "IntE", value: filter.value(0) >= 0.5 ? "ElmE" : "ElmO")),
                 ("IntC", .enumerated(type: "IntC", value: filter.value(1) >= 0.5 ? "CrtI" : "CrtD")),
             ])
-        case .ntscColors: return entry("NTSC Colors", "NTSC", noSettings)
+        case .ntscColors: return entry("NTSC Colors", "NTSC", [])
         case .clouds: return entry("Clouds", "Clds", [("FlRs", .integer(1))])
         case .differenceClouds: return entry("Difference Clouds", "DfrC", [("FlRs", .integer(1))])
         case .fibers:
@@ -728,12 +726,12 @@ package enum PSDSmartFilters {
             ]
             items += mono ? [("Gry ", mix(3))] : [("Rd  ", mix(0)), ("Grn ", mix(1)), ("Bl  ", mix(2))]
             return entry("Channel Mixer...", "ChnM", items)
-        case .desaturate: return entry("Desaturate", "Dstt", noSettings)
-        case .equalize: return entry("Equalize", "Eqlz", noSettings)
+        case .desaturate: return entry("Desaturate", "Dstt", [])
+        case .equalize: return entry("Equalize", "Eqlz", [])
         case .invert:
-            return entry("Invert", "Invr", noSettings)
+            return entry("Invert", "Invr", [])
         case .solarize:
-            return entry("Solarize", "Slrz", noSettings)
+            return entry("Solarize", "Slrz", [])
         case .posterize:
             return entry("Posterize...", "Pstr", [("Lvls", .integer(Int32(filter.value(0).rounded())))])
         case .threshold:

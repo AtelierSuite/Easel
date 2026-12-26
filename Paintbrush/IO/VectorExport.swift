@@ -307,16 +307,11 @@ package enum SVGWriter {
     }
 
     private static func group(for layer: Layer, content: String) -> String {
-        group(transform: layer.affineTransform, opacity: layer.opacity, blendMode: layer.blendMode, content: content, name: layer.name)
-    }
-
-    private static func group(
-        transform t: CGAffineTransform, opacity: Double, blendMode: LayerBlendMode, content: String, name: String? = nil
-    ) -> String {
+        let t = layer.affineTransform
         var attributes = "transform=\"matrix(\(number(t.a)) \(number(t.b)) \(number(t.c)) \(number(t.d)) \(number(t.tx)) \(number(t.ty)))\""
-        if let name { attributes += " id=\"\(escaped(name))\"" }
-        if opacity < 1 { attributes += " opacity=\"\(number(opacity))\"" }
-        if let mode = cssBlendMode(blendMode) { attributes += " style=\"mix-blend-mode:\(mode)\"" }
+        attributes += " id=\"\(escaped(layer.name))\""
+        if layer.opacity < 1 { attributes += " opacity=\"\(number(layer.opacity))\"" }
+        if let mode = cssBlendMode(layer.blendMode) { attributes += " style=\"mix-blend-mode:\(mode)\"" }
         return "<g \(attributes)>\n\(content)</g>"
     }
 

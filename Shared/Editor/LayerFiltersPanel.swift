@@ -154,7 +154,7 @@ struct LayerFiltersPanel: View {
         }
         Section {
             Button("LayerFilters.ApplyAll", systemImage: "square.and.arrow.down.on.square") {
-                state.applyFilters(of: layer.id)
+                state.rasterizeLayer(layer.id)
             }
             .disabled(!layer.hasActiveFilters || layer.isLocked)
             Button("LayerFilters.RemoveAll", systemImage: "trash", role: .destructive) {

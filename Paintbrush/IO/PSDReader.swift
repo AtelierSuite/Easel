@@ -40,7 +40,7 @@ package enum PSDReader {
         let width = Int(try reader.uint32())
         let depth = Int(try reader.uint16())
         let mode = ColorMode(rawValue: Int(try reader.uint16())) ?? .unsupported
-        guard fitsBitmap(width: width, height: height), [1, 8, 16, 32].contains(depth), mode != .unsupported else {
+        guard Bitmap.fits(width: width, height: height), [1, 8, 16, 32].contains(depth), mode != .unsupported else {
             throw Failure.unsupported
         }
         let canvas = CGSize(width: width, height: height)
@@ -279,7 +279,7 @@ package enum PSDReader {
         let count = abs(signedCount)
         // Layers that cannot be scaled down are bounded by the canvas cap,
         // before any is decoded.
-        guard count == 0 || fitsBitmap(width: Int(canvas.width), height: Int(canvas.height)) else { throw Failure.unsupported }
+        guard count == 0 || Bitmap.fits(width: Int(canvas.width), height: Int(canvas.height)) else { throw Failure.unsupported }
         var records: [LayerRecord] = []
         for _ in 0..<count {
             records.append(try readRecord(&reader, isLarge: isLarge))
@@ -319,7 +319,7 @@ package enum PSDReader {
                 let mask = channel.id == -2 ? record.mask : channel.id == -3 ? record.realMask : nil
                 let w = channel.id < -1 ? (mask?.width ?? 0) : record.width
                 let h = channel.id < -1 ? (mask?.height ?? 0) : record.height
-                if channel.length >= 2, fitsBitmap(width: w, height: h) {
+                if channel.length >= 2, Bitmap.fits(width: w, height: h) {
                     if let raw = try? readChannel(&reader, length: channel.length, width: w, height: h, format: format, isLarge: isLarge) {
                         if format.retainsSamples && channel.id >= -3 { samples[channel.id] = Data(raw) }
                         planes[channel.id] = toBytes(raw, width: w, height: h, format: format, linear: channel.id < 0)
@@ -409,7 +409,7 @@ package enum PSDReader {
             }
             guard !record.isGroupBoundary else { continue }
             var record = record
-            var decoded = fitsBitmap(width: record.width, height: record.height)
+            var decoded = Bitmap.fits(width: record.width, height: record.height)
                 ? makeImage(planes, width: record.width, height: record.height, format: format) : nil
             if decoded == nil, var color = record.blocks["SoCo"].flatMap(solidColor) {
                 if format.depth == 32 {
@@ -918,7 +918,7 @@ package enum PSDReader {
         _ reader: inout BigEndianReader, width: Int, height: Int, channels: Int, format: PixelFormat, isLarge: Bool,
         transparency: Bool, native: inout PrecisionRaster?, savedChannels: inout [SavedChannel]
     ) throws -> CGImage? {
-        guard fitsBitmap(width: width, height: height), reader.remaining >= 2 else { return nil }
+        guard Bitmap.fits(width: width, height: height), reader.remaining >= 2 else { return nil }
         let compression = try reader.uint16()
         let rowBytes = format.depth == 1 ? (width + 7) / 8 : width * format.bytesPerSample
         var planes: [Int: [UInt8]] = [:]
@@ -1170,7 +1170,7 @@ package enum PSDReader {
                 context.setFillColor(outside.cgColor)
                 context.fill(CGRect(origin: .zero, size: size))
             }
-            guard let plane, fitsBitmap(width: mask.width, height: mask.height), plane.count >= mask.width * mask.height else { return }
+            guard let plane, Bitmap.fits(width: mask.width, height: mask.height), plane.count >= mask.width * mask.height else { return }
             // The mask's values as the alpha of white.
             var bytes = [UInt8](repeating: 0, count: plane.count * 4)
             for (index, value) in plane.enumerated() {
@@ -1187,7 +1187,7 @@ package enum PSDReader {
             Bitmap.draw(maskImage, in: rect, context: context)
         }
         var precision: PrecisionRaster?
-        if let raw, depth > 8, fitsBitmap(width: mask.width, height: mask.height),
+        if let raw, depth > 8, Bitmap.fits(width: mask.width, height: mask.height),
            raw.count == mask.width * mask.height * (depth / 8) {
             var source = PrecisionRaster(mode: 1, depth: depth, planes: [raw], profile: nil)
             let x = mask.left - layer.left, y = mask.top - layer.top
@@ -1268,13 +1268,6 @@ package enum PSDReader {
         var reader = BigEndianReader(bytes: block)
         guard (try? reader.uint32()) == 16, let settings = try? PSDDescriptor.read(&reader) else { return nil }
         return settings["Clr "]?.color
-    }
-
-    /// Whether pixels this size can be decoded: a side past the canvas cap
-    /// would ask for more memory than a damaged file deserves, and their
-    /// product could overflow.
-    package static func fitsBitmap(width: Int, height: Int) -> Bool {
-        Bitmap.fits(width: width, height: height)
     }
 
     package static func blendMode(_ key: String) -> LayerBlendMode {

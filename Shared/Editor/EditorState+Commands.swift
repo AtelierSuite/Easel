@@ -676,11 +676,6 @@ extension EditorState {
         updateActiveLayer { $0.filters.move(fromOffsets: source, toOffset: destination) }
     }
 
-    /// Paints the active layer's filters into its pixels and lets them go.
-    func applyFilters(of id: Layer.ID) {
-        rasterizeLayer(id)
-    }
-
     /// The active layer's Adjust filter, which the Adjustments panel's
     /// sliders change where changes are kept as they are made.
     var adjustFilter: LayerFilter? {

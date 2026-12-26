@@ -188,7 +188,7 @@ final class EditorViewController: NSSplitViewController {
     @objc func showAdjustments(_ sender: Any?) { state.presentedPanel = .adjustments }
 
     @objc func applyFilters(_ sender: Any?) {
-        if let id = state.activeLayerID { state.applyFilters(of: id) }
+        if let id = state.activeLayerID { state.rasterizeLayer(id) }
     }
 
     @objc func removeFilters(_ sender: Any?) {

@@ -144,7 +144,7 @@ extension AdjustmentsPanel {
         state.neutralPick = { color in
             Task {
                 let balance = await Task.detached(priority: .userInitiated) {
-                    Adjustments.neutralBalance(for: color)
+                    WhiteBalance(neutralizing: color)
                 }.value
                 values.wrappedValue.balance = balance
             }

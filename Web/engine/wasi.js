@@ -87,11 +87,6 @@ export class WASIHost {
     this.nextFD = ROOT_FD + 1;
   }
 
-  /** Call once the instance exists, before running anything. */
-  bind(instance) {
-    this.memory = instance.exports.memory;
-  }
-
   get view() {
     return new DataView(this.memory.buffer);
   }
@@ -456,7 +451,7 @@ export class WASIHost {
 
   /** Initialises a reactor module (one built with -mexec-model=reactor). */
   initialize(instance) {
-    this.bind(instance);
+    this.memory = instance.exports.memory;
     instance.exports._initialize?.();
     this.flush();
   }

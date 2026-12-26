@@ -318,7 +318,7 @@ struct LayersPanel: View {
             }
             if layer.hasActiveFilters {
                 Button("LayerFilters.ApplyAll", systemImage: "square.and.arrow.down.on.square") {
-                    state.applyFilters(of: layer.id)
+                    state.rasterizeLayer(layer.id)
                 }
             }
         }
