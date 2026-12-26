@@ -482,8 +482,10 @@ class MoveTool {
   place(request) {
     const window = this.tools.window, row = window.selectedRow();
     if (!row) return;
-    const target = row.kind === "group" ? { group: row.id } : { peers: [...(this.peers ?? [])] };
-    return window.edit("place", { ...target, ...request }, { all: row.kind === "group" || this.peers?.size > 0 });
+    // Transform places its layer through here too, without Move's companions.
+    const peers = this.tools.current === this ? [...(this.peers ?? [])] : [];
+    const target = row.kind === "group" ? { group: row.id } : { peers };
+    return window.edit("place", { ...target, ...request }, { all: row.kind === "group" || peers.length > 0 });
   }
 
   begin(point) {
