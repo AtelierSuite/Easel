@@ -286,4 +286,14 @@ struct CompositionTests {
             #expect(sampler.color(at: point) == CompositionRenderer.color(at: point, in: composition))
         }
     }
+
+    @Test(arguments: [0, 0.5]) func aligningAMovedLayerLeavesItsFillOutOfThePixels(fill: Double) {
+        let size = CGSize(width: 8, height: 8)
+        var layer = Layer(name: "Fill", image: LayerImage(TestImages.solid(.black, width: 4, height: 4)),
+                          transform: LayerTransform(position: CGPoint(x: 2, y: 2)))
+        layer.fillOpacity = fill
+        let aligned = layer.aligned(in: size)
+        #expect(aligned.fillOpacity == fill)
+        #expect(TestImages.pixel(aligned.image.cgImage, x: 1, y: 1).alpha == 255)
+    }
 }

@@ -669,6 +669,7 @@ extension Layer {
         placed.effects = []
         placed.mask = nil
         placed.opacity = 1
+        placed.fillOpacity = 1
         placed.blendMode = .normal
         placed.isVisible = true
         var result = self
