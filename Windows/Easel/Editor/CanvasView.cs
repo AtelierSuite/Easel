@@ -104,6 +104,7 @@ public sealed class CanvasView : Grid
     public event Action<CanvasPoint>? DragEnded;
     public event Action<Point>? ContextRequestedAt;
     public event Action? ZoomChanged;
+    public event Action? PictureLost;
 
     public CanvasView()
     {
@@ -112,7 +113,14 @@ public sealed class CanvasView : Grid
         control.CreateResources += (_, _) =>
         {
             checkerboard = null;
-            if (pendingPixels == null && picture != null) picture = null;
+            var outline = selectionPath;
+            selectionPath = null;
+            SetSelection(outline);
+            if (pendingPixels != null || picture == null) return;
+            // Made on the old device: it has to be handed over again.
+            picture = null;
+            preview = null;
+            PictureLost?.Invoke();
         };
         SizeChanged += (_, _) =>
         {
