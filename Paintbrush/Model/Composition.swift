@@ -549,6 +549,7 @@ package struct Composition: Equatable, Sendable {
                 && layer.mask?.isEnabled == layer.pixelmator?.standIn?.isMaskEnabled
             var flat = layer.aligned(in: oldSize)
             flat.image = corrected(flat.image)
+            flat.smartObject = nil
             if let mask = flat.mask { flat.mask?.image = corrected(mask.image, mask: true) }
             if let mask = flat.filterMask { flat.filterMask?.image = corrected(mask.image, mask: true) }
             flat.transform = LayerTransform(position: CGPoint(x: newSize.width / 2, y: newSize.height / 2))

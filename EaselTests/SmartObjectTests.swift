@@ -99,4 +99,16 @@ struct SmartObjectTests {
         #expect(state.composition.layers[0].smartObject?.contents.layers.count == 2)
         #expect(state.composition.groups.isEmpty)
     }
+
+    @Test func aPerspectiveCropLetsGoOfTheContents() {
+        var composition = picture()
+        composition.convertToSmartObject(composition.layers.map(\.id))
+        let size = composition.size
+        composition.perspectiveCrop(to: [
+            CGPoint(x: 0, y: 0), CGPoint(x: size.width / 2, y: 0),
+            CGPoint(x: size.width / 2, y: size.height), CGPoint(x: 0, y: size.height),
+        ])
+        #expect(composition.layers[0].smartObject == nil)
+        #expect(composition.layers[0].image.size == composition.size)
+    }
 }
