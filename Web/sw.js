@@ -18,13 +18,15 @@ let downloading = null;
 
 async function currentVersion() {
   if (current !== undefined) return current;
+  // Made below before anything is downloaded: there without a version, a first download was cut short.
+  const interrupted = await caches.has(META);
   const meta = await caches.open(META);
   const stored = await meta.match("current");
   if (stored) {
     current = await stored.text();
   } else {
     // A cache left by the service worker before this one, which named it after its version.
-    const legacy = (await caches.keys()).find((name) => /^easel-[0-9a-f]{16}$/.test(name));
+    const legacy = interrupted ? null : (await caches.keys()).find((name) => /^easel-[0-9a-f]{16}$/.test(name));
     current = legacy ? legacy.slice("easel-".length) : null;
     if (current) await meta.put("current", new Response(current));
   }
@@ -135,10 +137,7 @@ self.addEventListener("fetch", (event) => {
   event.respondWith((async () => {
     const version = await currentVersion();
     const cache = version ? await caches.open(`easel-${version}`) : null;
-    // The app is one page, and the audience window another.
     if (request.mode === "navigate") {
-      // The slideshow's audience window is a page of its own; anything else is the app.
-      if (url.pathname.endsWith("/audience.html")) return (await cache?.match("./audience.html")) ?? fetch(request);
       return (await cache?.match("./")) ?? (await cache?.match("./index.html")) ?? fetch(request);
     }
     const cached = await cache?.match(request, { ignoreSearch: true });

@@ -274,7 +274,8 @@ struct EditScope: Equatable {
             // A group's opacity slider or name: a run of them is one step.
             let changed = zip(old.groups, new.groups).first { $0 != $1 }
             if let (before, after) = changed, before.isVisible == after.isVisible, before.isExpanded == after.isExpanded {
-                self.init(layerID: after.id, kind: before.opacity != after.opacity ? .opacity : .name)
+                let kind: Kind = before.opacity != after.opacity ? .opacity : before.name != after.name ? .name : .visibility
+                self.init(layerID: after.id, kind: kind)
                 return
             }
         }

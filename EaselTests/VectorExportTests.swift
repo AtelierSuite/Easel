@@ -67,6 +67,43 @@ struct VectorExportTests {
         }
     }
 
+    /// A one-page PDF, 200 by 100, drawing `commands`.
+    private func pdf(_ commands: String) -> Data {
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> /Contents 4 0 R >>",
+            "<< /Length \(commands.utf8.count) >>\nstream\n\(commands)\nendstream",
+        ]
+        var pdf = "%PDF-1.5\n", table = "xref\n0 5\n0000000000 65535 f \n"
+        for (i, obj) in objects.enumerated() {
+            table += String(format: "%010d 00000 n \n", pdf.utf8.count)
+            pdf += "\(i + 1) 0 obj\n\(obj)\nendobj\n"
+        }
+        pdf += "\(table)trailer\n<< /Root 1 0 R /Size 5 >>\nstartxref\n\(pdf.utf8.count)\n%%EOF"
+        return Data(pdf.utf8)
+    }
+
+    @Test func pdfStrokesKeepOpenAndClosedOutlines() throws {
+        let open = try PDFImport.composition(from: pdf("4 w 10 10 m 50 90 l 90 10 l 110 10 m 150 90 l 190 10 l S"))
+        #expect(open.layers.first?.vector?.paths.map(\.isClosed) == [false, false])
+        #expect(TestImages.pixel(CompositionRenderer.render(open), x: 150, y: 90).alpha == 0)
+        let mixed = try PDFImport.composition(from: pdf("4 w 10 10 50 50 re 110 10 m 150 90 l S"))
+        #expect(mixed.layers.first?.vector?.paths.map(\.isClosed) == [true, false])
+    }
+
+    @Test func pdfFillsFollowTheirRule() throws {
+        let boxes = "10 10 40 40 re 30 30 40 40 re"
+        for (op, isSolid) in [("f", true), ("f*", false), ("B", true)] {
+            let image = CompositionRenderer.render(try PDFImport.composition(from: pdf("\(boxes) \(op)")))
+            #expect((TestImages.pixel(image, x: 40, y: 60).alpha == 255) == isSolid)
+            #expect(TestImages.pixel(image, x: 20, y: 80).alpha == 255)
+        }
+        // A hole wound the other way stays one.
+        let ring = try PDFImport.composition(from: pdf("10 10 m 90 10 l 90 90 l 10 90 l h 30 30 m 30 70 l 70 70 l 70 30 l h f"))
+        #expect(TestImages.pixel(CompositionRenderer.render(ring), x: 50, y: 50).alpha == 0)
+    }
+
     private func sample() -> Composition {
         let paper = Layer(name: "Paper", image: LayerImage(TestImages.solid(.white, width: 200, height: 100)), canvasSize: size)
         var box = VectorPath.shape(ShapeSpec(kind: .rectangle, start: CGPoint(x: 20, y: 20), end: CGPoint(x: 80, y: 80),
@@ -125,11 +162,26 @@ struct VectorExportTests {
         #expect(svg.contains("fill=\"url(#gradient0)\""))
     }
 
-    @Test func layersSVGCannotDrawBecomePixels() throws {
-        var composition = sample()
-        composition.layers[1].filters = [LayerFilter(kind: .motionBlur)]
-        let svg = try #require(String(data: SVGWriter.data(for: composition), encoding: .utf8))
-        #expect(!svg.contains("fill=\"#FF0000\""))
+    @Test func svgDrawsOutBlendsFillsAndMasksItCannotSay() throws {
+        func isDrawnOut(_ change: (inout Composition) -> Void) throws -> Bool {
+            var composition = sample()
+            change(&composition)
+            let svg = try #require(String(data: SVGWriter.data(for: composition), encoding: .utf8))
+            return !svg.contains("fill=\"#FF0000\"")
+        }
+        #expect(try !isDrawnOut { _ in })
+        #expect(try isDrawnOut { $0.layers[1].blendMode = .divide })
+        #expect(try isDrawnOut { $0.layers[1].fillOpacity = 0.5 })
+        #expect(try isDrawnOut {
+            $0.layers[1].filters = [LayerFilter(kind: .gaussianBlur)]
+            $0.layers[1].filterMask = LayerMask(image: LayerImage(Bitmap.solid(size: $0.layers[1].image.size, color: .clear)))
+        })
+        #expect(try isDrawnOut {
+            var adjustment = $0.emptyLayer()
+            adjustment.adjustment = LayerFilter(kind: .sepia)
+            adjustment.isClipped = true
+            $0.layers.append(adjustment)
+        })
     }
 
     @Test func sampledWideGamutPDFGradient() throws {

@@ -165,14 +165,28 @@ export async function bytesForEngine(file) {
   return decodePicture(file);
 }
 
-/** A PNG's or JPEG's size from its header, or null. */
+/** Whether a JPEG's Exif block, at `at`, says it's shown on its side. */
+function isSideways(view, at, length) {
+  const end = Math.min(at + length, view.byteLength), tiff = at + 6;
+  if (tiff + 8 > end || view.getUint32(at) !== 0x45786966) return false;
+  const little = view.getUint16(tiff) === 0x4949;
+  const directory = tiff + view.getUint32(tiff + 4, little);
+  if (directory + 2 > end) return false;
+  const count = view.getUint16(directory, little);
+  for (let i = 0, entry = directory + 2; i < count && entry + 12 <= end; i++, entry += 12) {
+    if (view.getUint16(entry, little) === 0x0112) return view.getUint16(entry + 8, little) >= 5;
+  }
+  return false;
+}
+
+/** A PNG's or JPEG's size as it's shown, from its header, or null. */
 export function pictureSize(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.length >= 24 && view.getUint32(0) === 0x89504e47 && view.getUint32(12) === 0x49484452) {
     return { width: view.getUint32(16), height: view.getUint32(20) };
   }
   if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
-  let at = 2;
+  let at = 2, sideways = false;
   while (at + 9 < bytes.length) {
     if (bytes[at] !== 0xff) return null;
     const marker = bytes[at + 1];
@@ -183,8 +197,10 @@ export function pictureSize(bytes) {
     const length = view.getUint16(at + 2);
     // Start of frame, any kind but the DHT, JPG and DAC markers among them.
     if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
-      return { width: view.getUint16(at + 7), height: view.getUint16(at + 5) };
+      const across = view.getUint16(at + 7), down = view.getUint16(at + 5);
+      return sideways ? { width: down, height: across } : { width: across, height: down };
     }
+    if (marker === 0xe1 && !sideways) sideways = isSideways(view, at + 4, length - 2);
     at += 2 + length;
   }
   return null;

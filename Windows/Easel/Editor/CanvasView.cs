@@ -1,3 +1,4 @@
+global using Colors = Microsoft.UI.Colors;
 using System.Numerics;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Brushes;
@@ -104,6 +105,7 @@ public sealed class CanvasView : Grid
     public event Action<CanvasPoint>? DragEnded;
     public event Action<Point>? ContextRequestedAt;
     public event Action? ZoomChanged;
+    public event Action? PictureLost;
 
     public CanvasView()
     {
@@ -112,7 +114,14 @@ public sealed class CanvasView : Grid
         control.CreateResources += (_, _) =>
         {
             checkerboard = null;
-            if (pendingPixels == null && picture != null) picture = null;
+            var outline = selectionPath;
+            selectionPath = null;
+            SetSelection(outline);
+            if (pendingPixels != null || picture == null) return;
+            // Made on the old device: it has to be handed over again.
+            picture = null;
+            preview = null;
+            PictureLost?.Invoke();
         };
         SizeChanged += (_, _) =>
         {
@@ -183,7 +192,6 @@ public sealed class CanvasView : Grid
         picture = null;
         pendingPixels = null;
         DocumentWidth = DocumentHeight = 0;
-        selection = null;
         control.Invalidate();
     }
 
@@ -514,10 +522,4 @@ public sealed class CanvasView : Grid
         }
         e.Handled = true;
     }
-}
-
-static class Colors
-{
-    public static readonly Color White = Color.FromArgb(255, 255, 255, 255);
-    public static readonly Color Black = Color.FromArgb(255, 0, 0, 0);
 }

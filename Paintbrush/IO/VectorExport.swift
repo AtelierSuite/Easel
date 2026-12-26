@@ -78,14 +78,16 @@ package enum SVGWriter {
             let base = unit.base
             defer { drawn.append(base); drawn += unit.clipped }
             guard base.isVisible, base.opacity > 0 else { continue }
-            if base.isActiveAdjustment {
-                // It changes everything beneath it, which becomes one picture.
-                body = [canvasImage(drawn + [base])]
+            if base.isActiveAdjustment || base.blendMode.isCustom {
+                // It changes everything beneath it, or mixes with it in a
+                // way SVG cannot say, so all becomes one picture.
+                body = [canvasImage(drawn + [base] + unit.clipped)]
                 continue
             }
             let clipped = unit.clipped.filter { $0.isVisible && $0.opacity > 0 }
             if !clipped.isEmpty {
-                if let element = element(for: base, defs: &defs), let clip = clipPath(for: base, defs: &defs) {
+                let isExpressible = !clipped.contains { $0.isAdjustment || $0.blendMode.isCustom }
+                if isExpressible, let element = element(for: base, defs: &defs), let clip = clipPath(for: base, defs: &defs) {
                     body.append(element)
                     let inside = clipped.map { self.element(for: $0, defs: &defs) ?? raster($0) }.joined(separator: "\n")
                     body.append("<g clip-path=\"url(#\(clip))\">\n\(inside)\n</g>")
@@ -129,7 +131,8 @@ package enum SVGWriter {
     /// The layer as SVG of its own, or nil if it needs drawing out.
     private static func element(for layer: Layer, defs: inout [String]) -> String? {
         guard layer.activeFilters.allSatisfy({ filterKinds.contains($0.kind) }),
-              layer.activeEffects.allSatisfy(isExpressible) else { return nil }
+              layer.activeEffects.allSatisfy(isExpressible), layer.fillOpacity >= 1,
+              layer.activeFilters.isEmpty || layer.activeFilterMask == nil else { return nil }
         var content: String
         if let vector = layer.vector {
             let origin = vector.patternOrigin ?? .zero
@@ -304,16 +307,11 @@ package enum SVGWriter {
     }
 
     private static func group(for layer: Layer, content: String) -> String {
-        group(transform: layer.affineTransform, opacity: layer.opacity, blendMode: layer.blendMode, content: content, name: layer.name)
-    }
-
-    private static func group(
-        transform t: CGAffineTransform, opacity: Double, blendMode: LayerBlendMode, content: String, name: String? = nil
-    ) -> String {
+        let t = layer.affineTransform
         var attributes = "transform=\"matrix(\(number(t.a)) \(number(t.b)) \(number(t.c)) \(number(t.d)) \(number(t.tx)) \(number(t.ty)))\""
-        if let name { attributes += " id=\"\(escaped(name))\"" }
-        if opacity < 1 { attributes += " opacity=\"\(number(opacity))\"" }
-        if let mode = cssBlendMode(blendMode) { attributes += " style=\"mix-blend-mode:\(mode)\"" }
+        attributes += " id=\"\(escaped(layer.name))\""
+        if layer.opacity < 1 { attributes += " opacity=\"\(number(layer.opacity))\"" }
+        if let mode = cssBlendMode(layer.blendMode) { attributes += " style=\"mix-blend-mode:\(mode)\"" }
         return "<g \(attributes)>\n\(content)</g>"
     }
 

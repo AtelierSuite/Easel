@@ -46,7 +46,7 @@ enum Arranging {
         switch request["action"] as? String {
         case "flipHorizontal": change { t, _ in t.scaleX = -t.scaleX; t.rotation = -t.rotation }
         case "flipVertical": change { t, _ in t.scaleY = -t.scaleY; t.rotation = -t.rotation }
-        case "rotate": change { t, _ in t.rotation = normalized(t.rotation + .pi / 2) }
+        case "rotate": change { t, _ in t.rotation = LayerTransform.normalized(t.rotation + .pi / 2) }
         case "scale":
             let value = max(0.01, request["value"] as? Double ?? 1)
             change { t, _ in t.uniformScale = value }
@@ -57,7 +57,7 @@ enum Arranging {
             }
         case "rotation":
             let value = (request["value"] as? Double ?? 0) * .pi / 180
-            change { t, _ in t.rotation = normalized(value) }
+            change { t, _ in t.rotation = LayerTransform.normalized(value) }
         case "set":
             // The Transform tool's 2D box: a whole placement at once.
             let number = { (key: String) in request[key] as? Double }
@@ -81,13 +81,6 @@ enum Arranging {
         default:
             throw Bridge.Failure(message: "Unknown placing")
         }
-    }
-
-    private static func normalized(_ angle: Double) -> Double {
-        var value = angle.truncatingRemainder(dividingBy: 2 * .pi)
-        if value > .pi { value -= 2 * .pi }
-        if value < -.pi { value += 2 * .pi }
-        return value
     }
 
     /// The topmost visible layer under a point, as tapping with Move picks it.

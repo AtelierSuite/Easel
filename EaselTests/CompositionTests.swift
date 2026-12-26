@@ -35,9 +35,9 @@ struct CompositionTests {
         }
     }
 
-    @Test func canvasesLargerThan8192RoundTripThroughPSDAndPSB() throws {
+    @Test(.enabled(if: Bitmap.fits(width: 8200, height: 8200)))
+    func canvasesLargerThan8192RoundTripThroughPSDAndPSB() throws {
         let size = CGSize(width: 8200, height: 8200)
-        guard Bitmap.fits(size) else { return }
         #expect(Bitmap.fits(width: 10_000, height: 10_000))
         let canvas = Composition.blank(size: size, fill: .clear)
         let data = try PSDWriter.data(for: canvas, large: true)
@@ -285,5 +285,46 @@ struct CompositionTests {
         for point in [CGPoint(x: 1, y: 1), CGPoint(x: 6.5, y: 2.9), CGPoint(x: 20, y: 1), CGPoint(x: -1, y: 1)] {
             #expect(sampler.color(at: point) == CompositionRenderer.color(at: point, in: composition))
         }
+    }
+
+    @Test(arguments: [0, 0.5]) func aligningAMovedLayerLeavesItsFillOutOfThePixels(fill: Double) {
+        let size = CGSize(width: 8, height: 8)
+        var layer = Layer(name: "Fill", image: LayerImage(TestImages.solid(.black, width: 4, height: 4)),
+                          transform: LayerTransform(position: CGPoint(x: 2, y: 2)))
+        layer.fillOpacity = fill
+        let aligned = layer.aligned(in: size)
+        #expect(aligned.fillOpacity == fill)
+        #expect(TestImages.pixel(aligned.image.cgImage, x: 1, y: 1).alpha == 255)
+    }
+
+    @Test func mergingOntoAMaskedVectorLayerKeepsTheUpperShapeShowing() throws {
+        let size = CGSize(width: 20, height: 20)
+        func square(_ x: Double, _ color: RGBAColor) -> Layer {
+            Layer.vector(VectorPath.shape(ShapeSpec(kind: .rectangle, start: CGPoint(x: x, y: 2), end: CGPoint(x: x + 6, y: 18),
+                                                    isFilled: true, lineWidth: 1, color: color)), name: "Square")
+        }
+        var lower = square(2, RGBAColor(red: 1, green: 0, blue: 0))
+        lower.mask = LayerMask(image: LayerImage(Bitmap.solid(size: lower.image.size, color: .clear)))
+        let upper = square(12, RGBAColor(red: 0, green: 0, blue: 1))
+        var composition = Composition(size: size, layers: [lower, upper])
+        composition.mergeDown(upper.id)
+        let image = CompositionRenderer.render(composition)
+        #expect(TestImages.isClear(image, x: 5, y: 10))
+        #expect(TestImages.isBlue(image, x: 15, y: 10))
+    }
+
+    @Test func mergingOntoAFadedLayerLooksTheSame() {
+        let size = CGSize(width: 8, height: 4)
+        var bottom = Layer(name: "Bottom", image: LayerImage(TestImages.halves()), canvasSize: size)
+        bottom.opacity = 0.5
+        let top = Layer(name: "Top", image: LayerImage(Bitmap.render(size: size) { context in
+            context.setFillColor(RGBAColor(red: 0, green: 0, blue: 1).cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: 2, height: 4))
+        }), canvasSize: size)
+        var composition = Composition(size: size, layers: [bottom, top])
+        composition.mergeDown(top.id)
+        let image = CompositionRenderer.render(composition)
+        #expect(TestImages.isBlue(image, x: 0, y: 0))
+        #expect(abs(TestImages.pixel(image, x: 3, y: 0).alpha - 128) < 3)
     }
 }

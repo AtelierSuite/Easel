@@ -76,30 +76,37 @@ package struct LayerMask: Equatable, Sendable {
     /// `input` with only the masked part showing. The mask is stretched to
     /// the input's size, so a smaller copy of a layer takes its mask too.
     package func apply(to input: CIImage) -> CIImage {
-        let mask = CIImage(cgImage: image.cgImage)
-        let scaled = mask.transformed(by: CGAffineTransform(
-            scaleX: input.extent.width / mask.extent.width, y: input.extent.height / mask.extent.height
-        ))
-        let filter = CIFilter.blendWithAlphaMask()
-        filter.inputImage = input
-        filter.backgroundImage = CIImage.empty()
-        filter.maskImage = scaled
-        return filter.outputImage?.cropped(to: input.extent) ?? input
+        blend(input, over: .empty(), extent: input.extent)
     }
-}
 
-extension LayerMask {
     /// `filtered` where the mask shows and `original` where it hides.
     package func blend(_ filtered: CIImage, over original: CIImage) -> CIImage {
+        blend(filtered, over: original, extent: original.extent)
+    }
+
+    private func blend(_ filtered: CIImage, over original: CIImage, extent: CGRect) -> CIImage {
         let mask = CIImage(cgImage: image.cgImage)
-        let scaled = mask.transformed(by: CGAffineTransform(
-            scaleX: original.extent.width / mask.extent.width, y: original.extent.height / mask.extent.height
-        ))
         let filter = CIFilter.blendWithAlphaMask()
         filter.inputImage = filtered
         filter.backgroundImage = original
-        filter.maskImage = scaled
-        return filter.outputImage?.cropped(to: original.extent) ?? filtered
+        filter.maskImage = mask.transformed(by: CGAffineTransform(
+            scaleX: extent.width / mask.extent.width, y: extent.height / mask.extent.height
+        ))
+        return filter.outputImage?.cropped(to: extent) ?? filtered
+    }
+
+    /// The mask of `layer` as it lies on the canvas, cut to `rect`; off the
+    /// layer it shows everything.
+    package func canvasImage(of layer: Layer, in rect: CGRect) -> CGImage {
+        let bounds = CGRect(origin: .zero, size: layer.image.size)
+        return Bitmap.render(size: rect.size) { context in
+            context.setFillColor(RGBAColor.white.cgColor)
+            context.fill(CGRect(origin: .zero, size: rect.size))
+            context.translateBy(x: -rect.minX, y: -rect.minY)
+            context.concatenate(layer.affineTransform)
+            context.clear(bounds)
+            Bitmap.draw(image.cgImage, in: bounds, context: context)
+        }
     }
 }
 

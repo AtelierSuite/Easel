@@ -141,12 +141,19 @@ public sealed class StylesPanel : Grid
         return items;
     }
 
+    /// Text typed but not sent yet, and what it was typed over, by setting.
+    readonly Dictionary<string, (string Initial, string Typed)> drafts = new();
+
     public void RefreshText()
     {
         ++generation;
         items.Children.Clear();
-        if (owner.SelectedRow is not { Type: "text" } row) return;
-        if (layer != row.Id) scroll.ChangeView(null, 0, null);
+        if (owner.SelectedRow is not { Type: "text" } row) { drafts.Clear(); return; }
+        if (layer != row.Id)
+        {
+            drafts.Clear();
+            scroll.ChangeView(null, 0, null);
+        }
         layer = row.Id;
         var text = Details(row, "text");
         void Set(string key, JsonNode? value)
@@ -160,10 +167,21 @@ public sealed class StylesPanel : Grid
             var box = new TextBox { Header = Loc.T(label), Text = initial, AcceptsReturn = multiline,
                 TextWrapping = TextWrapping.Wrap, MaxHeight = 160, PlaceholderText = multiline ? "" : Loc.T("Text.Font.System") };
             var save = new Button { Content = Loc.T("Common.Done"), IsEnabled = false };
-            box.TextChanged += (_, _) => save.IsEnabled = box.Text != initial && (!multiline || box.Text.Length > 0);
-            save.Click += (_, _) => Set(key, box.Text);
+            box.TextChanged += (_, _) =>
+            {
+                save.IsEnabled = !row.GroupLocked && box.Text != initial && (!multiline || box.Text.Length > 0);
+                if (!box.IsLoaded) return;
+                if (box.Text == initial) drafts.Remove(key);
+                else drafts[key] = (initial, box.Text);
+            };
+            save.Click += (_, _) =>
+            {
+                drafts.Remove(key);
+                Set(key, box.Text);
+            };
             items.Children.Add(box);
             if (multiline) owner.RunControls(items, box, text);
+            if (drafts.TryGetValue(key, out var draft) && draft.Initial == initial) box.Text = draft.Typed;
             items.Children.Add(save);
         }
         void Choice(string key, string label, string[] ids, string[] names)

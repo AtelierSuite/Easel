@@ -4,28 +4,13 @@ public enum CGImageAlphaInfo: UInt32, Sendable {
     case none, premultipliedLast, premultipliedFirst, last, first, noneSkipLast, noneSkipFirst, alphaOnly
 }
 
-public enum CGImageByteOrderInfo: UInt32, Sendable {
-    case orderDefault = 0
-    case order16Little = 4096
-    case order32Little = 8192
-    case order16Big = 12288
-    case order32Big = 16384
-    case orderMask = 28672
-}
-
 public struct CGBitmapInfo: OptionSet, Sendable {
     public let rawValue: UInt32
     public init(rawValue: UInt32) { self.rawValue = rawValue }
     public init(alphaInfo: CGImageAlphaInfo) { rawValue = alphaInfo.rawValue }
 
-    public static let alphaInfoMask = CGBitmapInfo(rawValue: 0x1F)
-    public static let floatInfoMask = CGBitmapInfo(rawValue: 0xF00)
-    public static let floatComponents = CGBitmapInfo(rawValue: 1 << 8)
-    public static let byteOrderMask = CGBitmapInfo(rawValue: 0x7000)
-    public static let byteOrderDefault = CGBitmapInfo([])
     public static let byteOrder16Little = CGBitmapInfo(rawValue: 1 << 12)
     public static let byteOrder32Little = CGBitmapInfo(rawValue: 2 << 12)
-    public static let byteOrder16Big = CGBitmapInfo(rawValue: 3 << 12)
     public static let byteOrder32Big = CGBitmapInfo(rawValue: 4 << 12)
 }
 
@@ -119,15 +104,10 @@ public final class CGImage: @unchecked Sendable {
     public let bitmapInfo: CGBitmapInfo
     public let shouldInterpolate: Bool
     public let renderingIntent: CGColorRenderingIntent
-    public let isMask: Bool
-    let decode: [CGFloat]?
     let layout: PixelLayout
     let bytes: [UInt8]
 
-    public var alphaInfo: CGImageAlphaInfo { isMask ? .none : CGImageAlphaInfo(rawValue: bitmapInfo.rawValue & 0x1F) ?? .none }
-    public var byteOrderInfo: CGImageByteOrderInfo { CGImageByteOrderInfo(rawValue: bitmapInfo.rawValue & 0x7000) ?? .orderDefault }
-    public var dataProvider: CGDataProvider? { CGDataProvider(data: Data(bytes)) }
-    public var utType: CFString? { nil }
+    public var alphaInfo: CGImageAlphaInfo { CGImageAlphaInfo(rawValue: bitmapInfo.rawValue & 0x1F) ?? .none }
 
     public init?(
         width: Int, height: Int, bitsPerComponent: Int, bitsPerPixel: Int, bytesPerRow: Int, space: CGColorSpace,
@@ -147,32 +127,7 @@ public final class CGImage: @unchecked Sendable {
         self.bitmapInfo = bitmapInfo
         self.shouldInterpolate = shouldInterpolate
         renderingIntent = intent
-        isMask = false
-        self.decode = nil
         self.layout = layout
-        bytes = [UInt8](data)
-    }
-
-    /// An image mask: where it's 0 the fill colour paints, where it's 1 it doesn't.
-    public init?(
-        maskWidth width: Int, height: Int, bitsPerComponent: Int, bitsPerPixel: Int, bytesPerRow: Int,
-        provider: CGDataProvider, decode: UnsafePointer<CGFloat>?, shouldInterpolate: Bool
-    ) {
-        guard width > 0, height > 0, bitsPerComponent == 8, bitsPerPixel == 8, let data = provider.data,
-              data.count >= bytesPerRow * (height - 1) + width
-        else { return nil }
-        self.width = width
-        self.height = height
-        self.bitsPerComponent = 8
-        self.bitsPerPixel = 8
-        self.bytesPerRow = bytesPerRow
-        colorSpace = nil
-        bitmapInfo = []
-        self.shouldInterpolate = shouldInterpolate
-        renderingIntent = .defaultIntent
-        isMask = true
-        self.decode = nil
-        layout = PixelLayout(bytesPerPixel: 1, r: 0, g: 0, b: 0, a: -1, isGray: true, premultiplied: true, alphaOnly: false)
         bytes = [UInt8](data)
     }
 
@@ -187,8 +142,6 @@ public final class CGImage: @unchecked Sendable {
         bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
         shouldInterpolate = true
         renderingIntent = .defaultIntent
-        isMask = false
-        decode = nil
         layout = .rgba
         bytes = rgba
         cachedRGBA = rgba
@@ -204,8 +157,6 @@ public final class CGImage: @unchecked Sendable {
         self.bitmapInfo = bitmapInfo
         shouldInterpolate = true
         renderingIntent = .defaultIntent
-        isMask = false
-        decode = nil
         self.layout = layout
         self.bytes = bytes
     }
@@ -229,9 +180,6 @@ public final class CGImage: @unchecked Sendable {
                         var r: Int, g: Int, b: Int, a: Int
                         if l.alphaOnly {
                             r = 0; g = 0; b = 0; a = Int(src[s + l.a])
-                        } else if isMask {
-                            let v = 255 - Int(src[s])
-                            r = 0; g = 0; b = 0; a = v
                         } else {
                             r = Int(src[s + l.r]); g = Int(src[s + l.g]); b = Int(src[s + l.b])
                             a = l.a >= 0 ? Int(src[s + l.a]) : 255
@@ -285,9 +233,7 @@ public final class CGImage: @unchecked Sendable {
         for y in 0..<height {
             for x in 0..<width {
                 let s = y * bytesPerRow + x * l.bytesPerPixel
-                if isMask {
-                    out[y * width + x] = 255 - bytes[s]
-                } else if l.alphaOnly {
+                if l.alphaOnly {
                     out[y * width + x] = bytes[s + l.a]
                 } else if l.isGray, l.a < 0 {
                     out[y * width + x] = bytes[s + l.r]
@@ -313,24 +259,5 @@ public final class CGImage: @unchecked Sendable {
             out.replaceSubrange(y * w * bpp ..< (y + 1) * w * bpp, with: bytes[s ..< s + w * bpp])
         }
         return CGImage(bytes: out, width: w, height: h, bytesPerRow: w * bpp, layout: layout, space: colorSpace, bitmapInfo: bitmapInfo, bitsPerPixel: bitsPerPixel)
-    }
-
-    public func copy(colorSpace: CGColorSpace) -> CGImage? {
-        if colorSpace.model != (self.colorSpace?.model ?? .rgb) { return nil }
-        return CGImage(bytes: bytes, width: width, height: height, bytesPerRow: bytesPerRow, layout: layout, space: colorSpace, bitmapInfo: bitmapInfo, bitsPerPixel: bitsPerPixel)
-    }
-
-    public func copy() -> CGImage? { self }
-
-    public func masking(_ mask: CGImage) -> CGImage? {
-        let values = mask.width == width && mask.height == height ? mask.maskValues : nil
-        guard let values else { return nil }
-        var px = rgba
-        for i in 0..<(width * height) {
-            let m = mask.isMask ? Int(values[i]) : 255 - Int(values[i])
-            let keep = mask.isMask ? m : 255 - m
-            for c in 0..<4 { px[i * 4 + c] = UInt8((Int(px[i * 4 + c]) * keep + 127) / 255) }
-        }
-        return CGImage(rgba: px, width: width, height: height, space: colorSpace)
     }
 }

@@ -251,7 +251,7 @@ package enum PXDFormat {
             bits = Int(header[body + 2])
             channels = Int(header[body + 4]) | Int(header[body + 5]) << 8
             // Rows are padded for alignment, never by more than a little.
-            guard PSDReader.fitsBitmap(width: width, height: height),
+            guard Bitmap.fits(width: width, height: height),
                   bits == 8 || bits == 16, channels == 1 || channels == 4,
                   stride >= width * channels * bits / 8, stride <= width * channels * bits / 8 + 1024,
                   compression == Self.deflate || compression == Self.lz4 else { return nil }

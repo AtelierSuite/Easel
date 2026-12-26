@@ -26,6 +26,21 @@ struct PatternTests {
         #expect(TestImages.isClear(image, x: 14, y: 2))
     }
 
+    @Test func smallTilesFillALargeArea() throws {
+        var stripes = PatternChoice(preset: .stripes, color: RGBAColor(red: 1, green: 0, blue: 0))
+        stripes.scale = 0.05
+        let size = CGSize(width: 1000, height: 1000)
+        let image = Painter.fill(Selection(shape: .rectangle(CGRect(origin: .zero, size: size))), with: stripes, swatches: [],
+                                 onto: Bitmap.solid(size: size, color: .clear))
+        let pixels = try #require(Bitmap.pixels(of: image))
+        // Thinner than a pixel, the stripes are looked at together.
+        for corner in [0, 980] {
+            var covered = 0.0
+            for y in corner..<corner + 20 { for x in corner..<corner + 20 { covered += pixels.color(x: x, y: y).alpha } }
+            #expect(covered / 400 > 60)
+        }
+    }
+
     @Test func customTilesComeFromThePicture() {
         let swatch = PatternSwatch(name: "Blue", image: LayerImage(TestImages.solid(RGBAColor(red: 0, green: 0, blue: 1), width: 8, height: 8)))
         let choice = PatternChoice(preset: nil, swatchID: swatch.id)

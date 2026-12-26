@@ -57,6 +57,34 @@ struct LayerCompTests {
         #expect(TestImages.isRed(without, x: 5, y: 5))
     }
 
+    @Test func compsFollowTheCanvasWhenItChanges() {
+        let changes: [(inout Composition) -> Void] = [
+            { $0.crop(to: CGRect(x: 0, y: 0, width: 20, height: 20)) },
+            { $0.rotate(clockwise: true) },
+            { $0.flip(horizontal: true) },
+            { $0.resizeImage(to: CGSize(width: 80, height: 40)) },
+            { $0.perspectiveCrop(to: [CGPoint(x: 0, y: 0), CGPoint(x: 20, y: 0), CGPoint(x: 20, y: 20), CGPoint(x: 0, y: 20)]) },
+        ]
+        for change in changes {
+            var composition = picture()
+            composition.layerComps = [composition.layerComp(named: "Start")]
+            change(&composition)
+            #expect(composition.applying(composition.layerComps[0]).layers == composition.layers)
+        }
+    }
+
+    @Test func compsFollowTextThatIsSetAgainWhenResized() {
+        let text = TextContent(string: "Hi", fontSize: 10, color: .black)
+        var composition = Composition(size: size, layers: [
+            Layer(name: "Hi", image: LayerImage(TextRenderer.render(text)), text: text,
+                  transform: LayerTransform(position: CGPoint(x: 10, y: 10))),
+        ])
+        composition.layerComps = [composition.layerComp(named: "Start")]
+        composition.resizeImage(to: CGSize(width: 80, height: 40))
+        composition.layers[0].transform.position = .zero
+        #expect(composition.applying(composition.layerComps[0]).layers[0].transform.position == CGPoint(x: 20, y: 20))
+    }
+
     @MainActor @Test func theEditorSavesAndAppliesComps() {
         let state = EditorState()
         state.attach(to: picture()) { _ in }

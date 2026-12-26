@@ -52,8 +52,12 @@ struct ToneToolTests {
         let pixel = TestImages.pixel(soft, x: 19, y: 20)
         // Next to the edge, red and blue run together.
         #expect(pixel.blue > 20)
-        let sharp = toned(edge, .sharpen)
-        #expect(TestImages.isRed(sharp, x: 10, y: 20))
+        // Sharpening the soft edge tells the two sides apart again.
+        let sharp = toned(soft, .sharpen)
+        func contrast(_ image: CGImage) -> Double {
+            TestImages.pixel(image, x: 18, y: 20).red - TestImages.pixel(image, x: 21, y: 20).red
+        }
+        #expect(contrast(sharp) > contrast(soft) + 5)
     }
 
     @MainActor @Test func theToneToolMakesToneStrokes() {

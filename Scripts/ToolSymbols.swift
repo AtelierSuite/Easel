@@ -15,8 +15,8 @@ func unite(_ ps: [CGPath]) -> CGPath {
     for p in ps.dropFirst() { r = r.union(p.normalized(using: .winding), using: .winding) }
     return r
 }
-func line(_ pts: [CGPoint], closed: Bool = false) -> CGPath {
-    let p = CGMutablePath(); p.addLines(between: pts); if closed { p.closeSubpath() }; return p
+func line(_ pts: [CGPoint]) -> CGPath {
+    let p = CGMutablePath(); p.addLines(between: pts); return p
 }
 func circle(_ c: CGPoint, _ r: CGFloat) -> CGPath {
     CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2*r, height: 2*r), transform: nil)
@@ -70,14 +70,6 @@ let tone: Icon = { w in
     return unite([ring, halfFill, handle])
 }
 
-func gridPath(_ map: (CGPoint) -> CGPoint, lines: [CGFloat], steps: Int = 48) -> [CGPath] {
-    var out: [CGPath] = []
-    for u in lines {
-        out.append(line((0...steps).map { i in map(P(u, -1 + 2 * CGFloat(i) / CGFloat(steps))) }))
-        out.append(line((0...steps).map { i in map(P(-1 + 2 * CGFloat(i) / CGFloat(steps), u)) }))
-    }
-    return out
-}
 let liquifyTwirl: Icon = { w in
     let map: (CGPoint) -> CGPoint = { p in
         let rr = sqrt(p.x * p.x + p.y * p.y)
@@ -87,8 +79,10 @@ let liquifyTwirl: Icon = { w in
         return P(50 + q.x * 41, 50 + q.y * 41)
     }
     let frame = stroke(rrect(CGRect(x: 9, y: 9, width: 82, height: 82), 14), w)
-    let inner = gridPath(map, lines: [0]).map { stroke($0, w) }
-    return unite([frame] + inner)
+    let along = (0...48).map { -1 + 2 * CGFloat($0) / 48 }
+    let down = stroke(line(along.map { map(P(0, $0)) }), w)
+    let across = stroke(line(along.map { map(P($0, 0)) }), w)
+    return unite([frame, down, across])
 }
 let cloneStamp: Icon = { w in
     let neck = CGMutablePath()

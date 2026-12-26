@@ -10,7 +10,7 @@ struct StrokePreviewTests {
     private func stroke(_ tip: BrushTip, eraser: Bool = false) -> Stroke {
         var settings = BrushSettings(size: 10)
         settings.tip = tip
-        return Stroke(points: [StrokePoint(location: CGPoint(x: 5, y: 5))], settings: settings, isEraser: eraser)
+        return Stroke(points: [StrokePoint(location: CGPoint(x: 5, y: 5))], settings: settings, kind: eraser ? .erase : .paint)
     }
 
     @Test func strokesShowInTheOrderTheyWereDrawn() {

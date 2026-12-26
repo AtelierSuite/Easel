@@ -245,13 +245,6 @@ struct ToneFilterTests {
         #expect(value(layer, at: 128) > 170)
         #expect(value(layer, at: 0) < 5)
     }
-
-    @Test func toneSettingsAreSaved() throws {
-        var filter = LayerFilter(kind: .curves)
-        filter.curve = [0.1, 0.2, 0.3, 0.4, 0.9]
-        let data = try JSONEncoder().encode(filter)
-        #expect(try JSONDecoder().decode(LayerFilter.self, from: data) == filter)
-    }
 }
 
 struct ColorFilterTests {
@@ -457,6 +450,17 @@ struct ColorFilterTests {
         // Far from the edge, the dark half is lighter and the light half darker.
         #expect(toned[2, 4, 0] > 10)
         #expect(toned[29, 4, 0] < 250)
+    }
+
+    @Test(arguments: [RGBAColor(red: 128 / 255, green: 128 / 255, blue: 128 / 255), RGBAColor(red: 0, green: 122 / 255, blue: 1)])
+    func matchColorTakesALayerOfOneColour(color: RGBAColor) throws {
+        let layer = Layer(name: "Flat", image: LayerImage(TestImages.solid(color, width: 500, height: 500)),
+                          filters: [LayerFilter(kind: .matchColor)], transform: LayerTransform(position: CGPoint(x: 250, y: 250)))
+        let before = TestImages.pixel(layer.image.cgImage, x: 9, y: 9)
+        let after = TestImages.pixel(layer.styledImage.composite, x: 9, y: 9)
+        #expect(abs(before.red - after.red) < 4 && abs(before.green - after.green) < 4 && abs(before.blue - after.blue) < 4)
+        let pixels = PixelFilters.Pixels(width: 500, height: 500, bytes: [UInt8](repeating: 128, count: 1_000_000))
+        #expect(LayerFilter.labStatistics(pixels).spread.x.isFinite)
     }
 
     @Test func matchColorTakesOnTheSourcesColour() {

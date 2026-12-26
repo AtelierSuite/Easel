@@ -9,18 +9,6 @@ enum SelectionEdit: Identifiable, Hashable, Sendable {
     case stroke
 
     var id: Self { self }
-
-    var title: LocalizedStringKey {
-        switch self {
-        case .modify(let modification): return modification.label
-        case .refine: return "Select.RefineEdge"
-        case .stroke: return "Select.Stroke"
-        }
-    }
-
-    var fieldLabel: LocalizedStringKey {
-        self == .stroke ? "Select.Width" : "Select.Radius"
-    }
 }
 
 extension SelectionMode {
@@ -103,7 +91,7 @@ extension EditorState {
 }
 
 /// A selection worked out off the main thread, or nothing left selected.
-private struct PickedSelection: Sendable {
+struct PickedSelection: Sendable {
     var selection: Selection?
 }
 
@@ -138,10 +126,10 @@ private struct SelectionEditAlert: ViewModifier {
                 shown = edit
             }
             .alert(
-                shown?.title ?? "",
+                "Select.Stroke",
                 isPresented: Binding(get: { shown != nil }, set: { if !$0 { close() } })
             ) {
-                TextField(shown?.fieldLabel ?? "", text: $text)
+                TextField("Select.Width", text: $text)
                     .numberKeyboard(.decimal)
                 Button("Common.Cancel", role: .cancel) { close() }
                 Button("Common.OK") {
@@ -151,7 +139,7 @@ private struct SelectionEditAlert: ViewModifier {
                     close()
                 }
             } message: {
-                Text(shown?.fieldLabel ?? "")
+                Text("Select.Width")
             }
     }
 

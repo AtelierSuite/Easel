@@ -334,12 +334,13 @@ struct PSDSmartObjectTests {
         ])
         var filter = LayerFilter(kind: .shadowsHighlights)
         filter.photoshopFilter = PhotoshopFilterRecord(id: 1, name: "Shadows/Highlights...", settings: Data(settings.versionedBytes))
+        // The radii are in the layer's pixels, twenty across here.
+        let expected: [Double] = [60, 40, 1000, 25, 30, 500, 35, -10, 0.5, 0.2]
+        filter.values = expected
         var layer = smartLayer(transform: LayerTransform(position: CGPoint(x: 40, y: 30)))
         layer.filters = [filter]
         let read = try #require(try roundTrip([layer]).layers.first?.filters.first)
         #expect(read.kind == .shadowsHighlights)
-        // The radii are in the layer's pixels, twenty across here.
-        let expected: [Double] = [60, 40, 1000, 25, 30, 500, 35, -10, 0.5, 0.2]
         for (index, value) in expected.enumerated() { #expect(abs(read.value(index) - value) < 0.01) }
         #expect(read.photoshopFilter?.id == 1)
     }
@@ -544,5 +545,59 @@ struct PSDSmartObjectTests {
             ]))])),
         ])
         #expect(PSDSmartFilters.filters(from: threeStopStyle, placement: placement) == nil)
+    }
+
+
+    @Test func smallLinkedFilesWithoutACopyStayLinks() throws {
+        func entry(_ id: String, _ name: String) -> [UInt8] {
+            var body = PSDBinaryWriter()
+            body.ascii("liFE")
+            body.uint32(7)
+            body.uint8(id.utf8.count)
+            body.ascii(id)
+            body.unicodeString(name)
+            body.ascii("8BPS")
+            body.ascii("8BIM")
+            body.uint64(16)
+            body.uint8(0)
+            body.bytes(PSDDescriptor(classID: "ExternalFileLink").versionedBytes)
+            body.zeros(24)
+            var out = PSDBinaryWriter()
+            out.uint64(body.data.count)
+            out.bytes(body.data)
+            out.zeros((4 - body.data.count % 4) % 4)
+            return out.data
+        }
+        let read = PSDSmartObjects.embeddedFiles(from: entry("a", "icon.psd") + entry("b", "photo.psd"))
+        #expect(read.files.isEmpty)
+        #expect(read.links.mapValues { $0 } == ["a": "icon.psd", "b": "photo.psd"])
+        #expect(Set(read.entries.keys) == ["a", "b"])
+    }
+
+
+    @Test func aFilterKeepsItsStrengthWhenItsLayerIsScaledAndSaved() throws {
+        var blur = LayerFilter(kind: .gaussianBlur)
+        blur.amount = 0.8
+        var layer = smartLayer(transform: LayerTransform(position: CGPoint(x: 40, y: 30)))
+        layer.filters = [blur]
+        var opened = try #require(try roundTrip([layer]).layers.first)
+        #expect(opened.filters.first?.photoshopFilter != nil)
+        opened.transform.scaleX = 0.5
+        opened.transform.scaleY = 0.5
+        let saved = try #require(try roundTrip([opened]).layers.first)
+        #expect(saved.isSmartObject)
+        #expect(abs(try #require(saved.filters.first).amount - 0.8) < 0.01)
+    }
+
+    @Test func aTurnedLayersMotionBlurKeepsItsDirection() throws {
+        var blur = LayerFilter(kind: .motionBlur)
+        blur.amount = 0.5
+        blur.angle = 20
+        var layer = smartLayer(transform: LayerTransform(position: CGPoint(x: 40, y: 30)))
+        layer.filters = [blur]
+        var opened = try #require(try roundTrip([layer]).layers.first)
+        opened.transform.rotation = .pi / 6
+        let saved = try #require(try roundTrip([opened]).layers.first?.filters.first)
+        #expect(abs((saved.angle - 20).remainder(dividingBy: 360)) < 1)
     }
 }

@@ -29,18 +29,9 @@ private struct PSDBuilder {
 
     var width: Int
     var height: Int
-    var layers: [LayerSpec]
     /// 16 and 32 bits keep their layers in an `Lr16` or `Lr32` block.
     var depth = 8
-
-    private var data = Data()
-
-    init(width: Int, height: Int, depth: Int = 8, layers: [LayerSpec]) {
-        self.width = width
-        self.height = height
-        self.depth = depth
-        self.layers = layers
-    }
+    var layers: [LayerSpec]
 
     private static func u16(_ v: Int) -> [UInt8] { [UInt8(v >> 8 & 0xFF), UInt8(v & 0xFF)] }
     private static func u32(_ v: Int) -> [UInt8] { [UInt8(v >> 24 & 0xFF), UInt8(v >> 16 & 0xFF), UInt8(v >> 8 & 0xFF), UInt8(v & 0xFF)] }
@@ -276,12 +267,11 @@ struct PSDReaderTests {
 
     @Test func colourFillsWithoutPixelsFillTheirShape() throws {
         // A colour fill, red, with no pixels kept.
-        var fill: [UInt8] = []
         var writer = PSDBinaryWriter()
         PSDDescriptor(classID: "null", items: [("Clr ", .descriptor(PSDDescriptor(classID: "RGBC", items: [
             ("Rd  ", .double(255)), ("Grn ", .double(0)), ("Bl  ", .double(0)),
         ])))]).write(to: &writer)
-        fill = Self.u32(16) + writer.data
+        let fill = Self.u32(16) + writer.data
         let data = PSDBuilder(width: 20, height: 10, layers: [
             .init(name: "Fill", rect: (0, 0, 0, 0), color: (0, 0, 0, 0),
                   blocks: [("SoCo", fill + (fill.count % 2 == 0 ? [] : [0])), ("vmsk", Self.leftHalfVectorMask())]),
@@ -353,8 +343,8 @@ struct PSDReaderTests {
         for offset in [52, 56] { data.replaceSubrange(offset..<(offset + 4), with: [0x40, 0, 0, 0]) }
         let composition = try PSDReader.composition(from: Data(data))
         #expect(composition.layers.allSatisfy { $0.image.size.width <= 4 })
-        #expect(!PSDReader.fitsBitmap(width: Bitmap.maximumDimension + 1, height: 1))
-        #expect(!PSDReader.fitsBitmap(width: 0, height: 1))
+        #expect(!Bitmap.fits(width: Bitmap.maximumDimension + 1, height: 1))
+        #expect(!Bitmap.fits(width: 0, height: 1))
 
         let wide = PSDBuilder(width: Bitmap.maximumDimension + 1, height: 1, layers: [
             .init(name: "Dot", rect: (0, 0, 1, 1), color: (255, 0, 0, 255)),
@@ -398,20 +388,29 @@ struct PSDReaderTests {
         #expect(writer.data == bytes)
     }
 
-    /// A `.psd` has to resolve to a type Easel both opens and saves.
-    @Test func psdFilesResolveToReadableTypes() throws {
-        let type = try #require(UTType(filenameExtension: "psd"))
-        #expect(type.identifier == "com.adobe.photoshop-image")
+    /// Photoshop's files have to resolve to types Easel both opens and saves.
+    @Test(arguments: [("psd", "com.adobe.photoshop-image"), ("psb", "com.adobe.photoshop-large-image")])
+    func photoshopFilesResolveToReadableTypes(_ name: String, _ identifier: String) throws {
+        let type = try #require(UTType(filenameExtension: name))
+        #expect(type.identifier == identifier)
         #expect(type.isDeclared)
         #expect(EaselDocument.readableContentTypes.contains { type.conforms(to: $0) })
         #expect(EaselDocument.writableContentTypes.contains { type.conforms(to: $0) })
     }
 
-    /// A `.psb` has to resolve to a type Easel both opens and saves.
-    @Test func psbFilesResolveToReadableTypes() throws {
-        let type = try #require(UTType(filenameExtension: "psb"))
-        #expect(type.identifier == "com.adobe.photoshop-large-image")
-        #expect(EaselDocument.readableContentTypes.contains { type.conforms(to: $0) })
-        #expect(EaselDocument.writableContentTypes.contains { type.conforms(to: $0) })
+    @Test func writtenFilesMarkTheirMergedTransparency() throws {
+        let size = CGSize(width: 4, height: 3)
+        let layer = Layer(name: "Red", image: LayerImage(TestImages.solid(RGBAColor(red: 1, green: 0, blue: 0), width: 2, height: 3)),
+                          transform: LayerTransform(position: CGPoint(x: 1, y: 1.5)))
+        let data = try PSDWriter.data(for: Composition(size: size, layers: [layer]))
+        var reader = BigEndianReader(bytes: [UInt8](data))
+        try reader.skip(26)
+        for _ in 0..<2 { try reader.skip(Int(try reader.uint32())) }
+        try reader.skip(8)
+        #expect(try reader.int16() == -1)
+        let read = try PSDReader.composition(from: data)
+        #expect(read.layers.map(\.name) == ["Red"])
+        #expect(read.channels.isEmpty)
+        #expect(read.writeBackLosses.isEmpty)
     }
 }

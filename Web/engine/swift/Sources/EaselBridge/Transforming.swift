@@ -88,7 +88,7 @@ enum Transforming {
             bent.setSmartObjectWarp(shape)
             let bounds = shape.bounds
             func bend(_ mask: LayerMask) -> CGImage {
-                guard layer.smartObject?.warp == nil else { return canvasMask(mask.image.cgImage, of: layer, in: bounds) }
+                guard layer.smartObject?.warp == nil else { return mask.canvasImage(of: layer, in: bounds) }
                 let local = shape.handles.map { CGPoint(x: $0.x - bounds.minX, y: $0.y - bounds.minY) }
                 return MeshWarp.renderMask(mask.image.cgImage, shape: WarpShape(points: local), size: bounds.size)
             }
@@ -107,18 +107,5 @@ enum Transforming {
         bent.vector = nil
         bent.transform = LayerTransform(position: CGPoint(x: size.width / 2, y: size.height / 2))
         composition[layer.id] = bent
-    }
-
-    private static func canvasMask(_ mask: CGImage, of layer: Layer, in rect: CGRect) -> CGImage {
-        let size = layer.image.size
-        let transform = layer.affineTransform
-        return Bitmap.render(size: rect.size) { context in
-            context.setFillColor(RGBAColor.white.cgColor)
-            context.fill(CGRect(origin: .zero, size: rect.size))
-            context.translateBy(x: -rect.minX, y: -rect.minY)
-            context.concatenate(transform)
-            context.clear(CGRect(origin: .zero, size: size))
-            Bitmap.draw(mask, in: CGRect(origin: .zero, size: size), context: context)
-        }
     }
 }

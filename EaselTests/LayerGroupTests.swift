@@ -150,8 +150,7 @@ struct LayerGroupTests {
         let red = RGBAColor(red: 1, green: 0, blue: 0)
         var hidden = layer("Hidden", red)
         hidden.isVisible = false
-        var adjustment = Composition(size: size, layers: []).adjustmentLayer(.invert)
-        adjustment.groupID = nil
+        let adjustment = Composition(size: size, layers: []).adjustmentLayer(.invert)
         let composition = Composition(size: size, layers: [
             layer("A", red), layer("In group", red, group: group.id),
             layer("B", red), hidden, layer("C", red),
@@ -319,7 +318,6 @@ struct GroupCommandTests {
     @Test func movingAGroupMovesItsLayers() throws {
         let state = editor()
         state.addEmptyLayer()
-        let top = try #require(state.activeLayerID)
         state.groupActiveLayer()
         let groupID = try #require(state.activeGroupID)
         state.moveLayer(state.composition.layers[0].id, toGroup: groupID)
@@ -329,7 +327,6 @@ struct GroupCommandTests {
         state.toolMoved(to: [StrokePoint(location: CGPoint(x: 4, y: 3))])
         state.toolEnded(isTap: false, at: CGPoint(x: 4, y: 3))
         #expect(state.composition.layers.allSatisfy { $0.transform.position == CGPoint(x: 8, y: 7) })
-        _ = top
     }
 
     @Test func movingUpAndDownStepsInAndOutOfGroups() throws {
@@ -364,6 +361,23 @@ struct GroupCommandTests {
         #expect(order() == [layers[2], layers[0], layers[1]])
         #expect(group(layers[1]) == nil)
         #expect(group(layers[0]) == groupID)
+    }
+
+    @Test func commandsOnASelectedGroupLeaveOtherLayersAlone() throws {
+        let state = editor()
+        let outside = state.composition.layers[0].id
+        state.addEmptyLayer()
+        state.groupActiveLayer()
+        let groupID = try #require(state.activeGroupID)
+        state.activeLayerID = outside
+        state.activeGroupID = groupID
+        let before = state.composition
+        state.duplicateActiveLayer()
+        state.mergeActiveLayerDown()
+        #expect(state.composition == before)
+        state.deleteActive()
+        #expect(state.composition.layers.map(\.id) == [outside])
+        #expect(state.composition.groups.isEmpty)
     }
 
     @Test func mergingAGroupLeavesOneLayer() async throws {

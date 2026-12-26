@@ -36,7 +36,7 @@ export class TextHost {
       text: (pointer, length) => {
         if (!this.context) return -1;
         try {
-          const request = JSON.parse(decoder.decode(new Uint8Array(memory().buffer, pointer, length)));
+          const request = JSON.parse(decoder.decode(new Uint8Array(memory().buffer, pointer >>> 0, length)));
           this.result = this.answer(request);
           return this.result.length;
         } catch (error) {
@@ -45,7 +45,7 @@ export class TextHost {
         }
       },
       result: (pointer) => {
-        new Uint8Array(memory().buffer, pointer, this.result.length).set(this.result);
+        new Uint8Array(memory().buffer, pointer >>> 0, this.result.length).set(this.result);
       },
     };
   }
@@ -86,6 +86,7 @@ export class TextHost {
   measure(fragment, text) {
     const context = this.context;
     context.font = cssFont(fragment);
+    if ("letterSpacing" in context) context.letterSpacing = "0px"; // design-lint-allow (document content)
     const metrics = context.measureText(text);
     return {
       width: metrics.width + fragment.tracking * [...text].length,

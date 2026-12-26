@@ -90,8 +90,12 @@ package struct Composition: Equatable, Sendable {
 
     /// A name nobody has used yet: "Layer 3" after "Layer 2".
     package func nextLayerName(base: String = String(localized: "Layer.DefaultName.Layer")) -> String {
-        let names = Set(layers.map(\.name))
-        var number = layers.count + 1
+        Self.unusedName(base, among: layers.map(\.name))
+    }
+
+    /// `base` and the first number from the count on that no name has.
+    static func unusedName(_ base: String, among names: [String]) -> String {
+        var number = names.count + 1
         while names.contains("\(base) \(number)") { number += 1 }
         return "\(base) \(number)"
     }
@@ -211,6 +215,7 @@ package struct Composition: Equatable, Sendable {
         // Two vector layers that mix plainly stay one vector layer.
         if var lowerVector = lower.vector, let upperVector = upper.vector,
            upper.blendMode == .normal, upper.opacity == lower.opacity, upper.filters.isEmpty, upper.mask == nil,
+           lower.filters.isEmpty, lower.mask == nil, upper.fillOpacity == lower.fillOpacity,
            upper.effects.isEmpty, lower.effects.isEmpty, !upper.isClipped, !lower.isClipped {
             let toLower = upper.affineTransform.concatenating(lower.affineTransform.inverted())
             lowerVector.paths += upperVector.paths.map { path in
@@ -225,14 +230,16 @@ package struct Composition: Equatable, Sendable {
         }
         // Drawn on their own: the lower layer as the base, the upper clipped
         // to it only if it was clipped to it rather than to a layer below.
-        var base = lower.with(opacity: 1, blendMode: .normal)
-        base.isClipped = false
         var top = upper
         top.isClipped = upper.isClipped && !lower.isClipped
+        // Only a layer clipped to the lower one fades with it.
+        let bakesOpacity = !top.isClipped
+        var base = lower.with(opacity: bakesOpacity ? lower.opacity : 1, blendMode: .normal)
+        base.isClipped = false
         let merged = Composition(size: size, layers: [base, top]).mergedImage()
         var result = Layer(name: lower.name, image: merged, canvasSize: size)
         result.id = lower.id
-        result.opacity = lower.opacity
+        result.opacity = bakesOpacity ? 1 : lower.opacity
         result.blendMode = lower.blendMode
         result.groupID = lower.groupID
         result.isClipped = lower.isClipped
@@ -316,6 +323,13 @@ package struct Composition: Equatable, Sendable {
         for index in groups.indices {
             if let mask = groups[index].mask { groups[index].mask?.transform = moved(mask.transform) }
         }
+        for index in layerComps.indices {
+            layerComps[index].states = layerComps[index].states.mapValues { state in
+                var state = state
+                state.transform = moved(state.transform)
+                return state
+            }
+        }
     }
 
     /// What becomes of the picture when the canvas changes size.
@@ -372,6 +386,17 @@ package struct Composition: Equatable, Sendable {
             groups[index].mask?.transform.scaleY *= scaleY
         }
         for index in layers.indices {
+            let oldImageSize = layers[index].image.size, oldTransform = layers[index].transform
+            defer {
+                let layer = layers[index]
+                for comp in layerComps.indices {
+                    guard var state = layerComps[comp].states[layer.id] else { continue }
+                    if oldTransform.scaleX != 0 { state.transform.scaleX *= layer.transform.scaleX / oldTransform.scaleX }
+                    if oldTransform.scaleY != 0 { state.transform.scaleY *= layer.transform.scaleY / oldTransform.scaleY }
+                    if state.imageSize == oldImageSize { state.imageSize = layer.image.size }
+                    layerComps[comp].states[layer.id] = state
+                }
+            }
             layers[index].transform.scaleX *= scaleX
             layers[index].transform.scaleY *= scaleY
             if let vector = layers[index].vector {
@@ -528,6 +553,7 @@ package struct Composition: Equatable, Sendable {
                 && layer.mask?.isEnabled == layer.pixelmator?.standIn?.isMaskEnabled
             var flat = layer.aligned(in: oldSize)
             flat.image = corrected(flat.image)
+            flat.smartObject = nil
             if let mask = flat.mask { flat.mask?.image = corrected(mask.image, mask: true) }
             if let mask = flat.filterMask { flat.filterMask?.image = corrected(mask.image, mask: true) }
             flat.transform = LayerTransform(position: CGPoint(x: newSize.width / 2, y: newSize.height / 2))
@@ -567,7 +593,7 @@ package struct Composition: Equatable, Sendable {
                 channels[index].samples = Data(count: Int(newSize.width * newSize.height))
             }
         }
-        slices = slices.compactMap { region in
+        func movedRegion(_ region: Artboard) -> Artboard? {
             let mask = Selection(shape: .rectangle(region.rect)).mask(canvasSize: oldSize)
             guard let mask, let pixels = Bitmap.pixels(of: flattened(mask.image(inverted: false))) else { return nil }
             let bytes = stride(from: 0, to: pixels.bytes.count, by: 4).map { pixels.bytes[$0] }
@@ -575,6 +601,18 @@ package struct Composition: Equatable, Sendable {
             var moved = region
             moved.rect = area.bounds
             return moved
+        }
+        artboards = artboards.compactMap(movedRegion)
+        slices = slices.compactMap(movedRegion)
+        // Every layer is plain pixels in one place now, whatever a comp had.
+        let flatPlace = LayerTransform(position: CGPoint(x: newSize.width / 2, y: newSize.height / 2))
+        for index in layerComps.indices {
+            layerComps[index].states = layerComps[index].states.mapValues { state in
+                var state = state
+                state.transform = flatPlace
+                state.imageSize = newSize
+                return state
+            }
         }
         size = newSize
         guides = []
@@ -669,6 +707,7 @@ extension Layer {
         placed.effects = []
         placed.mask = nil
         placed.opacity = 1
+        placed.fillOpacity = 1
         placed.blendMode = .normal
         placed.isVisible = true
         var result = self

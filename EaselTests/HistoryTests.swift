@@ -82,11 +82,11 @@ struct HistoryTests {
         state.attach(to: target) { published = $0 }
         state.edited = { history.record(from: $0, to: $1) }
         history.attach(to: nil, read: { state.read() }, write: { state.write($0) }, restored: { state.showRestored($0) })
-        state.actionSelectionChanged = { before, after in
-            history.recordSelection(from: before, to: after) { state.selection = $0 }
-        }
         state.selectAll()
         let original = state.selection
+        state.selectionEdited = { before, after in
+            history.recordSelection(from: before, to: after) { state.restoreSelection($0) }
+        }
         state.playAction(on: target.layers[0].id, batch: false)
         let expected = Selection(shape: .ellipse(CGRect(x: 2, y: 6, width: 10, height: 12)), isInverted: true)
         #expect(state.selection == expected)
@@ -341,5 +341,24 @@ struct HostEchoTests {
         reverted.layers[0].name = "Reverted"
         state.sync(reverted)
         #expect(state.composition.layers[0].name == "Reverted")
+    }
+}
+
+@Suite("Group mask history")
+struct GroupMaskHistoryTests {
+    @Test func maskStrokesAreStepsOfTheirOwn() {
+        var before = Composition.blank(size: CGSize(width: 8, height: 8))
+        before.groups = [LayerGroup(name: "Folder")]
+        before.layers[0].groupID = before.groups[0].id
+        func scope(_ change: (inout LayerGroup) -> Void) -> EditScope {
+            var after = before
+            change(&after.groups[0])
+            return EditScope(from: before, to: after)
+        }
+        #expect(!scope { $0.mask = .revealingAll(canvasSize: CGSize(width: 8, height: 8)) }.coalesces)
+        #expect(!scope { $0.blendMode = .multiply }.coalesces)
+        #expect(!scope { $0.isLocked = true }.coalesces)
+        #expect(scope { $0.name = "Renamed" }.coalesces)
+        #expect(scope { $0.opacity = 0.5 }.coalesces)
     }
 }

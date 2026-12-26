@@ -21,8 +21,6 @@ public class CGPath: @unchecked Sendable {
 
     public var isEmpty: Bool { elements.isEmpty }
 
-    public var currentPoint: CGPoint { current ?? .zero }
-
     /// The smallest rectangle holding every point, control points included.
     public var boundingBox: CGRect {
         var points: [CGPoint] = []
@@ -45,21 +43,6 @@ public class CGPath: @unchecked Sendable {
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
-    public func copy() -> CGPath {
-        let path = CGPath()
-        path.elements = elements
-        path.current = current
-        path.subpathStart = subpathStart
-        return path
-    }
-
-    public func mutableCopy() -> CGMutablePath {
-        let path = CGMutablePath()
-        path.elements = elements
-        path.current = current
-        path.subpathStart = subpathStart
-        return path
-    }
 }
 
 public final class CGMutablePath: CGPath, @unchecked Sendable {
@@ -117,10 +100,6 @@ public final class CGMutablePath: CGPath, @unchecked Sendable {
             CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY),
         ], transform: transform)
         closeSubpath()
-    }
-
-    public func addRects(_ rects: [CGRect], transform: CGAffineTransform = .identity) {
-        for rect in rects { addRect(rect, transform: transform) }
     }
 
     public func addEllipse(in rect: CGRect, transform: CGAffineTransform = .identity) {

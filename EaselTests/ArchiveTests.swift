@@ -122,8 +122,9 @@ struct ArchiveTests {
         var decoder = DNGLosslessJPEG(Array(data[start...]))
         let samples = try decoder.decode(count: 16, depth: 12, legacy: false)
         #expect(samples == [0, 1, 2, 3, 4095, 4094, 3000, 127, 511, 255, 88, 16, 1000, 2120, 333, 1500])
-        let dropped = await ImageImport.loadLayers([DroppedImage(data: data, raw: true)])
-        #expect(dropped.first?.image.rawSource?.data == data)
+        let dropped = await ImageImport.loadLayers([DroppedImage(data: data, raw: true), DroppedImage(data: Data([1, 2, 3]), raw: false)])
+        #expect(dropped.images.first?.image.rawSource?.data == data)
+        #expect(dropped.images.count == 1 && dropped.failed)
         let picture = try BayerDNG.develop(.init(data: data))
         let layer = Layer(name: "DNG", image: picture, canvasSize: picture.size)
         let archive = try CompositionArchive.zipped(Composition(size: picture.size, layers: [layer]))
@@ -458,6 +459,17 @@ struct PhotoEditCleanupTests {
         #expect(PhotoEditPayload.isAvailable(data))
         PhotoEditPayload.discard(data)
         #expect(!PhotoEditPayload.isAvailable(data))
+    }
+
+    @Test func aReplacedCopyStaysUntilTheNewOneIsOpened() throws {
+        let archive = Data(repeating: 9, count: PhotoEditPayload.inlineLimit + 10)
+        let old = try PhotoEditPayload.encode(archive), new = try PhotoEditPayload.encode(archive)
+        defer { PhotoEditPayload.discard(new) }
+        PhotoEditPayload.discard(old, onceSaved: new)
+        #expect(PhotoEditPayload.decode(old) == archive)
+        PhotoEditPayload.finishDiscarding(replacedBy: new)
+        #expect(!PhotoEditPayload.isAvailable(old))
+        #expect(PhotoEditPayload.decode(new) == archive)
     }
     #endif
 

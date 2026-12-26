@@ -182,11 +182,7 @@ enum Vectors {
         if request.keys.contains("gradient") {
             if let kind = (request["gradient"] as? String).flatMap(PaintGradient.Kind.init(rawValue:)) {
                 if path.fillGradient == nil {
-                    let flat = request["stops"] as? [Double] ?? []
-                    let stops = stride(from: 0, to: max(0, flat.count - 4), by: 5).map {
-                        PaintGradient.Stop(location: flat[$0], color: RGBAColor(red: flat[$0 + 1], green: flat[$0 + 2], blue: flat[$0 + 3], alpha: flat[$0 + 4]))
-                    }
-                    path.fillGradient = stops.count >= 2 ? PaintGradient(kind: kind, stops: stops) : .fading(path.fill ?? color, kind: kind)
+                    path.fillGradient = .fading(path.fill ?? color, kind: kind)
                     path.fillPattern = nil
                     if path.fill == nil { path.fill = color }
                 }
@@ -292,6 +288,13 @@ enum Vectors {
         var path = base ?? VectorPath(nodes: nodes, isClosed: false, strokeWidth: 8)
         // Through canvas pixels and back the numbers drift a little; untouched points stay as they were.
         if !same(path.nodes, nodes) {
+            // Moved whole, its holes go along.
+            if let old = path.nodes.first?.point, let new = nodes.first?.point {
+                let shift = CGAffineTransform(translationX: new.x - old.x, y: new.y - old.y)
+                if same(path.nodes.map { $0.mapped(shift) }, nodes, within: 0.001) {
+                    path.extraContours = path.extraContours?.map { $0.map { $0.mapped(shift) } }
+                }
+            }
             path.liveShape = nil
             path.nodes = nodes
         }
@@ -302,10 +305,10 @@ enum Vectors {
         return path
     }
 
-    private static func same(_ a: [VectorNode], _ b: [VectorNode]) -> Bool {
+    private static func same(_ a: [VectorNode], _ b: [VectorNode], within tolerance: Double = 1e-6) -> Bool {
         func near(_ p: CGPoint?, _ q: CGPoint?) -> Bool {
             guard let p, let q else { return p == nil && q == nil }
-            return abs(p.x - q.x) < 1e-6 && abs(p.y - q.y) < 1e-6
+            return abs(p.x - q.x) < tolerance && abs(p.y - q.y) < tolerance
         }
         return a.count == b.count && zip(a, b).allSatisfy { m, n in
             near(m.point, n.point) && near(m.controlIn, n.controlIn) && near(m.controlOut, n.controlOut) && m.isSmooth == n.isSmooth

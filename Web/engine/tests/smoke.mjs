@@ -44,6 +44,17 @@ function near(actual, expected, tolerance = 2) {
   assert.ok(actual.every((v, i) => Math.abs(v - expected[i]) <= tolerance), `${actual} is not ${expected}`);
 }
 
+/** The start of a one-pixel 16-bit Photoshop file with an ICC profile; `mode` is also its channel count. */
+function profiledHeader(mode, profile) {
+  const header = Buffer.alloc(46);
+  header.write("8BPS");
+  for (const [offset, value] of [[4, 1], [12, mode], [16, 1], [20, 1], [22, 16], [24, mode], [38, 1039]]) header.writeUInt16BE(value, offset);
+  header.writeUInt32BE(12 + profile.length, 30);
+  header.write("8BIM", 34);
+  header.writeUInt32BE(profile.length, 42);
+  return header;
+}
+
 /** A picture's bytes as the page hands over what it decoded itself. */
 function rawPixels(width, height, fill) {
   const bytes = new Uint8Array(17 + width * height * 4);
@@ -357,6 +368,51 @@ await test("the pen draws a path, and its points move and go", () => {
   near([paths[0].nodes[0].x, paths[0].nodes[0].y], [5, 5], 0.01);
   r = call({ op: "vector", doc, layer, action: "set", paths: [] }).response;
   assert.equal(r.rows.length, 1);
+});
+
+await test("undoing a canvas flip puts the selection back", () => {
+  const { doc, rows } = call({ op: "new", width: 40, height: 20, fill: [1, 1, 1, 1] }).response;
+  call({ op: "select", doc, shape: "rectangle", rect: [0, 0, 10, 20] });
+  const shown = () => {
+    call({ op: "withSelection", action: "fill", doc, layer: rows[0].id, color: [1, 0, 0, 1] });
+    const { payload } = call({ op: "render", doc });
+    call({ op: "undo", doc });
+    return [5, 35].map((x) => pixel(payload, 40, x, 10)[1]);
+  };
+  assert.deepEqual(shown(), [0, 255]);
+  const before = call({ op: "describe", doc }).response.selection;
+  const flipped = call({ op: "turnCanvas", doc, horizontal: true }).response.selection;
+  assert.notEqual(flipped, before);
+  assert.equal(call({ op: "undo", doc }).response.selection, before);
+  assert.deepEqual(shown(), [0, 255]);
+});
+
+await test("a compound path moved whole takes its hole along", () => {
+  const { doc } = call({ op: "new", width: 60, height: 40, fill: [1, 1, 1, 1] }).response;
+  const square = (x, y, s) => [[x, y], [x + s, y], [x + s, y + s], [x, y + s]].map(([x, y]) => ({ x, y, in: null, out: null, smooth: false }));
+  const both = [square(2, 5, 30), square(12, 15, 10)].map((nodes) => ({ nodes, closed: true, fill: [0, 0, 1, 1], stroke: null, strokeWidth: 1 }));
+  const layer = call({ op: "vector", doc, action: "add", paths: both }).response.added;
+  call({ op: "vector", doc, layer, action: "combine", operation: "subtract" });
+  const paths = call({ op: "paths", doc, layer }).response.paths;
+  assert.equal(paths.length, 1);
+  for (const node of paths[0].nodes) node.x += 20;
+  call({ op: "vector", doc, layer, action: "set", paths });
+  const { payload } = call({ op: "render", doc });
+  near(pixel(payload, 60, 37, 20), [255, 255, 255, 255]);
+  near(pixel(payload, 60, 25, 20), [0, 0, 255, 255]);
+  near(pixel(payload, 60, 48, 20), [0, 0, 255, 255]);
+  call({ op: "close", doc });
+});
+
+await test("damaged pictures are refused and the engine goes on", () => {
+  const first = 8 + 8 + 13 + 4;
+  for (const [at, value] of [[first, 0xffffffff], [first, 0x7ffffff8], [16, 0xffffffff], [20, 0x80000000]]) {
+    const damaged = png.slice();
+    new DataView(damaged.buffer).setUint32(at, value);
+    assert.equal(engine.call({ op: "open", name: "damaged.png" }, damaged).response.ok, false);
+  }
+  const { response } = call({ op: "open", name: "whole.png" }, png);
+  call({ op: "close", doc: response.doc });
 });
 
 await test("paths take gradients, patterns, stroke styles and text, grow, outline and build", () => {
@@ -1436,12 +1492,7 @@ await test("CMYK profile preserves ink samples and separates inserted RGB pixels
   profile.write("B2A0", 144);
   profile.writeUInt32BE(156 + forward.length, 148);
   profile.writeUInt32BE(reverse.length, 152);
-  const header = Buffer.alloc(46);
-  header.write("8BPS");
-  for (const [offset, value] of [[4, 1], [12, 4], [16, 1], [20, 1], [22, 16], [24, 4], [38, 1039]]) header.writeUInt16BE(value, offset);
-  header.writeUInt32BE(12 + profile.length, 30);
-  header.write("8BIM", 34);
-  header.writeUInt32BE(profile.length, 42);
+  const header = profiledHeader(4, profile);
   const planes = Buffer.from([32, 3, 140, 1, 80, 2, 128, 1]);
   const input = Buffer.concat([header, profile, Buffer.alloc(6), planes]);
   const { doc, rows } = call({ op: "open", name: "press.psd" }, input).response;
@@ -1481,12 +1532,7 @@ await test("RGB matrix profiles convert preview and inserted pixels in opposite 
     profile.write("XYZ ", xyz);
     columns[i].forEach((v, j) => profile.writeInt32BE(Math.round(v * 65536), xyz + 8 + 4 * j));
   }
-  const header = Buffer.alloc(46);
-  header.write("8BPS");
-  for (const [offset, value] of [[4, 1], [12, 3], [16, 1], [20, 1], [22, 16], [24, 3], [38, 1039]]) header.writeUInt16BE(value, offset);
-  header.writeUInt32BE(12 + profile.length, 30);
-  header.write("8BIM", 34);
-  header.writeUInt32BE(profile.length, 42);
+  const header = profiledHeader(3, profile);
   const planes = Buffer.from([160, 3, 100, 1, 80, 2]);
   const input = Buffer.concat([header, profile, Buffer.alloc(6), planes]);
   const { doc, rows } = call({ op: "open", name: "linear.psd" }, input).response;
@@ -1534,12 +1580,7 @@ await test("grayscale ICC curves affect the preview without rewriting samples or
     profile.writeUInt32BE(8 + parameters.length, 140);
     profile.write(kind, 144);
     profile.set(parameters, 152);
-    const header = Buffer.alloc(46);
-    header.write("8BPS");
-    for (const [offset, value] of [[4, 1], [12, 1], [16, 1], [20, 1], [22, 16], [24, 1], [38, 1039]]) header.writeUInt16BE(value, offset);
-    header.writeUInt32BE(12 + profile.length, 30);
-    header.write("8BIM", 34);
-    header.writeUInt32BE(profile.length, 42);
+    const header = profiledHeader(1, profile);
     const input = Buffer.concat([header, profile, Buffer.alloc(6), Buffer.from([64, 3])]);
     const { doc, rows } = call({ op: "open", name: "tone.psd" }, input).response;
     near(pixel(call({ op: "render", doc }).payload, 1, 0, 0), [expected, expected, expected, 255]);

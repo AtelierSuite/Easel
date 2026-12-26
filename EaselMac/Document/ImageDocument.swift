@@ -111,13 +111,6 @@ final class ImageDocument: NSDocument {
         fileContents = fileWrapper
     }
 
-    override func fileWrapper(ofType typeName: String) throws -> FileWrapper {
-        guard let contentType = UTType(typeName) else { throw CocoaError(.fileWriteUnknown) }
-        let written = try EaselDocument(composition: composition).written(as: contentType, existing: fileContents)
-        fileContents = written
-        return written
-    }
-
     nonisolated override func write(
         to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
         originalContentsURL absoluteOriginalContentsURL: URL?
@@ -235,5 +228,17 @@ private final class SaveCompletion: NSObject {
     @objc func document(_ document: NSDocument, didSave: Bool, contextInfo: UnsafeMutableRawPointer?) {
         completion(didSave)
         keepAlive = nil
+    }
+}
+
+extension ImageDocument {
+    /// What pictures made from the document are named after. The display
+    /// name ends in the extension when Finder shows extensions.
+    var exportName: String { withoutExtension(displayName) }
+
+    func withoutExtension(_ name: String) -> String {
+        guard let pathExtension = fileURL?.pathExtension, !pathExtension.isEmpty,
+              name.hasSuffix(".\(pathExtension)") else { return name }
+        return String(name.dropLast(pathExtension.count + 1))
     }
 }

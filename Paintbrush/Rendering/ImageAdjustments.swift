@@ -97,11 +97,6 @@ package struct Adjustments: Equatable, Sendable {
         self.balance = balance
     }
 
-    /// The white balance that turns `color` grey.
-    package static func neutralBalance(for color: RGBAColor) -> WhiteBalance {
-        WhiteBalance(neutralizing: color)
-    }
-
     package enum Key: String, CaseIterable, Identifiable, Sendable {
         case exposure, brightness, contrast, highlights, shadows
         case saturation, vibrance, temperature, tint, hue

@@ -47,6 +47,30 @@ enum PhotoEditPayload {
         guard let data, case .file(let name) = try? PropertyListDecoder().decode(Stored.self, from: data),
               let url = folder?.appending(path: name) else { return }
         try? FileManager.default.removeItem(at: url)
+        try? FileManager.default.removeItem(at: replacedNote(for: url))
+    }
+
+    /// Notes that `old` can go once `new` is seen to have been saved.
+    /// Photos never tells its extension whether an edit was, so the old
+    /// copy stays until the photo is next opened with the new one.
+    static func discard(_ old: Data?, onceSaved new: Data) {
+        guard let old, let folder,
+              case .file(let oldName) = try? PropertyListDecoder().decode(Stored.self, from: old),
+              case .file(let newName) = try? PropertyListDecoder().decode(Stored.self, from: new) else { return }
+        try? Data(oldName.utf8).write(to: replacedNote(for: folder.appending(path: newName)), options: .atomic)
+    }
+
+    /// Deletes the copy that `data`, now known to be saved, replaced.
+    static func finishDiscarding(replacedBy data: Data) {
+        guard let folder, case .file(let name) = try? PropertyListDecoder().decode(Stored.self, from: data) else { return }
+        let note = replacedNote(for: folder.appending(path: name))
+        guard let old = try? String(contentsOf: note, encoding: .utf8) else { return }
+        try? FileManager.default.removeItem(at: folder.appending(path: old))
+        try? FileManager.default.removeItem(at: note)
+    }
+
+    private static func replacedNote(for url: URL) -> URL {
+        url.appendingPathExtension("replaces")
     }
 
     /// Whether `decode` would find the composition, without reading it.

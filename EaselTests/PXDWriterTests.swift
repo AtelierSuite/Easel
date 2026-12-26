@@ -47,7 +47,6 @@ struct PXDWriterTests {
             .map { ($0.identifier, $0.parent, $0.index, $0.type) }
     }
 
-    /// One row's settings.
     private func info(_ wrapper: FileWrapper, _ identifier: String) throws -> [String: [UInt8]] {
         let metadata = try #require(try entries(wrapper)["metadata.info"]?.contents())
         let database = try PXDFormat.Database(data: metadata)
@@ -546,9 +545,9 @@ struct PXDWriterTests {
         #expect(abs(a.alpha - b.alpha) < 20 && abs(a.red - b.red) < 20 && abs(a.blue - b.blue) < 20)
     }
 
-    /// A group's mask is kept as it was when the group is written back.
-    @Test func groupMasksAreKept() throws {
-        let original = try PXDBuilder(canvas: (4, 4), layers: [
+    /// A red layer in a group masked to its left half.
+    private func maskedGroupDocument() throws -> FileWrapper {
+        try PXDBuilder(canvas: (4, 4), layers: [
             .init(identifier: "GROUP", index: 0, type: 4, name: "Group", position: CGPoint(x: 2, y: 2),
                   size: CGSize(width: 4, height: 4), blend: "pass"),
             .init(identifier: "RED", parent: "GROUP", index: 0, type: 1, name: "Red", position: CGPoint(x: 2, y: 2),
@@ -557,6 +556,10 @@ struct PXDWriterTests {
                   position: CGPoint(x: 1, y: 2), size: CGSize(width: 2, height: 4), isMask: true, maskBackground: 0,
                   pixels: .grey([UInt8](repeating: 255, count: 8), width: 2, height: 4)),
         ], zipped: true).build()
+    }
+
+    @Test func groupMasksAreKept() throws {
+        let original = try maskedGroupDocument()
         var composition = try PXDReader.composition(from: original)
         composition.groups[0].name = "Renamed"
         let written = try PXDWriter.fileWrapper(for: composition, original: original)
@@ -567,15 +570,7 @@ struct PXDWriterTests {
     /// A group's mask changed in Easel is saved over the one it had; turned
     /// off, it stays; taken away, it goes.
     @Test func groupMasksAreWrittenBack() throws {
-        let original = try PXDBuilder(canvas: (4, 4), layers: [
-            .init(identifier: "GROUP", index: 0, type: 4, name: "Group", position: CGPoint(x: 2, y: 2),
-                  size: CGSize(width: 4, height: 4), blend: "pass"),
-            .init(identifier: "RED", parent: "GROUP", index: 0, type: 1, name: "Red", position: CGPoint(x: 2, y: 2),
-                  size: CGSize(width: 4, height: 4), pixels: red),
-            .init(identifier: "GROUPMASK", parent: "GROUP", index: PXDFormat.maskIndex, type: 1, name: "Mask",
-                  position: CGPoint(x: 1, y: 2), size: CGSize(width: 2, height: 4), isMask: true, maskBackground: 0,
-                  pixels: .grey([UInt8](repeating: 255, count: 8), width: 2, height: 4)),
-        ], zipped: true).build()
+        let original = try maskedGroupDocument()
         var composition = try PXDReader.composition(from: original)
         #expect(TestImages.isRed(CompositionRenderer.render(composition), x: 0, y: 1))
         // Shows the right half instead.
@@ -600,7 +595,6 @@ struct PXDWriterTests {
         #expect(try PXDReader.composition(from: removed).groups.first?.mask == nil)
     }
 
-    /// A group made and masked in Easel takes its mask with it.
     @Test func newGroupsKeepTheirMasks() throws {
         let original = try document()
         var composition = try PXDReader.composition(from: original)
@@ -707,7 +701,6 @@ struct PXDWriterTests {
         #expect(try rows(removed).count == 3)
     }
 
-    /// Sixteen-bit LZ4 layers are saved the way they came.
     @Test func sixteenBitLayersStaySixteenBit() throws {
         let pixel: [UInt8] = [0xFF, 0xFF, 0, 0, 0, 0, 0xFF, 0xFF]
         let deep = PXDPixels(bytes: Array(Array(repeating: pixel, count: 16).joined()), width: 4, height: 4, bits: 16, compression: 4)

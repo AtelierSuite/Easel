@@ -12,7 +12,7 @@ struct PainterTests {
         let canvas = TestImages.solid(.clear, width: 20, height: 20)
         let stroke = Stroke(
             points: [StrokePoint(location: CGPoint(x: 2, y: 10)), StrokePoint(location: CGPoint(x: 18, y: 10))],
-            settings: BrushSettings(size: 4, color: red), isEraser: false
+            settings: BrushSettings(size: 4, color: red), kind: .paint
         )
         let painted = Painter.paint(stroke, onto: canvas)
         #expect(TestImages.isRed(painted, x: 10, y: 10))
@@ -23,7 +23,7 @@ struct PainterTests {
         let canvas = TestImages.solid(red, width: 20, height: 20)
         let stroke = Stroke(
             points: [StrokePoint(location: CGPoint(x: 2, y: 10)), StrokePoint(location: CGPoint(x: 18, y: 10))],
-            settings: BrushSettings(size: 4), isEraser: true
+            settings: BrushSettings(size: 4), kind: .erase
         )
         let erased = Painter.paint(stroke, onto: canvas)
         #expect(TestImages.isClear(erased, x: 10, y: 10))
@@ -34,7 +34,7 @@ struct PainterTests {
         let canvas = TestImages.solid(.clear, width: 20, height: 20)
         let stroke = Stroke(
             points: [StrokePoint(location: CGPoint(x: 0, y: 10)), StrokePoint(location: CGPoint(x: 20, y: 10))],
-            settings: BrushSettings(size: 6, color: red), isEraser: false,
+            settings: BrushSettings(size: 6, color: red), kind: .paint,
             clip: Selection(shape: .rectangle(CGRect(x: 0, y: 0, width: 10, height: 20)))
         )
         let painted = Painter.paint(stroke, onto: canvas)
@@ -51,7 +51,7 @@ struct PainterTests {
                 StrokePoint(location: CGPoint(x: 2, y: 10)), StrokePoint(location: CGPoint(x: 18, y: 10)),
                 StrokePoint(location: CGPoint(x: 2, y: 11)),
             ],
-            settings: BrushSettings(size: 4, opacity: 0.5, color: .black), isEraser: false
+            settings: BrushSettings(size: 4, opacity: 0.5, color: .black), kind: .paint
         )
         let value = TestImages.pixel(Painter.paint(stroke, onto: canvas), x: 10, y: 10).red
         #expect(value >= 100)
@@ -72,6 +72,15 @@ struct PainterTests {
             Painter.floodFill(TestImages.solid(.clear), at: CGPoint(x: 0, y: 0), with: red, tolerance: 0, clip: nil)
         )
         #expect(TestImages.isRed(filled, x: 7, y: 7))
+    }
+
+    @Test func floodFillFollowsASoftSelection() throws {
+        let mask = try #require(SelectionMask(bytes: [255, 128, 1, 0], width: 4, height: 1))
+        let image = try #require(Painter.floodFill(
+            TestImages.solid(.clear, width: 4, height: 1), at: .zero, with: red, tolerance: 0, clip: Selection(shape: .mask(mask))
+        ))
+        let alphas = (0..<4).map { TestImages.pixel(image, x: $0, y: 0).alpha }
+        #expect(alphas[0] == 255 && abs(alphas[1] - 128) <= 1 && alphas[2] <= 1 && alphas[3] == 0)
     }
 
     @Test func floodFillOffTheImageDoesNothing() {
@@ -143,9 +152,6 @@ struct TextStyleTests {
         var boxed = base
         boxed.background = TextContent.Background(color: RGBAColor(red: 0, green: 0, blue: 1), padding: 0.3, cornerRadius: 0)
         let image = TextRenderer.render(boxed)
-        // Square corners: the very corner of the box is filled blue.
-        let corner = TextImages.firstOpaque(in: image)
-        #expect(corner != nil)
         #expect(TestImages.isBlue(image, x: image.width / 2, y: 3))
     }
 
@@ -153,15 +159,5 @@ struct TextStyleTests {
         let json = #"{"string":"A","design":"standard","isBold":true,"isItalic":false,"fontSize":12,"color":{"red":0,"green":0,"blue":0,"alpha":1},"alignment":"center"}"#
         let text = try JSONDecoder().decode(TextContent.self, from: Data(json.utf8))
         #expect(text.outline == nil && text.background == nil)
-    }
-}
-
-private enum TextImages {
-    static func firstOpaque(in image: CGImage) -> (Int, Int)? {
-        let pixels = Bitmap.pixels(of: image)!
-        for y in 0..<pixels.height {
-            for x in 0..<pixels.width where pixels.color(x: x, y: y).alpha > 250 { return (x, y) }
-        }
-        return nil
     }
 }

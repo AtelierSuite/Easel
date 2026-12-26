@@ -37,3 +37,10 @@ enum TestImages {
         pixel(image, x: x, y: y).alpha == 0
     }
 }
+
+/// `image` through one filter.
+func filtered(_ image: CGImage, _ kind: LayerFilter.Kind, _ change: (inout LayerFilter) -> Void = { _ in }) -> CGImage {
+    var filter = LayerFilter(kind: kind)
+    change(&filter)
+    return ImageProcessing.apply({ filter.apply(to: $0) }, to: image)
+}

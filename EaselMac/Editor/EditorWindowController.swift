@@ -24,7 +24,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         }
         self.session = session
         let editor = EditorViewController(session: session) { [weak document] in
-            document?.displayName ?? String(localized: "Export.DefaultName")
+            document?.exportName ?? String(localized: "Export.DefaultName")
         }
         self.editor = editor
 
@@ -38,9 +38,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         // The editor's views would size the window to their smallest.
         window.setContentSize(NSSize(width: 1280, height: 820))
         window.center()
-        window.titlebarSeparatorStyle = .automatic
         window.toolbarStyle = .unified
-        window.tabbingMode = .automatic
         super.init(window: window)
         window.delegate = self
 
@@ -92,9 +90,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
     /// The document's name without its extension, which the title bar's
     /// icon already stands for.
     override func windowTitle(forDocumentDisplayName displayName: String) -> String {
-        guard let pathExtension = imageDocument?.fileURL?.pathExtension, !pathExtension.isEmpty,
-              displayName.hasSuffix(".\(pathExtension)") else { return displayName }
-        return String(displayName.dropLast(pathExtension.count + 1))
+        imageDocument?.withoutExtension(displayName) ?? displayName
     }
 
     /// Undo and Redo in the toolbar follow the window that is in front.
@@ -171,7 +167,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         guard CompositionExport.Format.allCases.indices.contains(sender.tag), let window else { return }
         let format = CompositionExport.Format.allCases[sender.tag]
         let export = CompositionExport(
-            composition: session.state.composition, name: imageDocument?.displayName ?? "", format: format
+            composition: session.state.composition, name: imageDocument?.exportName ?? "", format: format
         )
         let panel = NSSavePanel()
         panel.allowedContentTypes = [format.contentType]
@@ -287,7 +283,7 @@ extension EditorWindowController: NSToolbarDelegate {
             item.toolTip = item.label
             item.view = PictureDragButton(
                 composition: { [weak self] in self?.session.state.composition ?? .blank() },
-                name: { [weak self] in self?.imageDocument?.displayName ?? "" }
+                name: { [weak self] in self?.imageDocument?.exportName ?? "" }
             )
             return item
         case .export:
@@ -328,19 +324,14 @@ extension EditorWindowController: NSSharingServicePickerToolbarItemDelegate {
     /// written once a service is picked.
     func items(for pickerToolbarItem: NSSharingServicePickerToolbarItem) -> [Any] {
         let export = CompositionExport(
-            composition: session.state.composition, name: imageDocument?.displayName ?? "", format: .png
+            composition: session.state.composition, name: imageDocument?.exportName ?? "", format: .png
         )
         let provider = NSItemProvider()
         provider.suggestedName = export.sanitizedName
         // Run off the main thread, when a service asks for the file.
         provider.registerFileRepresentation(for: .png, visibility: .all) { completion in
-            let folder = FileManager.default.temporaryDirectory
-                .appending(path: "Share-\(UUID().uuidString)", directoryHint: .isDirectory)
-            let url = folder.appending(path: "\(export.sanitizedName).png")
             do {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                try export.write(to: url)
-                completion(url, false, nil)
+                completion(try export.write(), false, nil)
             } catch {
                 completion(nil, false, error)
             }

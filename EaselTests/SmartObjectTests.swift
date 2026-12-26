@@ -99,4 +99,36 @@ struct SmartObjectTests {
         #expect(state.composition.layers[0].smartObject?.contents.layers.count == 2)
         #expect(state.composition.groups.isEmpty)
     }
+
+    @Test func aPerspectiveCropLetsGoOfTheContents() {
+        var composition = picture()
+        composition.convertToSmartObject(composition.layers.map(\.id))
+        let size = composition.size
+        composition.perspectiveCrop(to: [
+            CGPoint(x: 0, y: 0), CGPoint(x: size.width / 2, y: 0),
+            CGPoint(x: size.width / 2, y: size.height), CGPoint(x: 0, y: size.height),
+        ])
+        #expect(composition.layers[0].smartObject == nil)
+        #expect(composition.layers[0].image.size == composition.size)
+    }
+
+    @Test func aGroupsSettingsStayWithItsSmartObject() throws {
+        var composition = picture()
+        let outer = LayerGroup(name: "Outer", isVisible: false, opacity: 0.5, blendMode: .multiply)
+        let inner = LayerGroup(name: "Inner", parentID: outer.id, opacity: 0.25)
+        composition.groups = [outer, inner]
+        composition.groups[0].mask = .hidingAll(canvasSize: composition.size)
+        composition.layers[0].groupID = outer.id
+        composition.layers[1].groupID = inner.id
+        composition.convertToSmartObject(composition.layers.map(\.id), replacingGroup: outer.id)
+        let layer = composition.layers[0]
+        #expect(layer.opacity == 0.5 && layer.blendMode == .multiply && !layer.isVisible)
+        #expect(TestImages.isClear(try #require(layer.mask).image.cgImage, x: 1, y: 1))
+        let contents = try #require(layer.smartObject?.contents)
+        #expect(contents.groups.map(\.name) == ["Inner"] && contents.groups[0].opacity == 0.25)
+        #expect(contents.groups[0].parentID == nil)
+        #expect(contents.layers.map(\.groupID) == [nil, inner.id])
+        let read = try CompositionArchive.composition(from: CompositionArchive.fileWrapper(for: composition))
+        #expect(read.layers[0].smartObject?.contents.groups.map(\.name) == ["Inner"])
+    }
 }

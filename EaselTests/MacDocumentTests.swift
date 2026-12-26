@@ -22,7 +22,7 @@ struct MacDocumentTests {
         let original = sampleComposition()
         document.composition = original
 
-        let wrapper = try document.fileWrapper(ofType: UTType.easelImage.identifier)
+        let wrapper = try EaselDocument(composition: original).written(as: .easelImage, existing: nil)
         #expect(wrapper.isDirectory)
 
         let reopened = ImageDocument()
@@ -32,11 +32,19 @@ struct MacDocumentTests {
         #expect(reopened.composition.layers[1].opacity == 0.75)
     }
 
+    @Test func exportsAreNamedWithoutTheExtension() {
+        let document = ImageDocument()
+        document.fileURL = URL(filePath: "/tmp/Photo.png")
+        #expect(document.withoutExtension("Photo.png") == "Photo")
+        #expect(document.withoutExtension("Photo") == "Photo")
+        #expect(document.exportName == "Photo")
+    }
+
     @Test func readsAndWritesPhotoshopDocuments() throws {
         let document = ImageDocument()
         document.composition = sampleComposition()
 
-        let wrapper = try document.fileWrapper(ofType: UTType.photoshopImage.identifier)
+        let wrapper = try EaselDocument(composition: document.composition).written(as: .photoshopImage, existing: nil)
         let reopened = ImageDocument()
         try reopened.read(from: wrapper, ofType: UTType.photoshopImage.identifier)
         #expect(reopened.composition.size == document.composition.size)

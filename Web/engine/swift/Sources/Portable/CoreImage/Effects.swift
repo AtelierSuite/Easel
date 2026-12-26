@@ -117,24 +117,6 @@ enum Distortions {
         }
     }
 
-    static func pixellate(_ input: CIImage, scale: Double, center: CGPoint) -> CIImage {
-        let size = max(scale, 1)
-        let margin = Int(size) + 1
-        return CIImage(extent: input.extent) { rect in
-            let source = input.render(rect.insetBy(-margin))
-            let out = PixelBuffer(rect: rect)
-            for y in 0..<rect.height {
-                for x in 0..<rect.width {
-                    let px = Double(rect.x + x) + 0.5, py = Double(rect.y + y) + 0.5
-                    let cx = ((px - Double(center.x)) / size).rounded(.down) * size + size / 2 + Double(center.x)
-                    let cy = ((py - Double(center.y)) / size).rounded(.down) * size + size / 2 + Double(center.y)
-                    out.pixels[y * rect.width + x] = source.clampedAt(Int(cx), Int(cy))
-                }
-            }
-            return out
-        }
-    }
-
     /// The quadrilateral with these corners (top left, top right, bottom
     /// right, bottom left) stretched into an upright rectangle.
     static func perspectiveCorrection(_ input: CIImage, corners: [CGPoint]) -> CIImage {

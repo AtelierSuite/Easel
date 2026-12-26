@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Easel.Editor;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Storage.Pickers;
@@ -152,7 +151,13 @@ public sealed partial class MainWindow
         controls.Children.Add(selection);
         var font = new TextBox { Header = Loc.T("Text.Font"), PlaceholderText = text["fontName"]?.ToString() ?? Loc.T("Text.Font.System") };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(font, "CharacterFont");
-        font.TextChanged += (_, _) => { if (!loading) changes["fontName"] = font.Text; };
+        // Text boxes report a change only later, after `loading` is over.
+        var shownFont = "";
+        font.TextChanged += (_, _) =>
+        {
+            if (font.Text != shownFont) changes["fontName"] = font.Text;
+            else changes.Remove("fontName");
+        };
         controls.Children.Add(font);
         CheckBox Toggle(string key, string label)
         {
@@ -221,7 +226,7 @@ public sealed partial class MainWindow
                 r["start"]!.GetValue<int>() + r["length"]!.GetValue<int>() > start);
             loading = true;
             changes.Clear();
-            font.Text = run?["fontName"]?.ToString() ?? "";
+            font.Text = shownFont = run?["fontName"]?.ToString() ?? "";
             bold.IsChecked = run?["bold"]?.GetValue<bool>() ?? text["bold"]?.GetValue<bool>() ?? false;
             italic.IsChecked = run?["italic"]?.GetValue<bool>() ?? text["italic"]?.GetValue<bool>() ?? false;
             underline.IsChecked = run?["underline"]?.GetValue<bool>() ?? false;

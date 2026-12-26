@@ -137,7 +137,18 @@ struct TransformToolTests {
         #expect(state.transformDraft?.points[15] == CGPoint(x: 80, y: 20))
     }
 
-    @Test func aWarpCantBeResizedInsideOut() {
+    @Test func aWarpCantBeResizedInsideOut() throws {
+        let (state, _) = host()
+        state.tool = .transform
+        state.viewportSize = CGSize(width: 400, height: 200)
+        state.setTransformMode(.warp)
+        let right = CGPoint(x: 40 + TransformDraft.resizeMargin / state.viewport.scale, y: 10)
+        state.toolBegan(at: right, pressure: 1)
+        state.toolMoved(to: [StrokePoint(location: CGPoint(x: -60, y: 10))])
+        state.toolEnded(isTap: false, at: CGPoint(x: -60, y: 10))
+        let dragged = try #require(state.transformDraft?.points)
+        #expect(dragged[0] == CGPoint(x: 0, y: 0))
+        #expect(dragged[15] == CGPoint(x: 1, y: 20))
         let box = CGRect(x: 0, y: 0, width: 40, height: 20)
         let points = TransformDraft.resized([CGPoint(x: 40, y: 20)], from: box, to: CGRect(x: 0, y: 0, width: 1, height: 20))
         #expect(points == [CGPoint(x: 1, y: 20)])

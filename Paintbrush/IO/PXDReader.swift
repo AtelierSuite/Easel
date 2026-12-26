@@ -304,21 +304,8 @@ package enum PXDReader {
         let width = Int((size.x * backing).rounded()), height = Int((size.y * backing).rounded())
         guard width > 0, height > 0, width < image.width || height < image.height,
               let pixels = Bitmap.pixels(of: image) else { return image }
-        var minX = pixels.width, minY = pixels.height, maxX = -1, maxY = -1
-        pixels.bytes.withUnsafeBufferPointer { bytes in
-            for y in 0..<pixels.height {
-                let row = y * pixels.width * 4
-                for x in 0..<pixels.width where bytes[row + x * 4 + 3] > 0 {
-                    minX = min(minX, x)
-                    maxX = max(maxX, x)
-                    minY = min(minY, y)
-                    maxY = max(maxY, y)
-                }
-            }
-        }
-        guard maxX >= minX, maxY >= minY,
-              abs(maxX - minX + 1 - width) <= 1, abs(maxY - minY + 1 - height) <= 1,
-              let cropped = image.cropping(to: CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1))
+        let box = PSDWriter.opaqueBounds(pixels)
+        guard !box.isEmpty, abs(Int(box.width) - width) <= 1, abs(Int(box.height) - height) <= 1, let cropped = image.cropping(to: box)
         else { return image }
         return cropped
     }

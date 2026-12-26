@@ -140,6 +140,14 @@ package struct LayerTransform: Codable, Equatable, Sendable {
             .translatedBy(x: -size.width / 2, y: -size.height / 2)
     }
 
+    /// An angle brought back into -π...π.
+    package static func normalized(_ angle: Double) -> Double {
+        var value = angle.truncatingRemainder(dividingBy: 2 * .pi)
+        if value > .pi { value -= 2 * .pi }
+        if value < -.pi { value += 2 * .pi }
+        return value
+    }
+
     /// The magnitude of the scale, the same along both axes unless the layer
     /// was stretched.
     package var uniformScale: Double {

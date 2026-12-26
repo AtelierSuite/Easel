@@ -31,9 +31,9 @@ package enum PSDPatterns {
         // RGB and grey; indexed ones carry a colour table Easel skips.
         guard mode == 3 || mode == 1 else { return nil }
         let height = Int(try reader.int16()), width = Int(try reader.int16())
-        let name = try unicode(&reader)
+        let name = try PSDDescriptor.readUnicode(&reader)
         let id = try reader.ascii(Int(try reader.uint8()))
-        guard PSDReader.fitsBitmap(width: width, height: height), try reader.uint32() == 3 else { return nil }
+        guard Bitmap.fits(width: width, height: height), try reader.uint32() == 3 else { return nil }
         _ = try reader.uint32() // Length of what follows.
         try reader.skip(16) // Bounds.
         // Room for this many channels, and two masks, most of them empty.
@@ -74,7 +74,7 @@ package enum PSDPatterns {
         let compression = try reader.uint8()
         let width = right - left, height = bottom - top
         defer { _ = reader.seek(to: end) }
-        guard depth == 8, PSDReader.fitsBitmap(width: width, height: height) else { return nil }
+        guard depth == 8, Bitmap.fits(width: width, height: height) else { return nil }
         let data = try reader.bytes(end - reader.offset)
         switch compression {
         case 0:
@@ -90,14 +90,6 @@ package enum PSDPatterns {
         default:
             return nil
         }
-    }
-
-    private static func unicode(_ reader: inout BigEndianReader) throws -> String {
-        let count = Int(try reader.uint32())
-        var units: [UInt16] = []
-        for _ in 0..<count { units.append(try reader.uint16()) }
-        while units.last == 0 { units.removeLast() }
-        return String(decoding: units, as: UTF16.self)
     }
 
     /// Photoshop's own patterns are named for translation,
@@ -121,7 +113,7 @@ package enum PSDPatterns {
 
     private static func id(_ reader: inout BigEndianReader) throws -> String {
         try reader.skip(12) // Version, mode, height and width.
-        _ = try unicode(&reader)
+        _ = try PSDDescriptor.readUnicode(&reader)
         return try reader.ascii(Int(try reader.uint8()))
     }
 
@@ -150,17 +142,7 @@ package enum PSDPatterns {
         for tile in tiles {
             guard let pixels = Bitmap.pixels(of: tile.image) else { continue }
             let width = pixels.width, height = pixels.height
-            var planes = [[UInt8]](repeating: [UInt8](repeating: 0, count: width * height), count: 4)
-            for y in 0..<height {
-                for x in 0..<width {
-                    let color = pixels.color(x: x, y: y)
-                    let index = y * width + x
-                    planes[0][index] = UInt8(min(max(color.red.rounded(), 0), 255))
-                    planes[1][index] = UInt8(min(max(color.green.rounded(), 0), 255))
-                    planes[2][index] = UInt8(min(max(color.blue.rounded(), 0), 255))
-                    planes[3][index] = UInt8(min(max(color.alpha.rounded(), 0), 255))
-                }
-            }
+            let planes = PSDWriter.planes(pixels, rect: CGRect(x: 0, y: 0, width: width, height: height))
             var channels = PSDBinaryWriter()
             channels.uint32(0)
             channels.uint32(0)

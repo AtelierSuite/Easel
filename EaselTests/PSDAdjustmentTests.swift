@@ -25,7 +25,7 @@ struct PSDAdjustmentTests {
         ("invert", [Double]()), ("posterize", [6]), ("threshold", [90]), ("exposure", [1.25, 0.05, 1.4]),
         ("vibrance", [40, -15]), ("photoFilter", [60, 0]), ("blackAndWhite", [10, 70, 30, 50, 120, -20, 1]),
         ("channelMixer", [80, 20, 0, 0, 0, 90, 10, 5, -10, 0, 110, 0, 40, 40, 20, 0, 0]),
-        ("selectiveColor", Self.inks),
+        ("selectiveColor", Self.inks), ("variations", [20, -10, 5, 15, -25, 30, 0, -5, 10, 5, -15, 20, 40]),
     ])
     func newerAdjustmentsComeBack(_ kind: String, _ values: [Double]) throws {
         var filter = LayerFilter(kind: LayerFilter.Kind(rawValue: kind)!)
@@ -197,17 +197,6 @@ struct PSDAdjustmentTests {
         #expect(TestImages.isBlue(image, x: 15, y: 5))
     }
 
-    @Test func variationsAdjustmentRoundTripsViaEaselBlock() throws {
-        var filter = LayerFilter(kind: .variations)
-        filter.values = [20, -10, 5, 15, -25, 30, 0, -5, 10, 5, -15, 20, 40]
-        let read = try roundTrip(filter)
-        #expect(read.isAdjustment)
-        #expect(read.adjustment?.kind == .variations)
-        for index in 0..<13 {
-            #expect(abs((read.adjustment?.value(index) ?? 0) - filter.value(index)) < 0.01)
-        }
-    }
-
     @Test func easelOnlyLayerFiltersRoundTripViaEaselBlock() throws {
         var matchColor = LayerFilter(kind: .matchColor)
         matchColor.values = [120, 80, 15, 1, 55, 12, -8, 18, 9, 7, 1]
@@ -318,5 +307,34 @@ struct PSDAdjustmentTests {
         for (a, b) in zip(readBlue, blue) {
             #expect(abs(a.x - b.x) < 0.01 && abs(a.y - b.y) < 0.01)
         }
+    }
+
+
+    @Test(arguments: [false, true])
+    func masksStayInPlaceUnderFiltersOnlyEaselHas(smart: Bool) throws {
+        let whole = CGSize(width: 40, height: 40)
+        let picture = Bitmap.render(size: whole) { context in
+            context.setFillColor(RGBAColor(red: 0.8, green: 0.4, blue: 0.2).cgColor)
+            context.fill(CGRect(x: 20, y: 10, width: 16, height: 20))
+        }
+        var layer = Layer(name: "Cutout", image: LayerImage(picture), canvasSize: whole)
+        if smart { layer.setSmartObjectContents(Composition(size: whole, layers: [layer])) }
+        var filter = LayerFilter(kind: .hdrToning)
+        filter.values = [40, 1.5, 1.1, 0.25, 30, 20, -15, 10, 5]
+        layer.filters = [filter]
+        layer.mask = LayerMask(image: LayerImage(Bitmap.render(size: whole) { context in
+            context.setFillColor(RGBAColor.white.cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: 28, height: 40))
+        }))
+        let before = Composition(size: whole, layers: [layer])
+        let after = try PSDReader.composition(from: try PSDWriter.data(for: before))
+        #expect(after.layers.first?.filters.map(\.kind) == [.hdrToning])
+        #expect(after.layers.first?.mask != nil)
+        func shown(_ composition: Composition) -> [Bool] {
+            let image = CompositionRenderer.render(composition)
+            return [22, 26, 30, 34].map { TestImages.pixel(image, x: $0, y: 20).alpha > 0.5 }
+        }
+        #expect(shown(before) == [true, true, false, false])
+        #expect(shown(after) == [true, true, false, false])
     }
 }

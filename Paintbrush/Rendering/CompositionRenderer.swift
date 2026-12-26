@@ -65,14 +65,8 @@ package enum CompositionRenderer {
         return result
     }
 
-    package static func render(layers: [Layer], size: CGSize, background: RGBAColor? = nil) -> CGImage {
-        Bitmap.render(size: size) { context in
-            if let background {
-                context.setFillColor(background.cgColor)
-                context.fill(CGRect(origin: .zero, size: size))
-            }
-            draw(layers, in: context)
-        }
+    package static func render(layers: [Layer], size: CGSize) -> CGImage {
+        Bitmap.render(size: size) { draw(layers, in: $0) }
     }
 
     package static func draw(_ items: [DrawItem], in context: CGContext, scale: Double? = nil) {
