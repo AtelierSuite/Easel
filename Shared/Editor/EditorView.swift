@@ -383,7 +383,6 @@ struct EditorView<Actions: View>: View {
     }
 
     private func printComposition() {
-        guard UIPrintInteractionController.isPrintingAvailable else { return }
         let snapshot = state.composition
         Task {
             let rendered = await Task.detached(priority: .userInitiated) {

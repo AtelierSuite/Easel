@@ -32,8 +32,6 @@ final class EditorViewController: NSSplitViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        splitView.isVertical = true
-        splitView.dividerStyle = .thin
 
         canvas = CanvasViewController(
             rootView: CanvasArea(state: state, history: history, sheets: session.sheets, name: name),

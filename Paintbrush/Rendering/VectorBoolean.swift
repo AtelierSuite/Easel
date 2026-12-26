@@ -49,9 +49,7 @@ package enum VectorBoolean: String, CaseIterable, Identifiable, Sendable {
         let contours = Self.contours(of: result)
         guard let first = contours.first else { return nil }
         var combined = base
-        combined.id = base.id
         combined.nodes = first
-        combined.isClosed = true
         combined.extraContours = contours.count > 1 ? Array(contours.dropFirst()) : nil
         // No longer the bottom shape, nor the line its words were set on.
         combined.liveShape = nil

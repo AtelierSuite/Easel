@@ -29,18 +29,9 @@ private struct PSDBuilder {
 
     var width: Int
     var height: Int
-    var layers: [LayerSpec]
     /// 16 and 32 bits keep their layers in an `Lr16` or `Lr32` block.
     var depth = 8
-
-    private var data = Data()
-
-    init(width: Int, height: Int, depth: Int = 8, layers: [LayerSpec]) {
-        self.width = width
-        self.height = height
-        self.depth = depth
-        self.layers = layers
-    }
+    var layers: [LayerSpec]
 
     private static func u16(_ v: Int) -> [UInt8] { [UInt8(v >> 8 & 0xFF), UInt8(v & 0xFF)] }
     private static func u32(_ v: Int) -> [UInt8] { [UInt8(v >> 24 & 0xFF), UInt8(v >> 16 & 0xFF), UInt8(v >> 8 & 0xFF), UInt8(v & 0xFF)] }
@@ -276,12 +267,11 @@ struct PSDReaderTests {
 
     @Test func colourFillsWithoutPixelsFillTheirShape() throws {
         // A colour fill, red, with no pixels kept.
-        var fill: [UInt8] = []
         var writer = PSDBinaryWriter()
         PSDDescriptor(classID: "null", items: [("Clr ", .descriptor(PSDDescriptor(classID: "RGBC", items: [
             ("Rd  ", .double(255)), ("Grn ", .double(0)), ("Bl  ", .double(0)),
         ])))]).write(to: &writer)
-        fill = Self.u32(16) + writer.data
+        let fill = Self.u32(16) + writer.data
         let data = PSDBuilder(width: 20, height: 10, layers: [
             .init(name: "Fill", rect: (0, 0, 0, 0), color: (0, 0, 0, 0),
                   blocks: [("SoCo", fill + (fill.count % 2 == 0 ? [] : [0])), ("vmsk", Self.leftHalfVectorMask())]),

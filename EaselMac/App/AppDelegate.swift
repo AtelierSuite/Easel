@@ -16,9 +16,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Every point a pen or mouse passes through, not one per frame, so
         // a quick stroke keeps its shape.
         NSEvent.isMouseCoalescingEnabled = false
-        // Tabs come from the documents' windows, and full screen from the
-        // View menu; leave AppKit's own items to them.
-        NSWindow.allowsAutomaticWindowTabbing = true
         CanvasInputView.contextMenu = { MainMenu.canvasMenu() }
     }
 

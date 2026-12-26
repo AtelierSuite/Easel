@@ -38,9 +38,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         // The editor's views would size the window to their smallest.
         window.setContentSize(NSSize(width: 1280, height: 820))
         window.center()
-        window.titlebarSeparatorStyle = .automatic
         window.toolbarStyle = .unified
-        window.tabbingMode = .automatic
         super.init(window: window)
         window.delegate = self
 
