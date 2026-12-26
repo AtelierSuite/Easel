@@ -448,6 +448,24 @@ struct PhotoEditPayloadTests {
         #expect(!PhotoEditPayload.isAvailable(Data("not ours".utf8)))
         #expect(PhotoEditPayload.decode(Data()) == nil)
     }
+
+    @Test func adjustmentDataPropagatesStorageFailuresAndRoundTripsLayers() throws {
+        let original = LayerImage(TestImages.solid(.white, width: 4, height: 4))
+        let top = Layer(name: "Overlay", image: LayerImage(TestImages.solid(.black, width: 4, height: 4)), canvasSize: original.size)
+        let composition = Composition(size: original.size, layers: [
+            Layer(name: "Photo", image: original, canvasSize: original.size), top,
+        ])
+        #expect(throws: CocoaError.self) {
+            _ = try PhotoEditingSession.adjustmentData(for: composition, original: original) { _ in
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+        }
+        let adjustment = try PhotoEditingSession.adjustmentData(for: composition, original: original)
+        #expect(PhotoEditingSession.canHandle(adjustment))
+        let archive = try #require(PhotoEditPayload.decode(adjustment.data))
+        let restored = try CompositionArchive.composition(from: archive, original: original)
+        #expect(restored.layers.map(\.name) == ["Photo", "Overlay"])
+    }
 }
 
 @Suite("Photo edit clean-up")

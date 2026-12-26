@@ -27,8 +27,9 @@ enum PhotoEditPayload {
         guard let folder else { throw CocoaError(.fileWriteUnknown) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let name = "\(UUID().uuidString).easeledit"
+        let encoded = try PropertyListEncoder().encode(Stored.file(name))
         try archive.write(to: folder.appending(path: name), options: .atomic)
-        return try PropertyListEncoder().encode(Stored.file(name))
+        return encoded
     }
 
     /// The archived composition, if it is here to be read.

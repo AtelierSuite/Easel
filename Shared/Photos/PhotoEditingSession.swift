@@ -69,13 +69,19 @@ struct PhotoEditingSession: @unchecked Sendable {
         let flattened = CompositionRenderer.render(composition)
         let metadata = input.fullSizeImageURL.flatMap(ImageCodec.metadata(contentsOf:))
         try ImageCodec.encode(flattened, as: type, metadata: metadata).write(to: url, options: .atomic)
+        output.adjustmentData = try Self.adjustmentData(for: composition, original: original)
+        return output
+    }
 
-        // Without its layers the edit still saves; it just opens flattened.
-        let archive = try? CompositionArchive.data(for: composition, original: original)
-        let data = archive.flatMap { try? PhotoEditPayload.encode($0) } ?? Data()
-        output.adjustmentData = PHAdjustmentData(
+    static func adjustmentData(
+        for composition: Composition,
+        original: LayerImage,
+        encode: (Data) throws -> Data = PhotoEditPayload.encode
+    ) throws -> PHAdjustmentData {
+        let archive = try CompositionArchive.data(for: composition, original: original)
+        let data = try encode(archive)
+        return PHAdjustmentData(
             formatIdentifier: Self.formatIdentifier, formatVersion: Self.formatVersion, data: data
         )
-        return output
     }
 }
