@@ -1486,6 +1486,7 @@ export class EaselWindow {
     try {
       const { response } = await this.engine.call("update", { doc: this.doc, id, ...changes });
       this.info = { ...this.info, ...response };
+      if (render) this.thumbnails.delete(id);
       this.showUndo();
       this.showInfo();
       this.tools.changed();
