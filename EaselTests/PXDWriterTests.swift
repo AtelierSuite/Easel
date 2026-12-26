@@ -746,4 +746,30 @@ struct PXDWriterTests {
         let written = try PXDWriter.fileWrapper(for: composition, original: original)
         #expect(try PXDReader.composition(from: written).size == CGSize(width: 6, height: 5))
     }
+
+    @Test func databaseWriteFailureAbortsSave() throws {
+        func withTrigger(_ sql: String) throws -> FileWrapper {
+            let parts = try PXDWriter.Parts(try document())
+            let database = try PXDFormat.Database(data: try #require(parts.data(PXDFormat.databaseName)), writable: true)
+            try database.execute(sql)
+            parts.replace(PXDFormat.databaseName, with: try database.finish())
+            return parts.write()
+        }
+
+        let failingMask = try withTrigger("CREATE TRIGGER fail_tiles BEFORE INSERT ON layer_tiles BEGIN SELECT RAISE(ABORT, 'fail'); END")
+        var withMask = try PXDReader.composition(from: failingMask)
+        let redIndex = try #require(withMask.layers.firstIndex { $0.name == "Red" })
+        withMask.layers[redIndex].mask = .revealingAll(size: withMask.layers[redIndex].image.size)
+        #expect(throws: PXDWriter.Failure.self) {
+            _ = try PXDWriter.fileWrapper(for: withMask, original: failingMask)
+        }
+
+        let failingInfo = try withTrigger("CREATE TRIGGER fail_info BEFORE INSERT ON layer_info BEGIN SELECT RAISE(ABORT, 'fail'); END")
+        var renamed = try PXDReader.composition(from: failingInfo)
+        let index = try #require(renamed.layers.firstIndex { $0.name == "Red" })
+        renamed.layers[index].name = "Crimson"
+        #expect(throws: PXDWriter.Failure.self) {
+            _ = try PXDWriter.fileWrapper(for: renamed, original: failingInfo)
+        }
+    }
 }

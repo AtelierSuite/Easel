@@ -22,8 +22,14 @@ import UniformTypeIdentifiers
 package enum PXDWriter {
     package enum Failure: LocalizedError {
         case notPixelmator
+        case writeFailed
 
-        package var errorDescription: String? { String(localized: "Error.DocumentDamaged") }
+        package var errorDescription: String? {
+            switch self {
+            case .notPixelmator: return String(localized: "Error.DocumentDamaged")
+            case .writeFailed: return String(localized: "Error.ImageUnwritable")
+            }
+        }
     }
 
     package static func fileWrapper(for composition: Composition, original: FileWrapper) throws -> FileWrapper {
@@ -354,29 +360,29 @@ private struct Patch {
         for row in structure.rows where !usedIdentifiers.contains(row.identifier) {
             if structure.layers.contains(row.identifier)
                 || (structure.groups.contains(row.identifier) && !kept.contains(row.identifier)) {
-                delete(row)
+                try delete(row)
             }
         }
         // A warp group goes with its stand-in, and when the stand-in was
         // changed it is written as a layer of its own in the group's stead.
         for identifier in structure.warps.keys.sorted() where !usedIdentifiers.contains(identifier) && !isInsideWarp(identifier) {
-            if let row = structure.row(identifier) { delete(row) }
+            if let row = structure.row(identifier) { try delete(row) }
         }
 
         // New groups and layers, then each one's settings.
         for group in shownGroups {
             guard let identifier = groupIdentifiers[group.id] else { continue }
-            let rowID = structure.row(identifier)?.id ?? insertGroup(identifier)
-            updateGroup(group, rowID: rowID, isNew: structure.row(identifier) == nil, identifier: identifier)
+            let rowID = try structure.row(identifier)?.id ?? insertGroup(identifier)
+            try updateGroup(group, rowID: rowID, isNew: structure.row(identifier) == nil, identifier: identifier)
         }
         for plan in planned {
             try write(plan)
         }
 
-        arrange(tree: tree, kept: kept, used: usedIdentifiers)
-        followCanvas()
-        resizeCanvasIfNeeded()
-        forgetDeletedSelection()
+        try arrange(tree: tree, kept: kept, used: usedIdentifiers)
+        try followCanvas()
+        try resizeCanvasIfNeeded()
+        try forgetDeletedSelection()
 
         refreshesPreviews = changed && structure.rows.allSatisfy { row in
             let info = structure.info[row.id]
@@ -538,19 +544,19 @@ private struct Patch {
 
     // MARK: Rows
 
-    private mutating func delete(_ row: PXDFormat.LayerRow) {
-        for child in structure.children[row.identifier] ?? [] { delete(child) }
-        database.execute("delete from layer_info where layer_id = ?", [row.id])
-        database.execute("delete from layer_tiles where layer_id = ?", [row.id])
-        database.execute("delete from storable_info where layer_identifier = ?", [row.identifier])
-        database.execute("delete from document_layers where id = ?", [row.id])
+    private mutating func delete(_ row: PXDFormat.LayerRow) throws {
+        for child in structure.children[row.identifier] ?? [] { try delete(child) }
+        try database.execute("delete from layer_info where layer_id = ?", [row.id])
+        try database.execute("delete from layer_tiles where layer_id = ?", [row.id])
+        try database.execute("delete from storable_info where layer_identifier = ?", [row.identifier])
+        try database.execute("delete from document_layers where id = ?", [row.id])
         parts.remove(PXDFormat.bitmapPath(row.identifier))
         parts.remove(PXDFormat.originalPath(row.identifier))
         changed = true
     }
 
-    private mutating func insertRow(_ identifier: String, parent: String?, index: Int, type: Int) -> Int64 {
-        database.execute(
+    private mutating func insertRow(_ identifier: String, parent: String?, index: Int, type: Int) throws -> Int64 {
+        try database.execute(
             "insert into document_layers (identifier, parent_identifier, index_at_parent, type) values (?, ?, ?, ?)",
             [identifier, parent, index, type]
         )
@@ -558,20 +564,20 @@ private struct Patch {
         return database.lastInsertedRow
     }
 
-    private mutating func set(_ key: String, _ value: [UInt8], rowID: Int64, old: [UInt8]? = nil) {
+    private mutating func set(_ key: String, _ value: [UInt8], rowID: Int64, old: [UInt8]? = nil) throws {
         // An existing value keeps its own type code.
         var value = value
         if let old, old.count >= 8, value.count >= 8, Array(old[0..<4]) == Array("4-tP".utf8) {
             value.replaceSubrange(4..<8, with: old[4..<8])
         }
         guard value != old else { return }
-        database.execute("insert into layer_info (layer_id, key, value) values (?, ?, ?)", [rowID, key, value])
+        try database.execute("insert into layer_info (layer_id, key, value) values (?, ?, ?)", [rowID, key, value])
         changed = true
     }
 
-    private mutating func setInfo(_ values: [String: [UInt8]], rowID: Int64) {
+    private mutating func setInfo(_ values: [String: [UInt8]], rowID: Int64) throws {
         for (key, value) in values.sorted(by: { $0.key < $1.key }) {
-            database.execute("insert into layer_info (layer_id, key, value) values (?, ?, ?)", [rowID, key, value])
+            try database.execute("insert into layer_info (layer_id, key, value) values (?, ?, ?)", [rowID, key, value])
         }
         changed = true
     }
@@ -601,47 +607,47 @@ private struct Patch {
         return info
     }
 
-    private mutating func insertGroup(_ identifier: String) -> Int64 {
-        let rowID = insertRow(identifier, parent: nil, index: 0, type: PXDFormat.groupLayer)
+    private mutating func insertGroup(_ identifier: String) throws -> Int64 {
+        let rowID = try insertRow(identifier, parent: nil, index: 0, type: PXDFormat.groupLayer)
         var info = baseInfo(like: PXDFormat.groupLayer)
         let backing = PXDFormat.Info(values: info).backingScale
         info["blendMode"] = Value.makeTag("Blnd", "pass")
         info["size"] = Value.makePoint("PTSz", CGPoint(x: canvas.width / backing, y: canvas.height / backing))
         info["position"] = Value.makePoint("PTPt", CGPoint(x: canvas.width / 2 / backing, y: canvas.height / 2 / backing))
         info["flags"] = Value.makeUInt64(0x41)
-        setInfo(info, rowID: rowID)
+        try setInfo(info, rowID: rowID)
         return rowID
     }
 
     /// `identifier` is the group's own, for its mask; a warp group taking
     /// its stand-in's settings keeps the mask it has.
-    private mutating func updateGroup(_ group: LayerGroup, rowID: Int64, isNew: Bool, identifier: String? = nil) {
+    private mutating func updateGroup(_ group: LayerGroup, rowID: Int64, isNew: Bool, identifier: String? = nil) throws {
         let info = isNew ? PXDFormat.Info(values: database.info(for: rowID)) : structure.info[rowID] ?? PXDFormat.Info(values: [:])
-        if info.name != group.name { set("name", Value.makeString(group.name), rowID: rowID, old: info["name"]) }
+        if info.name != group.name { try set("name", Value.makeString(group.name), rowID: rowID, old: info["name"]) }
         var flags = info.flags & ~(PXDFormat.visibleFlag | PXDFormat.lockedFlag)
             | (group.isVisible ? PXDFormat.visibleFlag : 0) | (group.isLocked ? PXDFormat.lockedFlag : 0)
-        if let identifier { writeMask(of: group, identifier: identifier, info: info, flags: &flags) }
-        if flags != info.flags || info["flags"] == nil { set("flags", Value.makeUInt64(flags), rowID: rowID, old: info["flags"]) }
-        setOpacity(group.opacity, info: info, rowID: rowID)
+        if let identifier { try writeMask(of: group, identifier: identifier, info: info, flags: &flags) }
+        if flags != info.flags || info["flags"] == nil { try set("flags", Value.makeUInt64(flags), rowID: rowID, old: info["flags"]) }
+        try setOpacity(group.opacity, info: info, rowID: rowID)
         // No blend mode of its own is Pixelmator's pass-through.
         let current = info.blendTag.flatMap { $0 == "pass" ? nil : PSDReader.blendMode($0) }
         if isNew || current != group.blendMode, let tag = group.blendMode.map(PXDWriter.blendTag) ?? "pass" {
-            set("blendMode", Value.makeTag("Blnd", tag), rowID: rowID, old: info["blendMode"])
+            try set("blendMode", Value.makeTag("Blnd", tag), rowID: rowID, old: info["blendMode"])
         }
     }
 
-    private mutating func setOpacity(_ opacity: Double, info: PXDFormat.Info, rowID: Int64) {
+    private mutating func setOpacity(_ opacity: Double, info: PXDFormat.Info, rowID: Int64) throws {
         guard abs(info.opacity - opacity) > 1e-6 || info["opct-nrm"] == nil || info["opacity"] == nil else { return }
         let clamped = min(max(opacity, 0), 1)
-        set("opacity", Value.makePercent(Int((clamped * 100).rounded())), rowID: rowID, old: info["opacity"])
-        set("opct-nrm", Value.makeDouble("LDOp", clamped), rowID: rowID, old: info["opct-nrm"])
+        try set("opacity", Value.makePercent(Int((clamped * 100).rounded())), rowID: rowID, old: info["opacity"])
+        try set("opct-nrm", Value.makeDouble("LDOp", clamped), rowID: rowID, old: info["opct-nrm"])
     }
 
     // MARK: Layers
 
     private mutating func write(_ plan: Planned) throws {
         let isNew = plan.row == nil
-        let rowID = plan.row?.id ?? (plan.layer.isAdjustment ? insertAdjustments(plan.identifier) : insertLayer(plan.identifier, shape: plan.isShape))
+        let rowID = try plan.row?.id ?? (plan.layer.isAdjustment ? insertAdjustments(plan.identifier) : insertLayer(plan.identifier, shape: plan.isShape))
         let info = isNew ? PXDFormat.Info(values: database.info(for: rowID)) : structure.info[rowID] ?? PXDFormat.Info(values: [:])
         let layer = plan.layer
         if plan.keepsGroup {
@@ -650,34 +656,34 @@ private struct Patch {
                 name: layer.name, isVisible: layer.isVisible, opacity: layer.opacity, isLocked: layer.isLocked,
                 blendMode: passes ? nil : layer.blendMode
             )
-            updateGroup(group, rowID: rowID, isNew: false)
+            try updateGroup(group, rowID: rowID, isNew: false)
             if plan.maskChanged {
                 let backing = info.backingScale
                 let centre = CGPoint(x: plan.transform.position.x / backing, y: (canvas.height - plan.transform.position.y) / backing)
                 var flags = flags(for: layer, info: info)
-                writeMask(plan, info: info, position: centre, angle: 0, moved: true, flags: &flags)
-                if flags != info.flags { set("flags", Value.makeUInt64(flags), rowID: rowID, old: info["flags"]) }
+                try writeMask(plan, info: info, position: centre, angle: 0, moved: true, flags: &flags)
+                if flags != info.flags { try set("flags", Value.makeUInt64(flags), rowID: rowID, old: info["flags"]) }
                 if let maskIdentifier = structure.masks[plan.identifier] { placedMasks.insert(maskIdentifier) }
             }
             return
         }
 
         if isNew || info.name != layer.name {
-            set("name", Value.makeString(layer.name), rowID: rowID, old: info["name"])
+            try set("name", Value.makeString(layer.name), rowID: rowID, old: info["name"])
         }
-        setOpacity(layer.opacity, info: info, rowID: rowID)
+        try setOpacity(layer.opacity, info: info, rowID: rowID)
         if isNew || info.blendTag.map(PSDReader.blendMode) != layer.blendMode, let tag = PXDWriter.blendTag(layer.blendMode) {
-            set("blendMode", Value.makeTag("Blnd", tag), rowID: rowID, old: info["blendMode"])
+            try set("blendMode", Value.makeTag("Blnd", tag), rowID: rowID, old: info["blendMode"])
         }
 
         if let filter = layer.adjustment {
-            writeAdjustment(filter, of: layer, info: info, rowID: rowID, isNew: isNew)
+            try writeAdjustment(filter, of: layer, info: info, rowID: rowID, isNew: isNew)
             // Over the whole canvas, so only a mask has a place.
             let backing = info.backingScale
             let centre = CGPoint(x: plan.transform.position.x / backing, y: (canvas.height - plan.transform.position.y) / backing)
             var flags = flags(for: layer, info: info)
-            writeMask(plan, info: info, position: centre, angle: 0, moved: isNew, flags: &flags)
-            if isNew || flags != info.flags { set("flags", Value.makeUInt64(flags), rowID: rowID, old: info["flags"]) }
+            try writeMask(plan, info: info, position: centre, angle: 0, moved: isNew, flags: &flags)
+            if isNew || flags != info.flags { try set("flags", Value.makeUInt64(flags), rowID: rowID, old: info["flags"]) }
             return
         }
 
@@ -686,18 +692,18 @@ private struct Patch {
         let image = plan.image.cgImage
         if let original = structure.texts[plan.identifier], let text = layer.text {
             if let bytes = try original.updated(text, info: info) {
-                set(PXDText.key, bytes, rowID: rowID, old: info[PXDText.key])
+                try set(PXDText.key, bytes, rowID: rowID, old: info[PXDText.key])
             }
         } else if plan.isShape, let path = layer.vector?.paths.first {
             let original = structure.shapes[plan.identifier]
             let values = try PXDShape.encode(path, size: plan.image.size, original: original, info: info)
-            for (key, data) in values { set(key, data, rowID: rowID, old: info[key]) }
+            for (key, data) in values { try set(key, data, rowID: rowID, old: info[key]) }
         } else if plan.imageChanged {
             let bitmapPath = PXDFormat.bitmapPath(plan.identifier)
             if !isNew, let old = parts.data(bitmapPath), let template = PXDFormat.BitmapBuffer(old),
                let buffer = PXDWriter.bitmapBuffer(image, like: template, timestamp: timestamp) {
                 parts.replace(bitmapPath, with: buffer)
-                updateTiles(rowID: rowID, width: image.width, height: image.height)
+                try updateTiles(rowID: rowID, width: image.width, height: image.height)
             } else {
                 try writeOriginal(plan.image, identifier: plan.identifier, rowID: rowID)
             }
@@ -722,7 +728,7 @@ private struct Patch {
             x: plan.transform.position.x / backing, y: (canvas.height - plan.transform.position.y) / backing
         )
         let angle = PXDFormat.Info.angle(rotation: plan.transform.rotation)
-        setPlacement(position: position, size: size, scale: scale, angle: angle, info: info, rowID: rowID)
+        try setPlacement(position: position, size: size, scale: scale, angle: angle, info: info, rowID: rowID)
         // Whether the layer covers another part of the canvas than it did,
         // which a mask placed by itself would no longer match.
         let oldExtent = info.size.map { CGPoint(x: $0.x * backing * info.scale.x, y: $0.y * backing * info.scale.y) }
@@ -734,8 +740,8 @@ private struct Patch {
 
         // Visibility, lock, clipping, and whether the layer has a mask.
         var flags = flags(for: layer, info: info)
-        writeMask(plan, info: info, position: position, angle: angle, moved: moved || isNew, flags: &flags)
-        if isNew || flags != info.flags { set("flags", Value.makeUInt64(flags), rowID: rowID, old: info["flags"]) }
+        try writeMask(plan, info: info, position: position, angle: angle, moved: moved || isNew, flags: &flags)
+        if isNew || flags != info.flags { try set("flags", Value.makeUInt64(flags), rowID: rowID, old: info["flags"]) }
     }
 
     private func flags(for layer: Layer, info: PXDFormat.Info) -> UInt64 {
@@ -746,12 +752,12 @@ private struct Patch {
 
     /// The filter as Pixelmator's colour adjustments, with Easel's own kept
     /// beside them, when it changed.
-    private mutating func writeAdjustment(_ filter: LayerFilter, of layer: Layer, info: PXDFormat.Info, rowID: Int64, isNew: Bool) {
+    private mutating func writeAdjustment(_ filter: LayerFilter, of layer: Layer, info: PXDFormat.Info, rowID: Int64, isNew: Bool) throws {
         guard isNew || layer.pixelmator?.adjustment != filter,
               let json = PXDAdjustments.json(for: filter, existing: info[PXDAdjustments.key]) else { return }
-        set(PXDAdjustments.key, json, rowID: rowID, old: info[PXDAdjustments.key])
+        try set(PXDAdjustments.key, json, rowID: rowID, old: info[PXDAdjustments.key])
         if let kept = PXDAdjustments.kept(filter, json: json) {
-            set(PXDAdjustments.easelKey, kept, rowID: rowID, old: info[PXDAdjustments.easelKey])
+            try set(PXDAdjustments.easelKey, kept, rowID: rowID, old: info[PXDAdjustments.easelKey])
         }
     }
 
@@ -759,41 +765,41 @@ private struct Patch {
     /// than reading and writing them back would.
     private mutating func setPlacement(
         position: CGPoint, size: CGPoint, scale: CGPoint, angle: Double, info: PXDFormat.Info, rowID: Int64
-    ) {
+    ) throws {
         func differs(_ a: CGPoint?, _ b: CGPoint) -> Bool {
             guard let a else { return true }
             return abs(a.x - b.x) > 1e-6 * max(1, abs(b.x)) || abs(a.y - b.y) > 1e-6 * max(1, abs(b.y))
         }
         if differs(info.position, position) {
-            set("position", Value.makePoint("PTPt", position), rowID: rowID, old: info["position"])
+            try set("position", Value.makePoint("PTPt", position), rowID: rowID, old: info["position"])
         }
         if differs(info.size, size) {
-            set("size", Value.makePoint("PTSz", size), rowID: rowID, old: info["size"])
+            try set("size", Value.makePoint("PTSz", size), rowID: rowID, old: info["size"])
         }
         if differs(info["scale"].flatMap(Value.point), scale) {
-            set("scale", Value.makePoint("PTPt", scale), rowID: rowID, old: info["scale"])
+            try set("scale", Value.makePoint("PTPt", scale), rowID: rowID, old: info["scale"])
         }
         let turn = abs((info.angle - angle).truncatingRemainder(dividingBy: 360))
         if info["angle"] == nil || min(turn, 360 - turn) > 1e-6 {
-            set("angle", Value.makeDouble("PTFl", angle), rowID: rowID, old: info["angle"])
+            try set("angle", Value.makeDouble("PTFl", angle), rowID: rowID, old: info["angle"])
         }
     }
 
-    private mutating func insertLayer(_ identifier: String, shape: Bool) -> Int64 {
+    private mutating func insertLayer(_ identifier: String, shape: Bool) throws -> Int64 {
         let type = shape ? PXDFormat.shapeLayer : PXDFormat.pixelLayer
-        let rowID = insertRow(identifier, parent: nil, index: 0, type: type)
+        let rowID = try insertRow(identifier, parent: nil, index: 0, type: type)
         var info = baseInfo(like: type)
         info["flags"] = Value.makeUInt64(0x41)
         // Placeholders until the layer's own settings are written.
         info["opacity"] = Value.makePercent(100)
         info["opct-nrm"] = Value.makeDouble("LDOp", 1)
-        setInfo(info, rowID: rowID)
+        try setInfo(info, rowID: rowID)
         return rowID
     }
 
     /// A colour adjustments layer's row, its filter written after.
-    private mutating func insertAdjustments(_ identifier: String) -> Int64 {
-        let rowID = insertRow(identifier, parent: nil, index: 0, type: PXDFormat.adjustmentsLayer)
+    private mutating func insertAdjustments(_ identifier: String) throws -> Int64 {
+        let rowID = try insertRow(identifier, parent: nil, index: 0, type: PXDFormat.adjustmentsLayer)
         var info = baseInfo(like: PXDFormat.adjustmentsLayer)
         info["adjustments-type"] = Value.make("SI16", Value.littleEndian(UInt32(0)))
         info["color-value"] = []
@@ -802,7 +808,7 @@ private struct Patch {
         info["flags"] = Value.makeUInt64(0x41)
         info["opacity"] = Value.makePercent(100)
         info["opct-nrm"] = Value.makeDouble("LDOp", 1)
-        setInfo(info, rowID: rowID)
+        try setInfo(info, rowID: rowID)
         return rowID
     }
 
@@ -812,18 +818,18 @@ private struct Patch {
         parts.replace(PXDFormat.originalPath(identifier), with: try image.pngData())
         // No painted buffer is left to show instead.
         parts.remove(PXDFormat.bitmapPath(identifier))
-        database.execute("delete from layer_tiles where layer_id = ?", [rowID])
-        database.execute(
+        try database.execute("delete from layer_tiles where layer_id = ?", [rowID])
+        try database.execute(
             "delete from storable_info where identifier = 'OriginalContentSource' and layer_identifier = ?", [identifier]
         )
-        database.execute(
+        try database.execute(
             "insert into storable_info (identifier, timestamp, content_uti, layer_identifier, user_data, options) values (?, ?, ?, ?, ?, ?)",
             ["OriginalContentSource", Value.bigEndian(timestamp), UTType.png.identifier, identifier, nil, 0]
         )
     }
 
-    private mutating func updateTiles(rowID: Int64, width: Int, height: Int) {
-        database.execute(
+    private mutating func updateTiles(rowID: Int64, width: Int, height: Int) throws {
+        try database.execute(
             "update layer_tiles set timestamp = ?, size = ? where layer_id = ?",
             [Value.bigEndian(timestamp), sizeBlob(width: width, height: height), rowID]
         )
@@ -839,7 +845,7 @@ private struct Patch {
     /// it whenever it or the layer changed.
     private mutating func writeMask(
         _ plan: Planned, info: PXDFormat.Info, position: CGPoint, angle: Double, moved: Bool, flags: inout UInt64
-    ) {
+    ) throws {
         let existing = plan.row.flatMap { structure.masks[$0.identifier] }.flatMap { structure.row($0) }
         // A mask drawn as a shape stays as it is; Easel did not read it, and
         // a layer has only one mask.
@@ -852,7 +858,7 @@ private struct Patch {
         guard let mask = plan.mask else {
             // Gone only if Easel had it to take away.
             if let existing, plan.layer.pixelmator?.maskIdentifier == existing.identifier {
-                delete(existing)
+                try delete(existing)
                 if !otherMask { flags &= ~PXDFormat.hasMaskFlag }
             }
             return
@@ -861,7 +867,7 @@ private struct Patch {
         flags |= PXDFormat.hasMaskFlag
 
         let size = plan.image.size
-        let row = maskRow(existing, parent: plan.identifier, info: info)
+        let row = try maskRow(existing, parent: plan.identifier, info: info)
         let rowID = row.id, maskInfo = row.info
 
         if plan.maskChanged || moved || existing == nil {
@@ -870,11 +876,11 @@ private struct Patch {
                 context.setBlendMode(.copy)
                 Bitmap.draw(mask.image.cgImage, in: CGRect(origin: .zero, size: size), context: context)
             }
-            guard writeMaskPixels(image, to: row, existing: existing) else { return }
+            try writeMaskPixels(image, to: row, existing: existing)
             // In the mask's own points, which may differ from the layer's.
             let backing = maskInfo.backingScale
             let toMask = info.backingScale / backing
-            setPlacement(
+            try setPlacement(
                 position: CGPoint(x: position.x * toMask, y: position.y * toMask),
                 size: CGPoint(x: size.width / backing, y: size.height / backing),
                 scale: CGPoint(x: plan.transform.scaleX, y: plan.transform.scaleY),
@@ -882,13 +888,13 @@ private struct Patch {
             )
             changed = true
         }
-        setMaskVisible(mask.isEnabled, row: row)
+        try setMaskVisible(mask.isEnabled, row: row)
     }
 
 
     /// A group's mask, saved over the whole canvas once it is no longer
     /// the one the document has.
-    private mutating func writeMask(of group: LayerGroup, identifier: String, info: PXDFormat.Info, flags: inout UInt64) {
+    private mutating func writeMask(of group: LayerGroup, identifier: String, info: PXDFormat.Info, flags: inout UInt64) throws {
         let existing = structure.masks[identifier].flatMap { structure.row($0) }
         let change = composition.canvasChange.since(database.canvasChange())
         // As it was read, it follows the canvas with the rest Easel left alone.
@@ -903,7 +909,7 @@ private struct Patch {
         guard let mask = group.mask else {
             // Gone only if Easel had it to take away.
             if let existing, group.pixelmatorMask != nil {
-                delete(existing)
+                try delete(existing)
                 if !otherMask { flags &= ~PXDFormat.hasMaskFlag }
             }
             return
@@ -911,17 +917,17 @@ private struct Patch {
         guard !otherMask else { return }
         flags |= PXDFormat.hasMaskFlag
 
-        let row = maskRow(existing, parent: identifier, info: info)
+        let row = try maskRow(existing, parent: identifier, info: info)
         let rowID = row.id, maskInfo = row.info
         let image = mask.canvasImage(size: canvas)
-        guard writeMaskPixels(image, to: row, existing: existing) else { return }
+        try writeMaskPixels(image, to: row, existing: existing)
         let backing = maskInfo.backingScale
-        setPlacement(
+        try setPlacement(
             position: CGPoint(x: canvas.width / 2 / backing, y: canvas.height / 2 / backing),
             size: CGPoint(x: canvas.width / backing, y: canvas.height / backing),
             scale: CGPoint(x: 1, y: 1), angle: 0, info: maskInfo, rowID: rowID
         )
-        setMaskVisible(mask.isEnabled, row: row)
+        try setMaskVisible(mask.isEnabled, row: row)
         placedMasks.insert(row.identifier)
         changed = true
     }
@@ -929,39 +935,39 @@ private struct Patch {
     private typealias MaskRow = (id: Int64, identifier: String, info: PXDFormat.Info)
 
     /// The row a mask is kept in, made under `parent` if there is none.
-    private mutating func maskRow(_ existing: PXDFormat.LayerRow?, parent: String, info: PXDFormat.Info) -> MaskRow {
+    private mutating func maskRow(_ existing: PXDFormat.LayerRow?, parent: String, info: PXDFormat.Info) throws -> MaskRow {
         if let existing {
             return (existing.id, existing.identifier, structure.info[existing.id] ?? PXDFormat.Info(values: [:]))
         }
         let identifier = UUID().uuidString
-        let rowID = insertRow(identifier, parent: parent, index: PXDFormat.maskIndex, type: PXDFormat.pixelLayer)
+        let rowID = try insertRow(identifier, parent: parent, index: PXDFormat.maskIndex, type: PXDFormat.pixelLayer)
         var values = maskTemplate(layerInfo: info)
         values["flags"] = Value.makeUInt64(0x150)
-        setInfo(values, rowID: rowID)
+        try setInfo(values, rowID: rowID)
         return (rowID, identifier, PXDFormat.Info(values: database.info(for: rowID)))
     }
 
-    /// Saves a mask's pixels in the form its last ones had; false when they cannot be.
-    private mutating func writeMaskPixels(_ image: CGImage, to row: MaskRow, existing: PXDFormat.LayerRow?) -> Bool {
+    private mutating func writeMaskPixels(_ image: CGImage, to row: MaskRow, existing: PXDFormat.LayerRow?) throws {
         let template = existing.flatMap { parts.data(PXDFormat.bitmapPath($0.identifier)) }
             .flatMap(PXDFormat.BitmapBuffer.init) ?? greyTemplate()
-        guard let buffer = PXDWriter.bitmapBuffer(image, like: template, timestamp: timestamp) else { return false }
+        guard let buffer = PXDWriter.bitmapBuffer(image, like: template, timestamp: timestamp) else {
+            throw PXDWriter.Failure.writeFailed
+        }
         parts.replace(PXDFormat.bitmapPath(row.identifier), with: buffer)
         if existing != nil {
-            updateTiles(rowID: row.id, width: image.width, height: image.height)
+            try updateTiles(rowID: row.id, width: image.width, height: image.height)
         } else {
-            database.execute(
+            try database.execute(
                 "insert into layer_tiles (layer_id, identifier, timestamp, size, format, metadata) values (?, ?, ?, ?, ?, ?)",
                 [row.id, Value.makeString(row.identifier), Value.bigEndian(timestamp),
                  sizeBlob(width: image.width, height: image.height), Array(template.format), nil]
             )
         }
-        return true
     }
 
-    private mutating func setMaskVisible(_ isVisible: Bool, row: MaskRow) {
+    private mutating func setMaskVisible(_ isVisible: Bool, row: MaskRow) throws {
         let flags = row.info.flags & ~PXDFormat.visibleFlag | (isVisible ? PXDFormat.visibleFlag : 0)
-        if flags != row.info.flags { set("flags", Value.makeUInt64(flags), rowID: row.id, old: row.info["flags"]) }
+        if flags != row.info.flags { try set("flags", Value.makeUInt64(flags), rowID: row.id, old: row.info["flags"]) }
     }
 
     /// A new mask's settings: another mask's in the document when there is
@@ -1007,7 +1013,7 @@ private struct Patch {
 
     /// Puts every row Easel placed in its group and order, top first, and
     /// keeps each row Easel did not read just above the layer it was above.
-    private mutating func arrange(tree: [String: [String]], kept: Set<String>, used: Set<String>) {
+    private mutating func arrange(tree: [String: [String]], kept: Set<String>, used: Set<String>) throws {
         var containers = Set(tree.keys)
         containers.formUnion(kept)
         // Where each row is now, new rows included.
@@ -1052,7 +1058,7 @@ private struct Patch {
             for (offset, identifier) in order.enumerated() {
                 let index = start + offset
                 guard let current = places[identifier], current.parent != parent || current.index != index else { continue }
-                database.execute(
+                try database.execute(
                     "update document_layers set parent_identifier = ?, index_at_parent = ? where identifier = ?",
                     [parent, index, identifier]
                 )
@@ -1066,7 +1072,7 @@ private struct Patch {
     /// Moves what Easel did not read — text, shapes, layers it could not
     /// decode, and masks it does not write — the way changes to the canvas
     /// moved the layers since the document was read or last written.
-    private mutating func followCanvas() {
+    private mutating func followCanvas() throws {
         let applied = database.canvasChange()
         guard composition.canvasChange != applied || oldCanvas != canvas else { return }
         let change = composition.canvasChange.since(applied)
@@ -1082,7 +1088,7 @@ private struct Patch {
                         continue
                     }
                     if placedMasks.contains(row.identifier) { continue }
-                    move(row, info: info, by: change)
+                    try move(row, info: info, by: change)
                 }
             }
             for row in structure.rows where remaining.contains(row.identifier) && structure.warps[row.identifier] != nil {
@@ -1094,16 +1100,15 @@ private struct Patch {
                     }
                     return CGPoint(x: placed.x / backing, y: (canvas.height - placed.y) / backing)
                 }
-                if let moved { set(PXDFormat.Warp.key, moved, rowID: row.id, old: json) }
+                if let moved { try set(PXDFormat.Warp.key, moved, rowID: row.id, old: json) }
             }
         }
-        if let note = try? JSONEncoder().encode(composition.canvasChange) {
-            database.execute("insert into document_info (key, value) values (?, ?)", [PXDFormat.canvasChangeKey, [UInt8](note)])
-        }
+        let note = try JSONEncoder().encode(composition.canvasChange)
+        try database.execute("insert into document_info (key, value) values (?, ?)", [PXDFormat.canvasChangeKey, [UInt8](note)])
         changed = true
     }
 
-    private mutating func move(_ row: PXDFormat.LayerRow, info: PXDFormat.Info, by change: CanvasChange) {
+    private mutating func move(_ row: PXDFormat.LayerRow, info: PXDFormat.Info, by change: CanvasChange) throws {
         guard let position = info.position else { return }
         let backing = info.backingScale
         // From Pixelmator's points, up from the bottom left, to the canvas's
@@ -1117,22 +1122,22 @@ private struct Patch {
         // Text turns with the canvas but, as Pixelmator keeps it, is never
         // mirrored.
         if row.type == PXDFormat.textLayer { scale = CGPoint(x: abs(scale.x), y: abs(scale.y)) }
-        setPlacement(
+        try setPlacement(
             position: CGPoint(x: placement.position.x / backing, y: (canvas.height - placement.position.y) / backing),
             size: info.size ?? .zero, scale: scale, angle: angle, info: info, rowID: row.id
         )
     }
 
-    private mutating func resizeCanvasIfNeeded() {
+    private mutating func resizeCanvasIfNeeded() throws {
         let width = Int(canvas.width), height = Int(canvas.height)
         guard let current = database.documentSize(), current != canvas, width > 0, height > 0 else { return }
-        database.execute("update document_info set value = ? where key = 'size'", [sizeBlob(width: width, height: height)])
+        try database.execute("update document_info set value = ? where key = 'size'", [sizeBlob(width: width, height: height)])
         changed = true
     }
 
     /// Pixelmator remembers which layers were selected; a deleted one is
     /// forgotten rather than left pointing nowhere.
-    private mutating func forgetDeletedSelection() {
+    private mutating func forgetDeletedSelection() throws {
         var selection: [UInt8] = []
         database.query("select value from document_meta where key = 'selected-layers'") { statement in
             selection = PXDFormat.Database.blob(statement, 0)
@@ -1142,7 +1147,7 @@ private struct Patch {
         let remaining = Set(database.layers().map(\.identifier))
         let gone = structure.rows.contains { !remaining.contains($0.identifier) && text.contains($0.identifier) }
         if gone {
-            database.execute("delete from document_meta where key = 'selected-layers'")
+            try database.execute("delete from document_meta where key = 'selected-layers'")
             changed = true
         }
     }
