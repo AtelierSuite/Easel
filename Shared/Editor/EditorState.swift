@@ -201,6 +201,8 @@ final class EditorState {
     /// should be grey, to balance the picture's colour by it.
     @ObservationIgnored var neutralPick: ((RGBAColor) -> Void)?
     var isPickingNeutral = false
+    /// Whether the touch now down picked the neutral grey, which is all it does.
+    @ObservationIgnored private var touchPickedNeutral = false
     /// Whether magic select picks only the run of colour touching the tap,
     /// or that colour anywhere in the picture.
     var selectsContiguously = true
@@ -1055,6 +1057,7 @@ final class EditorState {
         }
         // Touching down ends a hover.
         hoverPoint = nil
+        touchPickedNeutral = isPickingNeutral
         if isPickingNeutral {
             isPickingNeutral = false
             if let color = CompositionRenderer.color(at: point, in: composition) { neutralPick?(color) }
@@ -1179,7 +1182,7 @@ final class EditorState {
             }
             return
         }
-        guard let last = points.last else { return }
+        guard let last = points.last, !touchPickedNeutral else { return }
         if isSmudging {
             continueSmudge(to: points.map(\.location))
             return
@@ -1331,6 +1334,10 @@ final class EditorState {
             finishEdgeStroke()
             return
         }
+        if touchPickedNeutral {
+            touchPickedNeutral = false
+            return
+        }
         if isSmudging {
             if let blocker = paintingBlocker(), isTap {
                 errorMessage = blocker
@@ -1456,6 +1463,7 @@ final class EditorState {
     /// A second finger came down, or the system took the touch: nothing the
     /// gesture had started is kept.
     func toolCancelled() {
+        touchPickedNeutral = false
         edgeStroke = []
         activeStroke = nil
         predictedStrokePoints = []
