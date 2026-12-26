@@ -22,8 +22,6 @@ struct PhotoEditingSession: @unchecked Sendable {
     /// recorded as a reference instead of a copy of its pixels.
     let original: LayerImage
     let composition: Composition
-    /// Whether the composition came back from an earlier Easel edit.
-    let isResumed: Bool
 
     /// The layers saved with the edit this session started from, which a
     /// new edit replaces.
@@ -52,13 +50,13 @@ struct PhotoEditingSession: @unchecked Sendable {
            let archive = PhotoEditPayload.decode(data.data),
            let composition = try? CompositionArchive.composition(from: archive, original: original) {
             PhotoEditPayload.finishDiscarding(replacedBy: data.data)
-            return PhotoEditingSession(input: input, original: original, composition: composition, isResumed: true)
+            return PhotoEditingSession(input: input, original: original, composition: composition)
         }
         let name = String(localized: "Layer.DefaultName.Photo")
         let composition = Composition(
             size: original.size, layers: [Layer(name: name, image: original, canvasSize: original.size)]
         )
-        return PhotoEditingSession(input: input, original: original, composition: composition, isResumed: false)
+        return PhotoEditingSession(input: input, original: original, composition: composition)
     }
 
     /// The finished edit: the flattened picture at the place Photos asked for,

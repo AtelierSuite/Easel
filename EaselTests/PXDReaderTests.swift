@@ -497,10 +497,9 @@ struct PXDReaderTests {
     /// Sixteen-bit layers saved with LZ4, red first, come down to eight bits.
     @Test func sixteenBitLZ4LayersComeIn() throws {
         let pixel: [UInt8] = [0xFF, 0xFF, 0, 0, 0, 0, 0xFF, 0xFF]
-        var pixels = PXDPixels(
+        let pixels = PXDPixels(
             bytes: Array(Array(repeating: pixel, count: 6).joined()), width: 3, height: 2, bits: 16, compression: 4
         )
-        pixels.channels = 4
         let wrapper = try PXDBuilder(canvas: (3, 2), layers: [
             .init(index: 0, type: 1, name: "Deep", position: CGPoint(x: 1.5, y: 1), size: CGSize(width: 3, height: 2),
                   pixels: pixels),

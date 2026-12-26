@@ -117,24 +117,20 @@ func roundedFont(ofSize size: CGFloat, weight: NSFont.Weight) -> NSFont {
 struct Line {
     let text: String
     let attributes: [NSAttributedString.Key: Any]
-    let font: NSFont
     let size: NSSize
 
     init(_ text: String, size: CGFloat, weight: NSFont.Weight, color: NSColor, maxWidth: CGFloat) {
         var fontSize = size
-        var font = roundedFont(ofSize: fontSize, weight: weight)
         var attributes: [NSAttributedString.Key: Any] = [:]
         var lineSize = NSSize.zero
         while fontSize > 10 {
-            font = roundedFont(ofSize: fontSize, weight: weight)
-            attributes = [.font: font, .foregroundColor: color]
+            attributes = [.font: roundedFont(ofSize: fontSize, weight: weight), .foregroundColor: color]
             lineSize = (text as NSString).size(withAttributes: attributes)
             if lineSize.width <= maxWidth { break }
             fontSize -= 2
         }
         self.text = text
         self.attributes = attributes
-        self.font = font
         self.size = lineSize
         (inkTop, inkBottom) = Line.inkInsets(of: text, attributes: attributes, size: lineSize)
     }

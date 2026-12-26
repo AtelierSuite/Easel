@@ -22,7 +22,7 @@ struct MacDocumentTests {
         let original = sampleComposition()
         document.composition = original
 
-        let wrapper = try document.fileWrapper(ofType: UTType.easelImage.identifier)
+        let wrapper = try EaselDocument(composition: original).written(as: .easelImage, existing: nil)
         #expect(wrapper.isDirectory)
 
         let reopened = ImageDocument()
@@ -44,7 +44,7 @@ struct MacDocumentTests {
         let document = ImageDocument()
         document.composition = sampleComposition()
 
-        let wrapper = try document.fileWrapper(ofType: UTType.photoshopImage.identifier)
+        let wrapper = try EaselDocument(composition: document.composition).written(as: .photoshopImage, existing: nil)
         let reopened = ImageDocument()
         try reopened.read(from: wrapper, ofType: UTType.photoshopImage.identifier)
         #expect(reopened.composition.size == document.composition.size)

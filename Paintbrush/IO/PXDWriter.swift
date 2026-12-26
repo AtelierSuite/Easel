@@ -67,8 +67,6 @@ package enum PXDWriter {
             return wrapper(at: path)?.regularFileContents
         }
 
-        package func exists(_ path: String) -> Bool { data(path) != nil }
-
         package func replace(_ path: String, with data: Data) {
             replaced[path] = data
             removed.remove(path)
@@ -758,34 +756,27 @@ private struct Patch {
     }
 
     /// Writes whichever of place, size, scale and angle changed, by more
-    /// than reading and writing them back would; true when any did.
-    @discardableResult
+    /// than reading and writing them back would.
     private mutating func setPlacement(
         position: CGPoint, size: CGPoint, scale: CGPoint, angle: Double, info: PXDFormat.Info, rowID: Int64
-    ) -> Bool {
+    ) {
         func differs(_ a: CGPoint?, _ b: CGPoint) -> Bool {
             guard let a else { return true }
             return abs(a.x - b.x) > 1e-6 * max(1, abs(b.x)) || abs(a.y - b.y) > 1e-6 * max(1, abs(b.y))
         }
-        var moved = false
         if differs(info.position, position) {
             set("position", Value.makePoint("PTPt", position), rowID: rowID, old: info["position"])
-            moved = true
         }
         if differs(info.size, size) {
             set("size", Value.makePoint("PTSz", size), rowID: rowID, old: info["size"])
-            moved = true
         }
         if differs(info["scale"].flatMap(Value.point), scale) {
             set("scale", Value.makePoint("PTPt", scale), rowID: rowID, old: info["scale"])
-            moved = true
         }
         let turn = abs((info.angle - angle).truncatingRemainder(dividingBy: 360))
         if info["angle"] == nil || min(turn, 360 - turn) > 1e-6 {
             set("angle", Value.makeDouble("PTFl", angle), rowID: rowID, old: info["angle"])
-            moved = true
         }
-        return moved
     }
 
     private mutating func insertLayer(_ identifier: String, shape: Bool) -> Int64 {

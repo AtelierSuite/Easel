@@ -111,13 +111,6 @@ final class ImageDocument: NSDocument {
         fileContents = fileWrapper
     }
 
-    override func fileWrapper(ofType typeName: String) throws -> FileWrapper {
-        guard let contentType = UTType(typeName) else { throw CocoaError(.fileWriteUnknown) }
-        let written = try EaselDocument(composition: composition).written(as: contentType, existing: fileContents)
-        fileContents = written
-        return written
-    }
-
     nonisolated override func write(
         to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,
         originalContentsURL absoluteOriginalContentsURL: URL?

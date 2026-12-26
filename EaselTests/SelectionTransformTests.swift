@@ -1,5 +1,4 @@
 import CoreGraphics
-import SwiftUI
 import Testing
 @testable import Easel
 @testable import Paintbrush

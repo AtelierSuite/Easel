@@ -13,8 +13,6 @@ struct VectorNodeRef: Equatable, Sendable {
     var layerID: Layer.ID
     var path: Int
     var node: Int
-
-    var pathRef: VectorPathRef { VectorPathRef(layerID: layerID, path: path) }
 }
 
 /// What a drag on a path is moving. Starting points are in canvas pixels:

@@ -334,12 +334,6 @@ extension LayerFilter {
         }
     }
 
-    /// The filter's centre, from its fractions of the layer, in Core
-    /// Image's coordinates.
-    private func point(in extent: CGRect) -> CGPoint {
-        CGPoint(x: extent.minX + centerX * extent.width, y: extent.minY + (1 - centerY) * extent.height)
-    }
-
     /// A chain of filters, run in order.
     package static func apply(_ filters: [LayerFilter], to input: CIImage) -> CIImage {
         var image = input

@@ -12,7 +12,7 @@ struct PainterTests {
         let canvas = TestImages.solid(.clear, width: 20, height: 20)
         let stroke = Stroke(
             points: [StrokePoint(location: CGPoint(x: 2, y: 10)), StrokePoint(location: CGPoint(x: 18, y: 10))],
-            settings: BrushSettings(size: 4, color: red), isEraser: false
+            settings: BrushSettings(size: 4, color: red), kind: .paint
         )
         let painted = Painter.paint(stroke, onto: canvas)
         #expect(TestImages.isRed(painted, x: 10, y: 10))
@@ -23,7 +23,7 @@ struct PainterTests {
         let canvas = TestImages.solid(red, width: 20, height: 20)
         let stroke = Stroke(
             points: [StrokePoint(location: CGPoint(x: 2, y: 10)), StrokePoint(location: CGPoint(x: 18, y: 10))],
-            settings: BrushSettings(size: 4), isEraser: true
+            settings: BrushSettings(size: 4), kind: .erase
         )
         let erased = Painter.paint(stroke, onto: canvas)
         #expect(TestImages.isClear(erased, x: 10, y: 10))
@@ -34,7 +34,7 @@ struct PainterTests {
         let canvas = TestImages.solid(.clear, width: 20, height: 20)
         let stroke = Stroke(
             points: [StrokePoint(location: CGPoint(x: 0, y: 10)), StrokePoint(location: CGPoint(x: 20, y: 10))],
-            settings: BrushSettings(size: 6, color: red), isEraser: false,
+            settings: BrushSettings(size: 6, color: red), kind: .paint,
             clip: Selection(shape: .rectangle(CGRect(x: 0, y: 0, width: 10, height: 20)))
         )
         let painted = Painter.paint(stroke, onto: canvas)
@@ -51,7 +51,7 @@ struct PainterTests {
                 StrokePoint(location: CGPoint(x: 2, y: 10)), StrokePoint(location: CGPoint(x: 18, y: 10)),
                 StrokePoint(location: CGPoint(x: 2, y: 11)),
             ],
-            settings: BrushSettings(size: 4, opacity: 0.5, color: .black), isEraser: false
+            settings: BrushSettings(size: 4, opacity: 0.5, color: .black), kind: .paint
         )
         let value = TestImages.pixel(Painter.paint(stroke, onto: canvas), x: 10, y: 10).red
         #expect(value >= 100)

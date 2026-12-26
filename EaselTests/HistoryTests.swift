@@ -82,11 +82,11 @@ struct HistoryTests {
         state.attach(to: target) { published = $0 }
         state.edited = { history.record(from: $0, to: $1) }
         history.attach(to: nil, read: { state.read() }, write: { state.write($0) }, restored: { state.showRestored($0) })
-        state.actionSelectionChanged = { before, after in
-            history.recordSelection(from: before, to: after) { state.selection = $0 }
-        }
         state.selectAll()
         let original = state.selection
+        state.selectionEdited = { before, after in
+            history.recordSelection(from: before, to: after) { state.restoreSelection($0) }
+        }
         state.playAction(on: target.layers[0].id, batch: false)
         let expected = Selection(shape: .ellipse(CGRect(x: 2, y: 6, width: 10, height: 12)), isInverted: true)
         #expect(state.selection == expected)

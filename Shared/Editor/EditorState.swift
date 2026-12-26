@@ -239,7 +239,6 @@ final class EditorState {
 
     @ObservationIgnored var selectionEdited: (_ old: Selection?, _ new: Selection?) -> Void = { _, _ in }
     @ObservationIgnored private var isSuppressingSelectionHistory = false
-    @ObservationIgnored var actionSelectionChanged: (Selection?, Selection?) -> Void = { _, _ in }
 
     func restoreSelection(_ selection: Selection?) {
         isSuppressingSelectionHistory = true
@@ -259,7 +258,6 @@ final class EditorState {
         var next = selection
         picture.playAction(on: id, batch: batch, selection: &next)
         if next != selection {
-            actionSelectionChanged(selection, next)
             selection = next
         }
         if picture != composition { write(picture) }
@@ -1039,11 +1037,6 @@ final class EditorState {
     var editsFilterMask: Bool { activeGroupID == nil && isEditingFilterMask && activeLayer?.filterMask != nil }
 
     var editsAnyMask: Bool { editsGroupMask || editsMask || editsFilterMask }
-
-    /// Selection outline for clipping, in canvas pixels.
-    var selectionPath: CGPath? {
-        selection.map { $0.path(in: read().size) }
-    }
 
     // MARK: - Gestures
 

@@ -12,7 +12,6 @@ final class EditorViewController: NSSplitViewController {
     private let name: () -> String
     private var canvas: CanvasViewController!
     private(set) var inspectorItem: NSSplitViewItem!
-    private var isFollowingInspector = false
     /// The panel each page of the inspector last showed, to come back to.
     private var lastPanels: [InspectorPage: EditorPanel] = [.format: .layers, .document: .history]
     private var lastObservedPanel: EditorPanel?
