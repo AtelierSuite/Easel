@@ -470,17 +470,32 @@ package enum PSDSmartFilters {
         return items
     }
 
+    private static func looksLike(_ read: LayerFilter, _ filter: LayerFilter) -> Bool {
+        func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) <= max(abs(a), abs(b), 0.01) * 0.001 }
+        func nearTurn(_ a: Double, _ b: Double) -> Bool { abs((a - b).remainder(dividingBy: 360)) < 0.05 }
+        let count = max(read.values?.count ?? 0, filter.values?.count ?? 0)
+        return read.kind == filter.kind
+            // A gradient map's is its opacity, which is written apart.
+            && (filter.kind == .gradientMap || near(read.amount, filter.amount))
+            && near(read.radius ?? 0, filter.radius ?? 0) && nearTurn(read.angle, filter.angle)
+            && (0..<count).allSatisfy { near(read.value($0), filter.value($0)) }
+    }
+
     /// Photoshop's name, id and settings for one filter.
     private static func settings(for filter: LayerFilter, placement: Placement) -> (String, Int32, PSDDescriptor)? {
         if let record = filter.photoshopFilter {
-            // As Photoshop had it, unchanged here.
+            // As Photoshop had it, unless the layer's size or turn no longer
+            // makes the same of it.
             var descriptor = PSDDescriptor(classID: "null")
+            var known = PSDDescriptor(classID: fourCC(UInt32(bitPattern: record.id)))
             if let data = record.settings {
                 var reader = BigEndianReader(bytes: [UInt8](data))
                 _ = try? reader.uint32()
-                if let read = try? PSDDescriptor.read(&reader) { descriptor = read }
+                if let read = try? PSDDescriptor.read(&reader) { (descriptor, known) = (read, read) }
             }
-            return (record.name, record.id, descriptor)
+            if let read = Self.filter(from: known, placement: placement), looksLike(read, filter) {
+                return (record.name, record.id, descriptor)
+            }
         }
         let unit = placement.unit
         func entry(_ name: String, _ classID: String, _ items: [(key: String, value: PSDDescriptor.Value)]) -> (String, Int32, PSDDescriptor) {
