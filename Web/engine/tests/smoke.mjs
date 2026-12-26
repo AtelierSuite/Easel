@@ -359,6 +359,17 @@ await test("the pen draws a path, and its points move and go", () => {
   assert.equal(r.rows.length, 1);
 });
 
+await test("damaged pictures are refused and the engine goes on", () => {
+  const first = 8 + 8 + 13 + 4;
+  for (const [at, value] of [[first, 0xffffffff], [first, 0x7ffffff8], [16, 0xffffffff], [20, 0x80000000]]) {
+    const damaged = png.slice();
+    new DataView(damaged.buffer).setUint32(at, value);
+    assert.equal(engine.call({ op: "open", name: "damaged.png" }, damaged).response.ok, false);
+  }
+  const { response } = call({ op: "open", name: "whole.png" }, png);
+  call({ op: "close", doc: response.doc });
+});
+
 await test("paths take gradients, patterns, stroke styles and text, grow, outline and build", () => {
   const { response } = call({ op: "new", width: 60, height: 60, fill: [1, 1, 1, 1] });
   const doc = response.doc;
