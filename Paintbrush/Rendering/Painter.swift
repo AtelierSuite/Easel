@@ -118,16 +118,15 @@ package enum Painter {
         let region = floodRegion(in: pixels, seedX: seedX, seedY: seedY, tolerance: tolerance)
         let allowed = clip.map { $0.coverage(width: width, height: height) }
         let fill = premultipliedBytes(of: color)
-        let inverse = 1 - fill.alpha
-
         pixels.bytes.withUnsafeMutableBufferPointer { bytes in
             for index in 0..<(width * height) where region[index] != 0 {
-                if let allowed, allowed[index] == 0 { continue }
-                let offset = index * 4
-                bytes[offset] = UInt8(min(255, fill.red + Double(bytes[offset]) * inverse))
-                bytes[offset + 1] = UInt8(min(255, fill.green + Double(bytes[offset + 1]) * inverse))
-                bytes[offset + 2] = UInt8(min(255, fill.blue + Double(bytes[offset + 2]) * inverse))
-                bytes[offset + 3] = UInt8(min(255, fill.alpha * 255 + Double(bytes[offset + 3]) * inverse))
+                let share = allowed.map { Double($0[index]) / 255 } ?? 1
+                guard share > 0 else { continue }
+                let offset = index * 4, inverse = 1 - fill.alpha * share
+                bytes[offset] = UInt8(min(255, fill.red * share + Double(bytes[offset]) * inverse))
+                bytes[offset + 1] = UInt8(min(255, fill.green * share + Double(bytes[offset + 1]) * inverse))
+                bytes[offset + 2] = UInt8(min(255, fill.blue * share + Double(bytes[offset + 2]) * inverse))
+                bytes[offset + 3] = UInt8(min(255, fill.alpha * share * 255 + Double(bytes[offset + 3]) * inverse))
             }
         }
         return pixels.makeImage()

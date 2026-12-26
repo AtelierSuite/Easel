@@ -74,6 +74,15 @@ struct PainterTests {
         #expect(TestImages.isRed(filled, x: 7, y: 7))
     }
 
+    @Test func floodFillFollowsASoftSelection() throws {
+        let mask = try #require(SelectionMask(bytes: [255, 128, 1, 0], width: 4, height: 1))
+        let image = try #require(Painter.floodFill(
+            TestImages.solid(.clear, width: 4, height: 1), at: .zero, with: red, tolerance: 0, clip: Selection(shape: .mask(mask))
+        ))
+        let alphas = (0..<4).map { TestImages.pixel(image, x: $0, y: 0).alpha }
+        #expect(alphas[0] == 255 && abs(alphas[1] - 128) <= 1 && alphas[2] <= 1 && alphas[3] == 0)
+    }
+
     @Test func floodFillOffTheImageDoesNothing() {
         #expect(Painter.floodFill(TestImages.halves(), at: CGPoint(x: 40, y: 1), with: red, tolerance: 0, clip: nil) == nil)
     }
