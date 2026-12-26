@@ -1741,9 +1741,7 @@ class PenTool {
     if (path) {
       const first = path.nodes[0];
       if (path.nodes.length > 1 && Math.hypot(first.x - point.x, first.y - point.y) < reach) {
-        path.closed = true;
-        this.save();
-        this.finish();
+        this.drag = { closing: true };
         return;
       }
       path.nodes.push({ x: point.x, y: point.y, in: null, out: null, smooth: false });
@@ -1763,7 +1761,7 @@ class PenTool {
 
   /** Dragging after placing a point pulls out its handles, making a curve; a short wobble keeps a corner. */
   update(points) {
-    if (!this.drag || !this.path) return;
+    if (!this.drag || this.drag.closing || !this.path) return;
     const p = points.at(-1), start = this.drag.start;
     if (Math.hypot(p.x - start.x, p.y - start.y) <= VECTOR_REACH / this.window.zoom / 4) return;
     const node = this.path.nodes.at(-1);
@@ -1775,12 +1773,24 @@ class PenTool {
 
   end() {
     if (!this.drag) return;
+    const { closing } = this.drag;
     this.drag = null;
-    if (this.path?.nodes.length > 1) this.save();
+    if (closing && this.path) {
+      this.path.closed = true;
+      this.save();
+      this.finish();
+    } else if (this.path?.nodes.length > 1) this.save();
     else this.show();
   }
 
   cancel() {
+    if (this.drag && !this.drag.closing && this.path) {
+      this.path.nodes.pop();
+      if (!this.path.nodes.length) {
+        this.path = null;
+        this.tools.renderOptions();
+      }
+    }
     this.drag = null;
     this.show();
   }
