@@ -87,11 +87,13 @@ package enum SVGWriter {
             let clipped = unit.clipped.filter { $0.isVisible && $0.opacity > 0 }
             if !clipped.isEmpty {
                 let isExpressible = !clipped.contains { $0.isAdjustment || $0.blendMode.isCustom }
-                if isExpressible, let element = element(for: base, defs: &defs), let clip = clipPath(for: base, defs: &defs) {
+                let savedDefs = defs.count
+                if isExpressible, let clip = clipPath(for: base, defs: &defs), let element = element(for: base, defs: &defs) {
                     body.append(element)
                     let inside = clipped.map { self.element(for: $0, defs: &defs) ?? raster($0) }.joined(separator: "\n")
                     body.append("<g clip-path=\"url(#\(clip))\">\n\(inside)\n</g>")
                 } else {
+                    defs.removeLast(defs.count - savedDefs)
                     body.append(canvasImage([base] + unit.clipped))
                 }
                 continue
@@ -164,26 +166,44 @@ package enum SVGWriter {
         return group(for: layer, content: content)
     }
 
-    /// The outline of a vector or text layer, for what is clipped to it.
     private static func clipPath(for layer: Layer, defs: inout [String]) -> String? {
+        guard layer.opacity >= 1, layer.blendMode == .normal, layer.activeMask == nil,
+              !layer.hasActiveFilters, !layer.isStyled else { return nil }
         // A clip path holds shapes and text only, so each carries the
         // layer's placement itself.
         let t = layer.affineTransform
         let placement = "transform=\"matrix(\(number(t.a)) \(number(t.b)) \(number(t.c)) \(number(t.d)) \(number(t.tx)) \(number(t.ty)))\""
         let shape: String
         if let vector = layer.vector {
-            shape = vector.paths.filter(\.isClosed).map {
+            guard !vector.paths.isEmpty, vector.paths.allSatisfy(isOpaqueClipOutline) else { return nil }
+            shape = vector.paths.map {
                 "<path \(placement) d=\"\(pathData($0.cgPath))\" clip-rule=\"evenodd\"/>\n"
             }.joined()
-            guard !shape.isEmpty else { return nil }
         } else if let text = layer.text {
+            guard text.background == nil, text.outline == nil, text.color.alpha >= 1,
+                  (text.runs ?? []).allSatisfy({ ($0.style.color?.alpha ?? 1) >= 1 && $0.style.isUnderlined != true }) else {
+                return nil
+            }
             shape = textElements(text, forClipping: true).replacingOccurrences(of: "<text ", with: "<text \(placement) ")
+            guard !shape.isEmpty else { return nil }
         } else {
             return nil
         }
         let id = "clip\(defs.count)"
         defs.append("<clipPath id=\"\(id)\">\n\(shape)</clipPath>")
         return id
+    }
+
+    private static func isOpaqueClipOutline(_ path: VectorPath) -> Bool {
+        guard path.isClosed, !path.nodes.isEmpty, path.text == nil, path.fillPattern == nil,
+              path.stroke == nil || path.strokeWidth <= 0,
+              !(path.paints?.contains { $0.width != nil } ?? false) else { return false }
+        if let gradient = path.fillGradient {
+            if path.fill != nil, gradient.sortedStops.allSatisfy({ $0.color.alpha >= 1 }) { return true }
+        } else if let fill = path.fill, fill.alpha >= 1 {
+            return true
+        }
+        return path.paints?.contains { $0.width == nil && $0.color.alpha >= 1 } ?? false
     }
 
     // MARK: - Text

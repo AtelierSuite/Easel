@@ -405,6 +405,33 @@ struct SVGFidelityTests {
         #expect(out.contains("fill=\"#0000FF\""))
     }
 
+    @Test func clippingGroupsWithMaskedOrTranslucentBaseAreRasterized() throws {
+        var cover = box(RGBAColor(red: 0, green: 0, blue: 1), at: 50)
+        cover.isClipped = true
+
+        var masked = box()
+        masked.mask = LayerMask(image: LayerImage(Bitmap.solid(size: masked.image.size, color: .clear)))
+        var fadedLayer = box()
+        fadedLayer.opacity = 0.5
+        let translucentFill = box(RGBAColor(red: 1, green: 0, blue: 0, alpha: 0.5))
+        var blurred = box()
+        blurred.filters = [LayerFilter(kind: .gaussianBlur)]
+        var stroked = box()
+        var strokedVector = try #require(stroked.vector)
+        strokedVector.paths[0].stroke = .black
+        strokedVector.paths[0].strokeWidth = 6
+        stroked.setVector(strokedVector)
+        let translucentText = TextContent(string: "Hi", fontSize: 30, color: RGBAColor(red: 1, green: 0, blue: 0, alpha: 0.5))
+        let textLayer = Layer(name: "Text", image: LayerImage(TextRenderer.render(translucentText)), text: translucentText,
+                              transform: LayerTransform(position: CGPoint(x: 50, y: 50)))
+
+        for base in [masked, fadedLayer, translucentFill, blurred, stroked, textLayer] {
+            let out = try svg([base, cover])
+            #expect(!out.contains("<clipPath"))
+            #expect(out.contains("data:image/png"))
+        }
+    }
+
     @Test func whatSVGCannotSayIsStillDrawnOut() throws {
         var layer = box()
         layer.filters = [LayerFilter(kind: .motionBlur)]
