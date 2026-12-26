@@ -204,7 +204,13 @@ public sealed partial class MainWindow
         using var input = new InMemoryRandomAccessStream();
         await input.WriteAsync(bytes.AsBuffer());
         input.Seek(0);
-        var decoder = await BitmapDecoder.CreateAsync(input);
+        return await PngBytes(input);
+    }
+
+    /// A picture Windows can decode, as PNG.
+    static async Task<byte[]> PngBytes(IRandomAccessStream picture)
+    {
+        var decoder = await BitmapDecoder.CreateAsync(picture);
         using var bitmap = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Rgba8, BitmapAlphaMode.Straight);
         using var output = new InMemoryRandomAccessStream();
         var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, output);
@@ -686,15 +692,7 @@ public sealed partial class MainWindow
         }
         var reference = await content.GetBitmapAsync();
         using var stream = await reference.OpenReadAsync();
-        var decoder = await BitmapDecoder.CreateAsync(stream);
-        using var bitmap = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Rgba8, BitmapAlphaMode.Straight);
-        using var output = new InMemoryRandomAccessStream();
-        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, output);
-        encoder.SetSoftwareBitmap(bitmap);
-        await encoder.FlushAsync();
-        var bytes = new byte[output.Size];
-        output.Seek(0);
-        await output.ReadAsync(bytes.AsBuffer(), (uint)output.Size, InputStreamOptions.None);
+        var bytes = await PngBytes(stream);
         await Edit("layers", new JsonObject { ["action"] = "addImage", ["name"] = Loc.T("Layers.Paste") }, all: true, payload: bytes);
     }
 

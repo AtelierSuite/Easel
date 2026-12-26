@@ -1,3 +1,4 @@
+global using Colors = Microsoft.UI.Colors;
 using System.Numerics;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Brushes;
@@ -191,7 +192,6 @@ public sealed class CanvasView : Grid
         picture = null;
         pendingPixels = null;
         DocumentWidth = DocumentHeight = 0;
-        selection = null;
         control.Invalidate();
     }
 
@@ -522,10 +522,4 @@ public sealed class CanvasView : Grid
         }
         e.Handled = true;
     }
-}
-
-static class Colors
-{
-    public static readonly Color White = Color.FromArgb(255, 255, 255, 255);
-    public static readonly Color Black = Color.FromArgb(255, 0, 0, 0);
 }
