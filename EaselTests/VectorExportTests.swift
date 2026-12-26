@@ -162,6 +162,28 @@ struct VectorExportTests {
         #expect(svg.contains("fill=\"url(#gradient0)\""))
     }
 
+    @Test func svgDrawsOutBlendsFillsAndMasksItCannotSay() throws {
+        func isDrawnOut(_ change: (inout Composition) -> Void) throws -> Bool {
+            var composition = sample()
+            change(&composition)
+            let svg = try #require(String(data: SVGWriter.data(for: composition), encoding: .utf8))
+            return !svg.contains("fill=\"#FF0000\"")
+        }
+        #expect(try !isDrawnOut { _ in })
+        #expect(try isDrawnOut { $0.layers[1].blendMode = .divide })
+        #expect(try isDrawnOut { $0.layers[1].fillOpacity = 0.5 })
+        #expect(try isDrawnOut {
+            $0.layers[1].filters = [LayerFilter(kind: .gaussianBlur)]
+            $0.layers[1].filterMask = LayerMask(image: LayerImage(Bitmap.solid(size: $0.layers[1].image.size, color: .clear)))
+        })
+        #expect(try isDrawnOut {
+            var adjustment = $0.emptyLayer()
+            adjustment.adjustment = LayerFilter(kind: .sepia)
+            adjustment.isClipped = true
+            $0.layers.append(adjustment)
+        })
+    }
+
     @Test func layersSVGCannotDrawBecomePixels() throws {
         var composition = sample()
         composition.layers[1].filters = [LayerFilter(kind: .motionBlur)]
