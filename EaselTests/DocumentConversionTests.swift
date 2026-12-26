@@ -1,6 +1,7 @@
 import Foundation
 import ImageIO
 import Testing
+import UniformTypeIdentifiers
 @testable import Easel
 @testable import Paintbrush
 
@@ -64,6 +65,25 @@ struct DocumentConversionTests {
 
         let small = try ImageCodec.encode(TestImages.solid(.white), as: .png)
         let read = try EaselDocument.composition(from: FileWrapper(regularFileWithContents: small), contentType: .png)
+        #expect(read.writeBackLosses.isEmpty)
+    }
+
+    /// Only the first frame or page is read, so the file is left whole.
+    @Test(arguments: [UTType.gif, .tiff]) func picturesWithSeveralFramesAreLeftAsTheyWere(type: UTType) throws {
+        let data = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(data, type.identifier as CFString, 3, nil))
+        for color in [RGBAColor.white, .black, .white] { CGImageDestinationAddImage(destination, TestImages.solid(color), nil) }
+        #expect(CGImageDestinationFinalize(destination))
+        let file = FileWrapper(regularFileWithContents: data as Data)
+        var document = EaselDocument(composition: try EaselDocument.composition(from: file, contentType: type))
+        #expect(document.composition.writeBackLosses == [.frames])
+        document.composition.layers[0].opacity = 0.5
+        let saved = try #require(try document.written(as: type, existing: file).regularFileContents)
+        let source = try #require(CGImageSourceCreateWithData(saved as CFData, nil))
+        #expect(CGImageSourceGetCount(source) == 3)
+
+        let single = try ImageCodec.encode(TestImages.solid(.white), as: type)
+        let read = try EaselDocument.composition(from: FileWrapper(regularFileWithContents: single), contentType: type)
         #expect(read.writeBackLosses.isEmpty)
     }
 

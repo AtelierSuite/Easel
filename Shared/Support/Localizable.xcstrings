@@ -40042,6 +40042,41 @@
         }
       }
     },
+    "WriteBackLoss.Frames" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Every frame or page after the first"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "2番目以降のフレームまたはページ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "첫 번째 이후의 모든 프레임 또는 페이지"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第一帧或第一页之后的所有内容"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第一個影格或頁面之後的所有內容"
+          }
+        }
+      }
+    },
     "WriteBackLoss.Layers" : {
       "extractionState" : "manual",
       "localizations" : {
