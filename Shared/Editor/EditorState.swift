@@ -1730,12 +1730,25 @@ final class EditorState {
         apply: @escaping @MainActor (Result) -> Void,
         finally: @escaping @MainActor () -> Void = {}
     ) {
+        enqueue(reading: { () }, { _ in work() }, apply: { apply($1) }, finally: finally)
+    }
+
+    /// The same, with what `work` starts from read once its turn comes, so
+    /// queued edits build on each other.
+    func enqueue<Input: Sendable, Result: Sendable>(
+        reading input: @escaping @MainActor () -> Input?,
+        _ work: @escaping @Sendable (Input) -> Result?,
+        apply: @escaping @MainActor (Input, Result) -> Void,
+        finally: @escaping @MainActor () -> Void = {}
+    ) {
         let previous = queue
         runningJobs += 1
         queue = Task { @MainActor in
             await previous?.value
-            let result = await Task.detached(priority: .userInitiated) { work() }.value
-            if let result { apply(result) }
+            if let input = input(),
+               let result = await Task.detached(priority: .userInitiated, operation: { work(input) }).value {
+                apply(input, result)
+            }
             finally()
             runningJobs -= 1
         }
@@ -1786,32 +1799,33 @@ final class EditorState {
                     }
                     return edited
                 }.value
-                if let result {
-                    // Whatever happened to the layer meanwhile besides its
-                    // pixels — a rename, a new opacity, a move — is kept.
-                    update { composition in
-                        guard var current = composition[layerID] else { return }
-                        if current.transform == layer.transform {
-                            current.transform = result.transform
-                        } else if result.transform != layer.transform {
-                            // Moved while the edit was worked out, from
-                            // pixels lined up anew: they follow the move.
-                            current.transform = Self.placement(of: result, carriedFrom: layer, to: current)
-                        }
-                        current.image = result.image
-                        current.text = nil
-                        current.vector = nil
-                        // Its pixels are no longer drawn from its contents.
-                        current.smartObject = nil
-                        if let mask = result.mask { current.mask?.image = mask.image }
-                        if let mask = result.filterMask { current.filterMask?.image = mask.image }
-                        composition[layerID] = current
-                    }
-                }
+                if let result { update { Self.land(result, from: layer, in: &$0) } }
             }
             finally()
             runningJobs -= 1
         }
+    }
+
+    /// Puts the pixels of `result`, worked out from `layer`, on the layer.
+    /// Whatever happened to it meanwhile besides its pixels — a rename, a
+    /// new opacity, a move — is kept.
+    static func land(_ result: Layer, from layer: Layer, in composition: inout Composition) {
+        guard var current = composition[layer.id] else { return }
+        if current.transform == layer.transform {
+            current.transform = result.transform
+        } else if result.transform != layer.transform {
+            // Moved while the edit was worked out, from pixels lined up
+            // anew: they follow the move.
+            current.transform = placement(of: result, carriedFrom: layer, to: current)
+        }
+        current.image = result.image
+        current.text = nil
+        current.vector = nil
+        // Its pixels are no longer drawn from its contents.
+        current.smartObject = nil
+        if let mask = result.mask { current.mask?.image = mask.image }
+        if let mask = result.filterMask { current.filterMask?.image = mask.image }
+        composition[layer.id] = current
     }
 
     /// Where `edited` — worked out from `original` — goes when the layer has

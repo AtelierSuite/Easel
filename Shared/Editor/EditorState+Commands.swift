@@ -396,14 +396,14 @@ extension EditorState {
     /// Lifts the selected part of the active layer onto a layer of its own,
     /// leaving a hole behind when `cut`.
     func copySelectionToNewLayer(cut: Bool) {
-        guard let selection, let layer = activeLayer else { return }
+        guard let selection, let layerID = activeLayerID, activeLayer != nil else { return }
         if cut, let blocker = paintingBlocker(byTool: false) {
             errorMessage = blocker
             return
         }
         let size = read().size
         let name = read().nextLayerName()
-        enqueue({ () -> (copy: Layer, source: Layer) in
+        enqueue(reading: { [weak self] in self?.read()[layerID] }, { layer -> (copy: Layer, source: Layer)? in
             let aligned = layer.aligned(in: size)
             var copy = Layer(name: name, image: LayerImage(Painter.extract(selection, from: aligned.image.cgImage)), canvasSize: size)
             copy.blendMode = layer.blendMode
@@ -412,11 +412,11 @@ extension EditorState {
             var source = aligned
             if cut { source.image = LayerImage(Painter.clear(selection, in: aligned.image.cgImage)) }
             return (copy, source)
-        }, apply: { [weak self] result in
+        }, apply: { [weak self] layer, result in
             guard let self else { return }
             update { composition in
-                if cut { composition[layer.id] = result.source }
-                composition.insert(result.copy, above: layer.id)
+                if cut { Self.land(result.source, from: layer, in: &composition) }
+                composition.insert(result.copy, above: layerID)
             }
             activeLayerID = result.copy.id
         })
@@ -575,8 +575,8 @@ extension EditorState {
             return
         }
         let selection = selection
-        let size = read().size
-        enqueue({ () -> Layer? in
+        let size = read().size, layerID = layer.id
+        enqueue(reading: { [weak self] in self?.read()[layerID] }, { layer -> Layer? in
             if let selection {
                 let aligned = layer.aligned(in: size)
                 let original = aligned.image.cgImage
@@ -587,21 +587,11 @@ extension EditorState {
             }
             var result = layer
             result.image = LayerImage(ImageProcessing.apply(process, to: layer.image.cgImage))
-            result.text = nil
-            result.vector = nil
             return result
-        }, apply: { [weak self] result in
-            self?.update { composition in
-                guard var current = composition[layer.id] else { return }
-                current.image = result.image
-                current.text = nil
-                current.vector = nil
-                current.smartObject = nil
-                current.transform = result.transform
-                composition[layer.id] = current
-            }
+        }, apply: { [weak self] layer, result in
+            self?.update { Self.land(result, from: layer, in: &$0) }
         }, finally: { [weak self] in
-            if self?.layerPreview?.layerID == layer.id { self?.layerPreview = nil }
+            if self?.layerPreview?.layerID == layerID { self?.layerPreview = nil }
         })
     }
 
