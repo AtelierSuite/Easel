@@ -781,12 +781,24 @@ extension PDFImport {
             closed = false
         }
 
+        /// Outlines covering all `outlines` wind round, for filling the
+        /// even-odd way as layers do. Nil when that fills them the same as it is.
+        private static func solidOutlines(_ outlines: [[VectorNode]]) -> [[VectorNode]]? {
+            guard outlines.count > 1 || outlines[0].count > 3 else { return nil }
+            let path = VectorPath(nodes: outlines[0], isClosed: true, extraContours: Array(outlines.dropFirst()), strokeWidth: 0).cgPath
+            let solid = path.normalized(using: .winding)
+            let missing = solid.subtracting(path.normalized(using: .evenOdd), using: .evenOdd).boundingBoxOfPath
+            guard !missing.isNull, missing.width > 0.01, missing.height > 0.01 else { return nil }
+            let result = VectorBoolean.contours(of: solid)
+            return result.isEmpty ? nil : result
+        }
+
         mutating func paint(_ op: String) throws {
             finishContour()
             defer { contours = []; closes = [] }
             guard op != "n", !contours.isEmpty else { return }
             if ["s", "b", "b*"].contains(op) { closes[closes.count - 1] = true }
-            let fills = !["s", "S"].contains(op)
+            var fills = !["s", "S"].contains(op)
             let strokes = !["f", "F", "f*"].contains(op)
             let scale = hypot(state.matrix.a, state.matrix.b)
             let width = state.width * scale
@@ -814,6 +826,11 @@ extension PDFImport {
                            extraContours: outlines.count > 1 ? Array(outlines.dropFirst()) : nil,
                            fill: fills ? state.fill : nil, stroke: strokes ? state.stroke : nil,
                            strokeWidth: strokes ? max(width, 0.1) : 0, strokeStyle: strokes ? style : nil)
+            }
+            if ["f", "F", "B", "b"].contains(op), let solid = Self.solidOutlines(contours) {
+                paths.append(path(solid, isClosed: true, fills: true, strokes: false))
+                guard strokes else { return }
+                fills = false
             }
             guard strokes, closes.contains(false) else {
                 paths.append(path(contours, isClosed: true, fills: fills, strokes: strokes))

@@ -92,6 +92,18 @@ struct VectorExportTests {
         #expect(mixed.layers.first?.vector?.paths.map(\.isClosed) == [true, false])
     }
 
+    @Test func pdfFillsFollowTheirRule() throws {
+        let boxes = "10 10 40 40 re 30 30 40 40 re"
+        for (op, isSolid) in [("f", true), ("f*", false), ("B", true)] {
+            let image = CompositionRenderer.render(try PDFImport.composition(from: pdf("\(boxes) \(op)")))
+            #expect((TestImages.pixel(image, x: 40, y: 60).alpha == 255) == isSolid)
+            #expect(TestImages.pixel(image, x: 20, y: 80).alpha == 255)
+        }
+        // A hole wound the other way stays one.
+        let ring = try PDFImport.composition(from: pdf("10 10 m 90 10 l 90 90 l 10 90 l h 30 30 m 30 70 l 70 70 l 70 30 l h f"))
+        #expect(TestImages.pixel(CompositionRenderer.render(ring), x: 50, y: 50).alpha == 0)
+    }
+
     private func sample() -> Composition {
         let paper = Layer(name: "Paper", image: LayerImage(TestImages.solid(.white, width: 200, height: 100)), canvasSize: size)
         var box = VectorPath.shape(ShapeSpec(kind: .rectangle, start: CGPoint(x: 20, y: 20), end: CGPoint(x: 80, y: 80),
