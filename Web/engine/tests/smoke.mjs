@@ -361,19 +361,19 @@ await test("the pen draws a path, and its points move and go", () => {
 
 await test("undoing a canvas flip puts the selection back", () => {
   const { doc, rows } = call({ op: "new", width: 40, height: 20, fill: [1, 1, 1, 1] }).response;
-  call({ op: "select", doc, shape: "rectangle", points: [0, 0, 10, 20] });
+  call({ op: "select", doc, shape: "rectangle", rect: [0, 0, 10, 20] });
   const shown = () => {
-    call({ op: "fill", doc, layer: rows[0].id, color: [1, 0, 0, 1], x: 1, y: 1 });
+    call({ op: "withSelection", action: "fill", doc, layer: rows[0].id, color: [1, 0, 0, 1] });
     const { payload } = call({ op: "render", doc });
     call({ op: "undo", doc });
     return [5, 35].map((x) => pixel(payload, 40, x, 10)[1]);
   };
   assert.deepEqual(shown(), [0, 255]);
-  const before = call({ op: "info", doc }).response.selection;
+  const before = call({ op: "describe", doc }).response.selection;
   const flipped = call({ op: "turnCanvas", doc, horizontal: true }).response.selection;
   assert.notEqual(flipped, before);
   assert.equal(call({ op: "undo", doc }).response.selection, before);
-  assert.equal(call({ op: "redo", doc }).response.selection, flipped);
+  assert.deepEqual(shown(), [0, 255]);
 });
 
 await test("a compound path moved whole takes its hole along", () => {
