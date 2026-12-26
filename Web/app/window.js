@@ -438,6 +438,7 @@ export class EaselWindow {
     // Without a handle there's no telling two files apart but by name: the newer copy replaces the older.
     if (!existing && !handle) existing = recents.find((entry) => !entry.handle && !entry.recovery && entry.name === name && Boolean(entry.isPackage) === isPackage) ?? null;
     const entry = { id: existing?.id ?? crypto.randomUUID(), name, openedAt: Date.now(), recovery: Boolean(existing?.recovery), isPackage: isPackage || Boolean(existing?.isPackage) };
+    if (existing?.recovery && existing?.downloaded) entry.downloaded = true;
     if (handle) {
       entry.handle = handle;
       if (existing?.kept) await storage.removeCopy(entry.id);
@@ -800,11 +801,14 @@ export class EaselWindow {
     return this.name + " (" + t("Web.Recovery") + ").easel.zip";
   }
 
-  async saveRecovery(id, name, bytes, { keep = new Set(), replace = null } = {}) {
+  async saveRecovery(id, name, bytes, { downloaded = false, keep = new Set(), replace = null } = {}) {
     if (!(await storage.writeCopy(id, bytes))) return;
-    await storage.saveRecord({ id, name, openedAt: Date.now(), kept: true, recovery: true });
+    const record = { id, name, openedAt: Date.now(), kept: true, recovery: true };
+    if (downloaded) record.downloaded = true;
+    await storage.saveRecord(record);
     if (replace && replace !== id) await storage.removeRecord(replace);
-    const recoveries = (await storage.recentDocuments()).filter((r) => r.recovery);
+    if (!downloaded) return;
+    const recoveries = (await storage.recentDocuments()).filter((r) => r.recovery && r.downloaded);
     let excess = recoveries.length - RECOVERY_LIMIT;
     for (let i = recoveries.length - 1; i >= 0 && excess > 0; i--) {
       if (keep.has(recoveries[i].id)) continue;
@@ -823,8 +827,7 @@ export class EaselWindow {
         if (this.doc !== doc || !this.edited || this.recoveryID !== id) return;
         const { payload } = await this.engine.call("export", { doc, format: "easel", snapshot: true });
         if (this.doc !== doc || !this.edited || this.recoveryID !== id) return;
-        const keep = new Set([id, this.recoveryID, this.recoveredID, this.downloadedRecoveryID].filter(Boolean));
-        await this.saveRecovery(id, name, payload, { keep });
+        await this.saveRecovery(id, name, payload);
       }).catch((error) => console.warn(error));
     }, 1500);
   }
@@ -903,10 +906,10 @@ export class EaselWindow {
           const name = this.recoveryName();
           this.downloadedRecoveryID = id;
           this.recoveryID = crypto.randomUUID();
-          const keep = new Set([id, this.recoveryID, this.recoveredID].filter(Boolean));
+          const keep = new Set([id, this.recoveredID].filter(Boolean));
           clearTimeout(this.recoveryTimer);
           this.recovering = (this.recovering ?? Promise.resolve()).then(() =>
-            this.saveRecovery(id, name, payload, { keep, replace: previous })
+            this.saveRecovery(id, name, payload, { downloaded: true, keep, replace: previous })
           ).catch((error) => console.warn(error));
           if (this.edited) this.scheduleRecovery();
         }
