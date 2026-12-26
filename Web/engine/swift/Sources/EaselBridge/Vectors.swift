@@ -292,6 +292,13 @@ enum Vectors {
         var path = base ?? VectorPath(nodes: nodes, isClosed: false, strokeWidth: 8)
         // Through canvas pixels and back the numbers drift a little; untouched points stay as they were.
         if !same(path.nodes, nodes) {
+            // Moved whole, its holes go along.
+            if let old = path.nodes.first?.point, let new = nodes.first?.point {
+                let shift = CGAffineTransform(translationX: new.x - old.x, y: new.y - old.y)
+                if same(path.nodes.map { $0.mapped(shift) }, nodes, within: 0.001) {
+                    path.extraContours = path.extraContours?.map { $0.map { $0.mapped(shift) } }
+                }
+            }
             path.liveShape = nil
             path.nodes = nodes
         }
@@ -302,10 +309,10 @@ enum Vectors {
         return path
     }
 
-    private static func same(_ a: [VectorNode], _ b: [VectorNode]) -> Bool {
+    private static func same(_ a: [VectorNode], _ b: [VectorNode], within tolerance: Double = 1e-6) -> Bool {
         func near(_ p: CGPoint?, _ q: CGPoint?) -> Bool {
             guard let p, let q else { return p == nil && q == nil }
-            return abs(p.x - q.x) < 1e-6 && abs(p.y - q.y) < 1e-6
+            return abs(p.x - q.x) < tolerance && abs(p.y - q.y) < tolerance
         }
         return a.count == b.count && zip(a, b).allSatisfy { m, n in
             near(m.point, n.point) && near(m.controlIn, n.controlIn) && near(m.controlOut, n.controlOut) && m.isSmooth == n.isSmooth

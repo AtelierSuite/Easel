@@ -376,6 +376,23 @@ await test("undoing a canvas flip puts the selection back", () => {
   assert.equal(call({ op: "redo", doc }).response.selection, flipped);
 });
 
+await test("a compound path moved whole takes its hole along", () => {
+  const { doc } = call({ op: "new", width: 60, height: 40, fill: [1, 1, 1, 1] }).response;
+  const square = (x, y, s) => [[x, y], [x + s, y], [x + s, y + s], [x, y + s]].map(([x, y]) => ({ x, y, in: null, out: null, smooth: false }));
+  const both = [square(2, 5, 30), square(12, 15, 10)].map((nodes) => ({ nodes, closed: true, fill: [0, 0, 1, 1], stroke: null, strokeWidth: 1 }));
+  const layer = call({ op: "vector", doc, action: "add", paths: both }).response.added;
+  call({ op: "vector", doc, layer, action: "combine", operation: "subtract" });
+  const paths = call({ op: "paths", doc, layer }).response.paths;
+  assert.equal(paths.length, 1);
+  for (const node of paths[0].nodes) node.x += 20;
+  call({ op: "vector", doc, layer, action: "set", paths });
+  const { payload } = call({ op: "render", doc });
+  near(pixel(payload, 60, 37, 20), [255, 255, 255, 255]);
+  near(pixel(payload, 60, 25, 20), [0, 0, 255, 255]);
+  near(pixel(payload, 60, 48, 20), [0, 0, 255, 255]);
+  call({ op: "close", doc });
+});
+
 await test("damaged pictures are refused and the engine goes on", () => {
   const first = 8 + 8 + 13 + 4;
   for (const [at, value] of [[first, 0xffffffff], [first, 0x7ffffff8], [16, 0xffffffff], [20, 0x80000000]]) {
