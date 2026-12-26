@@ -5,15 +5,8 @@ import Testing
 
 @Suite("Filter cancellation")
 struct FilterCancellationTests {
-    private func solidImage(width: Int, height: Int) -> CGImage {
-        Bitmap.render(size: CGSize(width: width, height: height)) { context in
-            context.setFillColor(red: 0.8, green: 0.2, blue: 0.3, alpha: 1)
-            context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        }
-    }
-
     @Test func preCancelledFilterRenderReturnsNilWithoutCaching() async {
-        let image = LayerImage(solidImage(width: 64, height: 64))
+        let image = LayerImage(TestImages.solid(.white, width: 64, height: 64))
         var filter = LayerFilter(kind: .median)
         filter.setValue(4, at: 0)
         var layer = Layer(name: "Test", image: image, canvasSize: CGSize(width: 64, height: 64))
@@ -32,7 +25,7 @@ struct FilterCancellationTests {
     }
 
     @Test func cancellingInFlightHeavyFilterAbortsCleanly() async {
-        let image = LayerImage(solidImage(width: 2048, height: 2048))
+        let image = LayerImage(TestImages.solid(.white, width: 2048, height: 2048))
         var filter = LayerFilter(kind: .surfaceBlur)
         filter.setValue(24, at: 0)
         filter.setValue(30, at: 1)
@@ -52,7 +45,7 @@ struct FilterCancellationTests {
     }
 
     @Test func uncancelledFilterRenderSucceeds() async {
-        let image = LayerImage(solidImage(width: 32, height: 32))
+        let image = LayerImage(TestImages.solid(.white, width: 32, height: 32))
         var filter = LayerFilter(kind: .invert)
         filter.amount = 1
         var layer = Layer(name: "Invert", image: image, canvasSize: CGSize(width: 32, height: 32))

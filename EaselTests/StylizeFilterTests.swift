@@ -7,12 +7,6 @@ import Testing
 
 @Suite("Distort and stylize filters")
 struct StylizeFilterTests {
-    private func filtered(_ image: CGImage, _ kind: LayerFilter.Kind, _ change: (inout LayerFilter) -> Void = { _ in }) -> CGImage {
-        var filter = LayerFilter(kind: kind)
-        change(&filter)
-        return ImageProcessing.apply({ filter.apply(to: $0) }, to: image)
-    }
-
     /// Red on the left, blue on the right, 200 pixels square.
     private let halves = TestImages.halves(width: 200, height: 200)
 

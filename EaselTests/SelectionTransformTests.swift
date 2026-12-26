@@ -7,17 +7,6 @@ import Testing
 struct SelectionTransformTests {
     private let canvas = CGSize(width: 40, height: 40)
 
-    @MainActor
-    private func editor() -> EditorState {
-        let state = EditorState()
-        state.attach(to: Composition(size: canvas, layers: [
-            Layer(name: "Halves", image: LayerImage(TestImages.halves(width: 40, height: 40)), canvasSize: canvas),
-        ])) { _ in }
-        state.viewportSize = CGSize(width: 400, height: 400)
-        state.tool = .select
-        return state
-    }
-
     @Test func resizingARectangleKeepsItARectangle() {
         let box = CGRect(x: 10, y: 10, width: 10, height: 10)
         let selection = Selection(shape: .rectangle(box))

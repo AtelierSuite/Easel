@@ -5,8 +5,6 @@ import Testing
 
 @Suite("Feathering with a preview")
 struct SelectionFeatherTests {
-    private let canvas = CGSize(width: 40, height: 40)
-
     @Test func brushedStrandsRecoverPartialCoverageOnlyInMarkedRegion() throws {
         var bytes = [UInt8](repeating: 255, count: 40 * 40 * 4)
         for y in 0..<40 {
@@ -40,17 +38,6 @@ struct SelectionFeatherTests {
         #expect(state.selectionEditDraft?.brushes == [[[0.5, 0.3, 0.05], [0.5, 0.6, 0.05]]])
         state.closeSelectionEditDraft()
         #expect(state.selection == original)
-    }
-
-    @MainActor
-    private func editor() -> EditorState {
-        let state = EditorState()
-        state.attach(to: Composition(size: canvas, layers: [
-            Layer(name: "Halves", image: LayerImage(TestImages.halves(width: 40, height: 40)), canvasSize: canvas),
-        ])) { _ in }
-        state.viewportSize = CGSize(width: 400, height: 400)
-        state.tool = .select
-        return state
     }
 
     @MainActor
