@@ -16,6 +16,11 @@ enum ImageImport {
         return (result.images.map { ($0.image.cgImage, $0.name) }, result.failed)
     }
 
+    static func load(_ urls: [URL]) async -> (images: [Item], failed: Bool) {
+        let result = await loadLayers(urls)
+        return (result.images.map { ($0.image.cgImage, $0.name) }, result.failed)
+    }
+
     static func loadLayers(_ items: [PhotosPickerItem]) async -> (images: [(image: LayerImage, name: String)], failed: Bool) {
         var images: [(LayerImage, String)] = []
         var failed = false
@@ -70,21 +75,6 @@ enum ImageImport {
         return LayerImage(image, rawSource: settings)
     }
 
-    static func load(_ urls: [URL]) async -> (images: [Item], failed: Bool) {
-        var images: [Item] = []
-        var failed = false
-        for url in urls {
-            let accessing = url.startAccessingSecurityScopedResource()
-            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url), let image = await decode(data) else {
-                failed = true
-                continue
-            }
-            images.append((image, url.deletingPathExtension().lastPathComponent))
-        }
-        return (images, failed)
-    }
-
     static func loadLayers(_ dropped: [DroppedImage]) async -> (images: [(image: LayerImage, name: String)], failed: Bool) {
         var images: [(LayerImage, String)] = []
         for item in dropped {
@@ -105,12 +95,6 @@ enum ImageImport {
             return developed
         }
         return (try? ImageCodec.decode(data)).map { LayerImage($0) }
-    }
-
-    /// Decoding a full-size photo takes long enough to keep off the main thread.
-    @concurrent
-    static func decode(_ data: Data) async -> CGImage? {
-        try? ImageCodec.decode(data)
     }
 
     enum PasteboardPayload: @unchecked Sendable {
@@ -187,5 +171,35 @@ struct DroppedImage: Transferable {
     static var transferRepresentation: some TransferRepresentation {
         DataRepresentation(importedContentType: .rawImage) { DroppedImage(data: $0, raw: true) }
         DataRepresentation(importedContentType: .image) { DroppedImage(data: $0) }
+    }
+}
+
+extension View {
+    /// Adds the pictures picked from Files or dropped on the view as layers.
+    func importsPictures(into state: EditorState) -> some View {
+        modifier(PictureImporter(state: state))
+    }
+}
+
+private struct PictureImporter: ViewModifier {
+    @Bindable var state: EditorState
+
+    func body(content: Content) -> some View {
+        content
+            .fileImporter(
+                isPresented: $state.isImportingFiles, allowedContentTypes: [.image], allowsMultipleSelection: true
+            ) { result in
+                guard case .success(let urls) = result else { return }
+                Task { add(await ImageImport.loadLayers(urls)) }
+            }
+            .dropDestination(for: DroppedImage.self) { items, _ in
+                Task { add(await ImageImport.loadLayers(items)) }
+                return true
+            }
+    }
+
+    private func add(_ loaded: (images: [(image: LayerImage, name: String)], failed: Bool)) {
+        state.addSourceLayers(loaded.images)
+        if loaded.failed { state.errorMessage = String(localized: "Error.ImportFailed") }
     }
 }

@@ -224,7 +224,7 @@ struct LayersPanel: View {
                 // The Mac's inspector has tabs for these.
                 if !layer.isAdjustment && !placement.isMacInspector {
                 Button {
-                    open(.filters)
+                    state.open(.filters, from: placement)
                 } label: {
                     LabeledContent {
                         Text(verbatim: layer.activeFilters.isEmpty ? "" : "\(layer.activeFilters.count)")
@@ -234,7 +234,7 @@ struct LayersPanel: View {
                 }
                 .accessibilityIdentifier("layerFilters")
                 Button {
-                    open(.effects)
+                    state.open(.effects, from: placement)
                 } label: {
                     LabeledContent {
                         Text(verbatim: layer.activeEffects.isEmpty ? "" : "\(layer.activeEffects.count)")
@@ -249,20 +249,6 @@ struct LayersPanel: View {
     }
 
     @Environment(\.panelPlacement) private var placement
-
-    /// On iPhone, the layers sheet goes down before the next one comes up:
-    /// swapped in place, the new sheet would keep the full height.
-    private func open(_ panel: EditorPanel) {
-        guard placement == .sheet else {
-            state.presentedPanel = panel
-            return
-        }
-        state.presentedPanel = nil
-        Task {
-            try? await Task.sleep(for: .milliseconds(450))
-            state.presentedPanel = panel
-        }
-    }
 
     @ViewBuilder
     private func menuItems(for layer: Layer) -> some View {
@@ -394,28 +380,7 @@ private struct LayerRow: View {
             }
             if let mask = layer.mask {
                 Button(action: editMask) {
-                    Image(decorative: mask.preview(), scale: 1)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: thumbnailSize, height: thumbnailSize)
-                        .background(Color.black)
-                        .clipShape(.rect(cornerRadius: 6))
-                        .opacity(mask.isEnabled ? 1 : 0.4)
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 6)
-                                .strokeBorder(
-                                    maskIsTarget ? Color.accentColor : Color.secondary.opacity(0.3),
-                                    lineWidth: maskIsTarget ? 2 : 1
-                                )
-                        }
-                        .overlay {
-                            if !mask.isEnabled {
-                                Image(systemName: "xmark")
-                                    .font(.title3.bold())
-                                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                                    .foregroundStyle(.red)
-                            }
-                        }
+                    MaskThumbnail(preview: mask.preview(), isEnabled: mask.isEnabled, isTarget: maskIsTarget, size: thumbnailSize)
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Mask.Edit")
@@ -640,22 +605,53 @@ struct LayerActionsBar: View {
                 .disabled(active == nil)
             Button("Layers.Flatten", systemImage: "square.3.layers.3d.down.right") { state.flatten() }
                 .disabled(state.composition.layers.count < 2)
-            Button("Panel.Comps.Title", systemImage: EditorPanel.comps.symbolName) { openComps() }
+            Button("Panel.Comps.Title", systemImage: EditorPanel.comps.symbolName) { state.open(.comps, from: placement) }
                 .accessibilityIdentifier("layerComps")
     }
 }
-extension LayerActionsBar {
-    /// On iPhone, the layers sheet goes down before the comps one comes up.
-    private func openComps() {
+private extension EditorState {
+    /// On iPhone, the layers sheet goes down before the next one comes up:
+    /// swapped in place, the new sheet would keep the full height.
+    func open(_ panel: EditorPanel, from placement: PanelPlacement) {
         guard placement == .sheet else {
-            state.presentedPanel = .comps
+            presentedPanel = panel
             return
         }
-        state.presentedPanel = nil
+        presentedPanel = nil
         Task {
             try? await Task.sleep(for: .milliseconds(450))
-            state.presentedPanel = .comps
+            presentedPanel = panel
         }
+    }
+}
+
+/// A layer's or group's mask in its row, outlined while painting goes into it.
+private struct MaskThumbnail: View {
+    let preview: CGImage
+    let isEnabled: Bool
+    let isTarget: Bool
+    let size: CGFloat
+
+    var body: some View {
+        Image(decorative: preview, scale: 1)
+            .resizable()
+            .aspectRatio(contentMode: .fit)
+            .frame(width: size, height: size)
+            .background(Color.black)
+            .clipShape(.rect(cornerRadius: 6))
+            .opacity(isEnabled ? 1 : 0.4)
+            .overlay {
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(isTarget ? Color.accentColor : Color.secondary.opacity(0.3), lineWidth: isTarget ? 2 : 1)
+            }
+            .overlay {
+                if !isEnabled {
+                    Image(systemName: "xmark")
+                        .font(.title3.bold())
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        .foregroundStyle(.red)
+                }
+            }
     }
 }
 
@@ -764,27 +760,7 @@ private struct GroupRow: View {
                     state.activeGroupID = group.id
                     state.isEditingMask = true
                 } label: {
-                    Image(decorative: mask.preview(), scale: 1)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: thumbnailSize, height: thumbnailSize)
-                        .background(Color.black)
-                        .clipShape(.rect(cornerRadius: 6))
-                        .opacity(mask.isEnabled ? 1 : 0.4)
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 6)
-                                .strokeBorder(
-                                    isEditingMask ? Color.accentColor : Color.secondary.opacity(0.3),
-                                    lineWidth: isEditingMask ? 2 : 1
-                                )
-                        }
-                        .overlay {
-                            if !mask.isEnabled {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 20, weight: .bold))
-                                    .foregroundStyle(.red)
-                            }
-                        }
+                    MaskThumbnail(preview: mask.preview(), isEnabled: mask.isEnabled, isTarget: isEditingMask, size: thumbnailSize)
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Mask.Edit")

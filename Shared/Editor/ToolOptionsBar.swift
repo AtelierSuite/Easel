@@ -202,7 +202,7 @@ struct ToolOptionsBar: View {
                 state.updateTransform { $0.scaleY = -$0.scaleY; $0.rotation = -$0.rotation }
             }
             GlassIconButton(symbol: "rotate.right", label: "Options.RotateLayer") {
-                state.updateTransform { $0.rotation = Self.normalized($0.rotation + .pi / 2) }
+                state.updateTransform { $0.rotation = LayerTransform.normalized($0.rotation + .pi / 2) }
             }
             TransformSettingsButton(state: state)
         }
@@ -260,14 +260,6 @@ struct ToolOptionsBar: View {
             }
         }
         .disabled(isLocked)
-    }
-
-    /// An angle brought back into -π...π.
-    static func normalized(_ angle: Double) -> Double {
-        var value = angle.truncatingRemainder(dividingBy: 2 * .pi)
-        if value > .pi { value -= 2 * .pi }
-        if value < -.pi { value += 2 * .pi }
-        return value
     }
 
     private var selectOptions: some View {
@@ -494,23 +486,31 @@ struct ToolOptionsBar: View {
         }
     }
 
+    private var shapeFilledButton: some View {
+        GlassIconButton(
+            symbol: state.shapeIsFilled ? "square.fill" : "square", label: "Options.ShapeFilled",
+            isOn: state.shapeIsFilled
+        ) {
+            state.shapeIsFilled.toggle()
+        }
+    }
+
+    private var shapeLineWidthSlider: some View {
+        OptionSlider(
+            value: Binding(
+                get: { BrushSizeScale.position(for: state.shapeLineWidth) },
+                set: { state.shapeLineWidth = BrushSizeScale.size(at: $0) }
+            ),
+            label: "Options.LineWidth", valueText: "\(Int(state.shapeLineWidth.rounded())) px"
+        )
+    }
+
     private var penOptions: some View {
         Group {
             GlassGroup(scrollsHorizontally: true) {
                 ColorWell(state: state)
-                GlassIconButton(
-                    symbol: state.shapeIsFilled ? "square.fill" : "square", label: "Options.ShapeFilled",
-                    isOn: state.shapeIsFilled
-                ) {
-                    state.shapeIsFilled.toggle()
-                }
-                OptionSlider(
-                    value: Binding(
-                        get: { BrushSizeScale.position(for: state.shapeLineWidth) },
-                        set: { state.shapeLineWidth = BrushSizeScale.size(at: $0) }
-                    ),
-                    label: "Options.LineWidth", valueText: "\(Int(state.shapeLineWidth.rounded())) px"
-                )
+                shapeFilledButton
+                shapeLineWidthSlider
             }
             GlassGroup(scrollsHorizontally: true) {
                 GlassIconButton(
@@ -790,21 +790,10 @@ struct ToolOptionsBar: View {
             GlassGroup(scrollsHorizontally: true) {
                 ColorWell(state: state)
                 if state.shapeKind.canFill {
-                    GlassIconButton(
-                        symbol: state.shapeIsFilled ? "square.fill" : "square", label: "Options.ShapeFilled",
-                        isOn: state.shapeIsFilled
-                    ) {
-                        state.shapeIsFilled.toggle()
-                    }
+                    shapeFilledButton
                 }
                 if !state.shapeIsFilled || !state.shapeKind.canFill {
-                    OptionSlider(
-                        value: Binding(
-                            get: { BrushSizeScale.position(for: state.shapeLineWidth) },
-                            set: { state.shapeLineWidth = BrushSizeScale.size(at: $0) }
-                        ),
-                        label: "Options.LineWidth", valueText: "\(Int(state.shapeLineWidth.rounded())) px"
-                    )
+                    shapeLineWidthSlider
                 }
             }
         }

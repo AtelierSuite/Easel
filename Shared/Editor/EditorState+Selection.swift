@@ -91,7 +91,7 @@ extension EditorState {
 }
 
 /// A selection worked out off the main thread, or nothing left selected.
-private struct PickedSelection: Sendable {
+struct PickedSelection: Sendable {
     var selection: Selection?
 }
 

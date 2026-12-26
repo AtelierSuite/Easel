@@ -84,12 +84,7 @@ extension ExportPreset {
     /// The file name for a picture called `name`, with the preset's name
     /// after it so a batch's files stay apart.
     func filename(for name: String) -> String {
-        let clean = { (text: String) in
-            text.components(separatedBy: CharacterSet(charactersIn: "/:\\?%*|\"<>")).joined(separator: "-")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        let stem = clean(name).isEmpty ? String(localized: "Export.DefaultName") : clean(name)
-        return "\(stem) - \(clean(self.name)).\(format.export.pathExtension)"
+        "\(CompositionExport.sanitizedFilename(name)) - \(CompositionExport.sanitizedFilename(self.name)).\(format.export.pathExtension)"
     }
 
     /// Writes the picture once for each preset into a new folder, and

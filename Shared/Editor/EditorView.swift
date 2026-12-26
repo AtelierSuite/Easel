@@ -139,24 +139,7 @@ struct EditorView<Actions: View>: View {
                     .presentationDragIndicator(.visible)
                     .presentationContentInteraction(.scrolls)
             }
-            .fileImporter(
-                isPresented: $state.isImportingFiles, allowedContentTypes: [.image], allowsMultipleSelection: true
-            ) { result in
-                guard case .success(let urls) = result else { return }
-                Task {
-                    let loaded = await ImageImport.loadLayers(urls)
-                    state.addSourceLayers(loaded.images)
-                    if loaded.failed { state.errorMessage = String(localized: "Error.ImportFailed") }
-                }
-            }
-            .dropDestination(for: DroppedImage.self) { items, _ in
-                Task {
-                    let loaded = await ImageImport.loadLayers(items)
-                    state.addSourceLayers(loaded.images)
-                    if loaded.failed { state.errorMessage = String(localized: "Error.ImportFailed") }
-                }
-                return true
-            }
+            .importsPictures(into: state)
             .onPencilDoubleTap { _ in
                 state.performPencilAction(EditorState.PencilAction(UIPencilInteraction.preferredTapAction))
             }

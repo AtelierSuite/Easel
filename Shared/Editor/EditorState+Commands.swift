@@ -1044,36 +1044,13 @@ extension EditorState {
 
     /// Lets go of a group, its layers and groups moving up into its parent.
     func ungroup(_ groupID: UUID) {
-        update { composition in
-            guard let group = composition.group(groupID) else { return }
-            for index in composition.layers.indices where composition.layers[index].groupID == groupID {
-                composition.layers[index].groupID = group.parentID
-            }
-            for index in composition.groups.indices where composition.groups[index].parentID == groupID {
-                composition.groups[index].parentID = group.parentID
-            }
-            composition.groups.removeAll { $0.id == groupID }
-            composition.normalizeGroups()
-        }
+        update { $0.ungroup(groupID) }
         if activeGroupID == groupID { activeGroupID = nil }
     }
 
     /// Moves a layer into a group, or out of every group with nil.
     func moveLayer(_ id: Layer.ID, toGroup groupID: UUID?) {
-        update { composition in
-            guard let index = composition.index(of: id) else { return }
-            var layer = composition.layers.remove(at: index)
-            layer.groupID = groupID
-            // On top of the group it joins, or of the whole stack.
-            if let groupID, let last = composition.layers.lastIndex(where: { other in
-                other.groupID == groupID || composition.ancestors(of: other.groupID).contains { $0.id == groupID }
-            }) {
-                composition.layers.insert(layer, at: last + 1)
-            } else {
-                composition.layers.append(layer)
-            }
-            composition.normalizeGroups()
-        }
+        update { $0.moveLayer(id, toGroup: groupID) }
     }
 
     func updateGroup(_ groupID: UUID, _ change: (inout LayerGroup) -> Void) {

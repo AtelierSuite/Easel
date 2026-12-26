@@ -75,15 +75,7 @@ extension EditorState {
     func selectionResizeHandles(for grid: [CGPoint]) -> [TransformResizeHandle] {
         let bounds = SelectionTransformSession.bounds(of: grid)
         guard !bounds.isNull else { return [] }
-        let box = bounds.insetBy(dx: -selectionResizeMargin, dy: -selectionResizeMargin)
-        return TransformResizeHandle.all.map { handle in
-            var handle = handle
-            handle.location = CGPoint(
-                x: box.midX + CGFloat(handle.side.x) * box.width / 2,
-                y: box.midY + CGFloat(handle.side.y) * box.height / 2
-            )
-            return handle
-        }
+        return TransformResizeHandle.all(around: bounds.insetBy(dx: -selectionResizeMargin, dy: -selectionResizeMargin))
     }
 
     /// Takes hold of a handle, or of the selection to move it, if the
@@ -145,12 +137,7 @@ extension EditorState {
             selectionHandleDrag = drag
         }
         if let resize = drag.resize {
-            var box = resize.box
-            let minimum: CGFloat = 1
-            if resize.side.x < 0 { box = CGRect(x: min(box.minX + dx, box.maxX - minimum), y: box.minY, width: max(box.width - dx, minimum), height: box.height) }
-            if resize.side.x > 0 { box.size.width = max(box.width + dx, minimum) }
-            if resize.side.y < 0 { box = CGRect(x: box.minX, y: min(box.minY + dy, box.maxY - minimum), width: box.width, height: max(box.height - dy, minimum)) }
-            if resize.side.y > 0 { box.size.height = max(box.height + dy, minimum) }
+            let box = TransformResizeHandle.pulled(resize.box, side: resize.side, dx: dx, dy: dy)
             session.points = TransformDraft.resized(drag.origin, from: resize.box, to: box)
         } else {
             for index in drag.moving {
@@ -179,7 +166,7 @@ extension EditorState {
         }
         // A mask is redrawn off the main thread; its outline stays in the
         // meantime.
-        enqueue({ PickedWarp(selection: session.original.warped(from: session.box, to: session.shape, canvasSize: size)) },
+        enqueue({ PickedSelection(selection: session.original.warped(from: session.box, to: session.shape, canvasSize: size)) },
                 apply: { [weak self] picked in
             guard let self, selectionTransform?.points == session.points else { return }
             finishSelectionTransform(session, result: picked.selection)
@@ -208,11 +195,6 @@ extension EditorState {
         selectionHandleDrag = nil
         selectionOutlinePreview = nil
     }
-}
-
-/// A selection bent off the main thread, or nothing left selected.
-private struct PickedWarp: Sendable {
-    var selection: Selection?
 }
 
 // MARK: - Trying a feather, grow or shrink

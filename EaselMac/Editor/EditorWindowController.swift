@@ -330,13 +330,8 @@ extension EditorWindowController: NSSharingServicePickerToolbarItemDelegate {
         provider.suggestedName = export.sanitizedName
         // Run off the main thread, when a service asks for the file.
         provider.registerFileRepresentation(for: .png, visibility: .all) { completion in
-            let folder = FileManager.default.temporaryDirectory
-                .appending(path: "Share-\(UUID().uuidString)", directoryHint: .isDirectory)
-            let url = folder.appending(path: "\(export.sanitizedName).png")
             do {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                try export.write(to: url)
-                completion(url, false, nil)
+                completion(try export.write(), false, nil)
             } catch {
                 completion(nil, false, error)
             }
