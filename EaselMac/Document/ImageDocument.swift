@@ -237,3 +237,15 @@ private final class SaveCompletion: NSObject {
         keepAlive = nil
     }
 }
+
+extension ImageDocument {
+    /// What pictures made from the document are named after. The display
+    /// name ends in the extension when Finder shows extensions.
+    var exportName: String { withoutExtension(displayName) }
+
+    func withoutExtension(_ name: String) -> String {
+        guard let pathExtension = fileURL?.pathExtension, !pathExtension.isEmpty,
+              name.hasSuffix(".\(pathExtension)") else { return name }
+        return String(name.dropLast(pathExtension.count + 1))
+    }
+}
