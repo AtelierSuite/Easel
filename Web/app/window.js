@@ -144,7 +144,10 @@ export class EaselWindow {
       this.gpu = true;
     } catch {
       // Without WebGL 2 the engine draws the whole picture, and strokes show once painted.
-      this.canvasView = { beginStroke() {}, updateStroke() {}, endStroke() {}, cancelStroke() {} };
+      this.canvasView = {
+        beginStroke() {}, updateStroke() {}, endStroke() {}, cancelStroke() {},
+        moveActive() {}, placeActive() {}, hideActive() {},
+      };
       this.gpu = false;
     }
     this.tools = new Tools(this);
