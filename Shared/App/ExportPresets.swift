@@ -165,6 +165,15 @@ struct ExportPresetsSheet: View {
     @State private var isAdding = false
     @State private var errorMessage: String?
 
+    @ViewBuilder private func deleteButton(_ preset: ExportPreset) -> some View {
+        if library.saved.contains(preset) {
+            Button("ExportPreset.Delete", systemImage: "trash", role: .destructive) {
+                chosen.remove(preset.id)
+                library.delete(preset)
+            }
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -182,14 +191,8 @@ struct ExportPresetsSheet: View {
                                 Text(preset.summary).font(.caption).foregroundStyle(.secondary)
                             }
                         }
-                        .swipeActions {
-                            if library.saved.contains(preset) {
-                                Button("ExportPreset.Delete", systemImage: "trash", role: .destructive) {
-                                    chosen.remove(preset.id)
-                                    library.delete(preset)
-                                }
-                            }
-                        }
+                        .swipeActions { deleteButton(preset) }
+                        .contextMenu { deleteButton(preset) }
                     }
                     Button("ExportPreset.New", systemImage: "plus") { isAdding = true }
                 } footer: {
