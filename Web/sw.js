@@ -18,13 +18,15 @@ let downloading = null;
 
 async function currentVersion() {
   if (current !== undefined) return current;
+  // Made below before anything is downloaded: there without a version, a first download was cut short.
+  const interrupted = await caches.has(META);
   const meta = await caches.open(META);
   const stored = await meta.match("current");
   if (stored) {
     current = await stored.text();
   } else {
     // A cache left by the service worker before this one, which named it after its version.
-    const legacy = (await caches.keys()).find((name) => /^easel-[0-9a-f]{16}$/.test(name));
+    const legacy = interrupted ? null : (await caches.keys()).find((name) => /^easel-[0-9a-f]{16}$/.test(name));
     current = legacy ? legacy.slice("easel-".length) : null;
     if (current) await meta.put("current", new Response(current));
   }
