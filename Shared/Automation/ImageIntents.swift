@@ -33,15 +33,15 @@ extension IntentFile {
     }
 
     /// A file holding `image`, named after this one.
-    func replacing(with image: CGImage, as format: CompositionExport.Format, quality: Double = 0.92) throws -> IntentFile {
+    func replacing(with image: CGImage, as format: ImageFileFormat, quality: Double = 0.92) throws -> IntentFile {
         IntentFile(
             data: try ImageAutomation.data(for: image, as: format, quality: quality),
-            filename: ImageAutomation.filename(filename, as: format), type: format.contentType
+            filename: ImageAutomation.filename(filename, as: format), type: format.format.contentType
         )
     }
 
     /// The format the file is in, or PNG for anything Easel cannot write.
-    var writableFormat: CompositionExport.Format {
+    var writableFormat: ImageFileFormat {
         switch (filename as NSString).pathExtension.lowercased() {
         case "jpg", "jpeg": return .jpeg
         case "heic", "heif": return .heic
@@ -101,7 +101,7 @@ struct ConvertImageIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ReturnsValue<IntentFile> {
-        .result(value: try image.replacing(with: try image.image(), as: format.format, quality: quality))
+        .result(value: try image.replacing(with: try image.image(), as: format, quality: quality))
     }
 }
 
