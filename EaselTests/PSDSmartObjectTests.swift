@@ -545,4 +545,31 @@ struct PSDSmartObjectTests {
         ])
         #expect(PSDSmartFilters.filters(from: threeStopStyle, placement: placement) == nil)
     }
+
+
+    @Test func smallLinkedFilesWithoutACopyStayLinks() throws {
+        func entry(_ id: String, _ name: String) -> [UInt8] {
+            var body = PSDBinaryWriter()
+            body.ascii("liFE")
+            body.uint32(7)
+            body.uint8(id.utf8.count)
+            body.ascii(id)
+            body.unicodeString(name)
+            body.ascii("8BPS")
+            body.ascii("8BIM")
+            body.uint64(16)
+            body.uint8(0)
+            body.bytes(PSDDescriptor(classID: "ExternalFileLink").versionedBytes)
+            body.zeros(24)
+            var out = PSDBinaryWriter()
+            out.uint64(body.data.count)
+            out.bytes(body.data)
+            out.zeros((4 - body.data.count % 4) % 4)
+            return out.data
+        }
+        let read = PSDSmartObjects.embeddedFiles(from: entry("a", "icon.psd") + entry("b", "photo.psd"))
+        #expect(read.files.isEmpty)
+        #expect(read.links.mapValues { $0 } == ["a": "icon.psd", "b": "photo.psd"])
+        #expect(Set(read.entries.keys) == ["a", "b"])
+    }
 }
