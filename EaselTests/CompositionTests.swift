@@ -296,4 +296,20 @@ struct CompositionTests {
         #expect(aligned.fillOpacity == fill)
         #expect(TestImages.pixel(aligned.image.cgImage, x: 1, y: 1).alpha == 255)
     }
+
+    @Test func mergingOntoAMaskedVectorLayerKeepsTheUpperShapeShowing() throws {
+        let size = CGSize(width: 20, height: 20)
+        func square(_ x: Double, _ color: RGBAColor) -> Layer {
+            Layer.vector(VectorPath.shape(ShapeSpec(kind: .rectangle, start: CGPoint(x: x, y: 2), end: CGPoint(x: x + 6, y: 18),
+                                                    isFilled: true, lineWidth: 1, color: color)), name: "Square")
+        }
+        var lower = square(2, RGBAColor(red: 1, green: 0, blue: 0))
+        lower.mask = LayerMask(image: LayerImage(Bitmap.solid(size: lower.image.size, color: .clear)))
+        let upper = square(12, RGBAColor(red: 0, green: 0, blue: 1))
+        var composition = Composition(size: size, layers: [lower, upper])
+        composition.mergeDown(upper.id)
+        let image = CompositionRenderer.render(composition)
+        #expect(TestImages.isClear(image, x: 5, y: 10))
+        #expect(TestImages.isBlue(image, x: 15, y: 10))
+    }
 }
