@@ -639,7 +639,8 @@ public sealed partial class MainWindow
         if (png == null) return;
         var folder = Path.Combine(Path.GetTempPath(), "Easel-Share-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
-        var path = Path.Combine(folder, (documentName.Length > 0 ? documentName : "Easel") + ".png");
+        var name = string.Join("_", documentName.Split(Path.GetInvalidFileNameChars()));
+        var path = Path.Combine(folder, (name.Length > 0 ? name : "Easel") + ".png");
         await File.WriteAllBytesAsync(path, png);
         var file = await StorageFile.GetFileFromPathAsync(path);
         var manager = DataTransferManagerInterop.GetForWindow(Handle);
