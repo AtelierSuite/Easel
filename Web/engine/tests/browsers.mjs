@@ -401,12 +401,10 @@ try {
       await page.waitForFunction(() => easel.selectedRow().adjustment?.fields.some((field) => field.key === "gamma" && field.value === 1.5));
       await page.evaluate(() => easel.update({ locked: true }));
       assert.ok(await gamma.isDisabled());
-      await page.waitForFunction(() => Boolean(easel.recovering));
-      await page.evaluate(async () => {
-        await easel.recovering;
+      await page.waitForFunction(async () => {
         const storage = await import("/app/storage.js");
         const record = (await storage.recentDocuments()).find((r) => r.recovery);
-        if (!record || !(await storage.readCopy(record.id))?.length) throw Error("Missing autosave");
+        return record && (await storage.readCopy(record.id))?.length > 0;
       });
       await page.evaluate(async () => {
         const doc = easel.doc;
@@ -443,6 +441,10 @@ try {
       });
       await page.waitForFunction(() => navigator.serviceWorker.controller);
       if (type === chromium) {
+        await page.evaluate(async () => {
+          const storage = await import("/app/storage.js");
+          await storage.saveRecord({ id: "offline", name: "B.png", openedAt: Date.now() });
+        });
         await page.context().setOffline(true);
         await page.reload();
         await page.waitForFunction(() => window.easel);

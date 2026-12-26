@@ -471,7 +471,10 @@ export class EaselWindow {
     this.setBusy(t("Web.Opening"));
     try {
       const { response } = await request();
-      if (this.doc !== null) this.engine.call("close", { doc: this.doc }).catch(() => {});
+      if (this.doc !== null) {
+        this.engine.call("close", { doc: this.doc }).catch(() => {});
+        this.dropRecovery();
+      }
       this.doc = response.doc;
       this.original = remembering?.directory ?? remembering?.handle ?? null;
       this.recoveryID = crypto.randomUUID();
@@ -512,6 +515,7 @@ export class EaselWindow {
   async close() {
     if (this.doc === null || !(await this.discardChanges())) return;
     this.engine.call("close", { doc: this.doc }).catch(() => {});
+    this.dropRecovery();
     this.doc = null;
     this.info = null;
     this.original = null;
@@ -788,6 +792,14 @@ export class EaselWindow {
     });
   }
 
+  /** Forgets the open document's recovery copy: it was saved, or its changes were discarded. */
+  dropRecovery() {
+    if (this.hasCrashed) return;
+    const id = this.recoveryID;
+    clearTimeout(this.recoveryTimer);
+    this.recovering = (this.recovering ?? Promise.resolve()).then(() => storage.removeRecord(id));
+  }
+
   scheduleRecovery() {
     clearTimeout(this.recoveryTimer);
     if (!this.edited) return;
@@ -851,11 +863,7 @@ export class EaselWindow {
       const { response } = await this.engine.call("saved", { doc });
       if (this.doc === doc) {
         this.info = { ...this.info, ...response };
-        if (!this.edited && format === "easel") {
-          const id = this.recoveryID;
-          clearTimeout(this.recoveryTimer);
-          this.recovering = (this.recovering ?? Promise.resolve()).then(() => storage.removeRecord(id));
-        }
+        if (!this.edited) this.dropRecovery();
       }
     } catch (error) {
       if (options.directory && error.name === "InvalidStateError") this.alert(t("Web.Save.Conflict"));
