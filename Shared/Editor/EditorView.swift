@@ -184,16 +184,16 @@ struct EditorView<Actions: View>: View {
         state.copyBeforeEditing = copyBeforeEditing
         let state = state
         let history = history
-        state.edited = { history.record(from: $0, to: $1, tool: state.tool) }
-        state.selectionEdited = { [weak state] before, after in
-            history.recordSelection(from: before, to: after) { [weak state] in state?.restoreSelection($0) }
+        state.edited = { [weak state, weak history] in history?.record(from: $0, to: $1, tool: state?.tool) }
+        state.selectionEdited = { [weak state, weak history] before, after in
+            history?.recordSelection(from: before, to: after) { [weak state] in state?.restoreSelection($0) }
         }
         // Always the editor's own undo manager; see `CompositionHistory`.
         history.attach(
             to: nil,
-            read: { state.read() },
-            write: { state.write($0) },
-            restored: { state.showRestored($0) }
+            read: { [weak state] in state?.read() ?? .blank() },
+            write: { [weak state] in state?.write($0) },
+            restored: { [weak state] in state?.showRestored($0) }
         )
         if !hasRestoredViewState {
             let restored = documentURL.flatMap { DocumentViewStateStore.load(for: $0) }
