@@ -8,7 +8,6 @@ public typealias CFString = String
 public typealias CFURL = URL
 public typealias CFDictionary = [String: Any]
 public typealias CFArray = [Any]
-public typealias CFTypeRef = AnyObject
 public typealias CFIndex = Int
 
 public struct CFRange: Sendable {
@@ -19,8 +18,6 @@ public struct CFRange: Sendable {
         self.length = length
     }
 }
-
-public func CFRangeMake(_ location: Int, _ length: Int) -> CFRange { CFRange(location: location, length: length) }
 
 public struct CGVector: Hashable, Codable, Sendable {
     public var dx: CGFloat
@@ -110,28 +107,6 @@ public struct CGAffineTransform: Hashable, Codable, Sendable {
         let ia = d / determinant, ib = -b / determinant, ic = -c / determinant, id = a / determinant
         return CGAffineTransform(a: ia, b: ib, c: ic, d: id, tx: -(tx * ia + ty * ic), ty: -(tx * ib + ty * id))
     }
-
-    public struct Components: Sendable {
-        public var scale: CGSize
-        public var horizontalShear: CGFloat
-        public var rotation: CGFloat
-        public var translation: CGVector
-        public init(scale: CGSize = CGSize(width: 1, height: 1), horizontalShear: CGFloat = 0, rotation: CGFloat = 0, translation: CGVector = .zero) {
-            self.scale = scale
-            self.horizontalShear = horizontalShear
-            self.rotation = rotation
-            self.translation = translation
-        }
-    }
-
-    public var decomposed: Components {
-        let sx = hypot(a, b)
-        let rotation = atan2(b, a)
-        let determinant = a * d - b * c
-        let sy = sx == 0 ? hypot(c, d) : determinant / sx
-        let shear = sx == 0 ? 0 : (a * c + b * d) / (sx * sx)
-        return Components(scale: CGSize(width: sx, height: sy), horizontalShear: shear, rotation: rotation, translation: CGVector(dx: tx, dy: ty))
-    }
 }
 
 extension CGPoint {
@@ -158,30 +133,6 @@ extension CGRect {
         let xs = corners.map(\.x), ys = corners.map(\.y)
         let minX = xs.min()!, minY = ys.min()!
         return CGRect(x: minX, y: minY, width: xs.max()! - minX, height: ys.max()! - minY)
-    }
-}
-
-public enum CGRectEdge: Sendable {
-    case minXEdge, minYEdge, maxXEdge, maxYEdge
-}
-
-extension CGRect {
-    public func divided(atDistance distance: CGFloat, from edge: CGRectEdge) -> (slice: CGRect, remainder: CGRect) {
-        let r = standardized
-        switch edge {
-        case .minXEdge:
-            let d = min(max(distance, 0), r.width)
-            return (CGRect(x: r.minX, y: r.minY, width: d, height: r.height), CGRect(x: r.minX + d, y: r.minY, width: r.width - d, height: r.height))
-        case .maxXEdge:
-            let d = min(max(distance, 0), r.width)
-            return (CGRect(x: r.maxX - d, y: r.minY, width: d, height: r.height), CGRect(x: r.minX, y: r.minY, width: r.width - d, height: r.height))
-        case .minYEdge:
-            let d = min(max(distance, 0), r.height)
-            return (CGRect(x: r.minX, y: r.minY, width: r.width, height: d), CGRect(x: r.minX, y: r.minY + d, width: r.width, height: r.height - d))
-        case .maxYEdge:
-            let d = min(max(distance, 0), r.height)
-            return (CGRect(x: r.minX, y: r.maxY - d, width: r.width, height: d), CGRect(x: r.minX, y: r.minY, width: r.width, height: r.height - d))
-        }
     }
 }
 

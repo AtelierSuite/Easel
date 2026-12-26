@@ -134,16 +134,6 @@ public func CTLineCreateWithAttributedString(_ string: NSAttributedString) -> CT
 
 public func CTLineGetGlyphRuns(_ line: CTLine) -> CFArray { line.runs }
 
-public func CTLineGetTypographicBounds(
-    _ line: CTLine, _ ascent: UnsafeMutablePointer<CGFloat>?, _ descent: UnsafeMutablePointer<CGFloat>?, _ leading: UnsafeMutablePointer<CGFloat>?
-) -> Double {
-    let size = line.runs.compactMap { ($0.attributes[.font] as? NSFont)?.pointSize }.max() ?? 12
-    ascent?.pointee = size * 0.8
-    descent?.pointee = size * 0.2
-    leading?.pointee = 0
-    return line.width
-}
-
 public func CTRunGetStringRange(_ run: CTRun) -> CFRange { run.range }
 public func CTRunGetGlyphCount(_ run: CTRun) -> CFIndex { run.glyphs.count }
 public func CTRunGetAttributes(_ run: CTRun) -> CFDictionary {

@@ -36,26 +36,6 @@ open class FileWrapper: @unchecked Sendable {
         filename = url.lastPathComponent
     }
 
-    @discardableResult
-    public func addFileWrapper(_ child: FileWrapper) -> String {
-        let name = child.preferredFilename ?? UUID().uuidString
-        if fileWrappers == nil { fileWrappers = [:] }
-        fileWrappers?[name] = child
-        return name
-    }
-
-    @discardableResult
-    public func addRegularFile(withContents data: Data, preferredFilename name: String) -> String {
-        let child = FileWrapper(regularFileWithContents: data)
-        child.preferredFilename = name
-        return addFileWrapper(child)
-    }
-
-    public func removeFileWrapper(_ child: FileWrapper) {
-        guard let key = fileWrappers?.first(where: { $0.value === child })?.key else { return }
-        fileWrappers?[key] = nil
-    }
-
     public func write(to url: URL, options: WritingOptions = [], originalContentsURL: URL? = nil) throws {
         if let fileWrappers {
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -69,14 +49,12 @@ open class FileWrapper: @unchecked Sendable {
         public let rawValue: Int
         public init(rawValue: Int) { self.rawValue = rawValue }
         public static let immediate = ReadingOptions(rawValue: 1)
-        public static let withoutMapping = ReadingOptions(rawValue: 2)
     }
 
     public struct WritingOptions: OptionSet, Sendable {
         public let rawValue: Int
         public init(rawValue: Int) { self.rawValue = rawValue }
         public static let atomic = WritingOptions(rawValue: 1)
-        public static let withNameUpdating = WritingOptions(rawValue: 2)
     }
 }
 

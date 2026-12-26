@@ -91,25 +91,6 @@ final class Surface {
             p[l.a] = byte(a)
         }
     }
-
-    func clear() {
-        for y in 0..<height { (data + y * bytesPerRow).update(repeating: 0, count: width * layout.bytesPerPixel) }
-    }
-
-    /// The pixels as premultiplied RGBA, rows top first.
-    func rgbaPixels() -> [UInt8] {
-        if isRGBA, bytesPerRow == width * 4 { return Array(UnsafeBufferPointer(start: data, count: width * height * 4)) }
-        var out = [UInt8](repeating: 0, count: width * height * 4)
-        for y in 0..<height {
-            for x in 0..<width {
-                let v = read(x, y)
-                let i = (y * width + x) * 4
-                out[i] = UInt8(v.x * 255 + 0.5); out[i + 1] = UInt8(v.y * 255 + 0.5)
-                out[i + 2] = UInt8(v.z * 255 + 0.5); out[i + 3] = UInt8(v.w * 255 + 0.5)
-            }
-        }
-        return out
-    }
 }
 
 /// Integer bounds in raster space (x right, y down), upper bounds exclusive.

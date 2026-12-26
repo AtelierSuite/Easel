@@ -182,11 +182,7 @@ enum Vectors {
         if request.keys.contains("gradient") {
             if let kind = (request["gradient"] as? String).flatMap(PaintGradient.Kind.init(rawValue:)) {
                 if path.fillGradient == nil {
-                    let flat = request["stops"] as? [Double] ?? []
-                    let stops = stride(from: 0, to: max(0, flat.count - 4), by: 5).map {
-                        PaintGradient.Stop(location: flat[$0], color: RGBAColor(red: flat[$0 + 1], green: flat[$0 + 2], blue: flat[$0 + 3], alpha: flat[$0 + 4]))
-                    }
-                    path.fillGradient = stops.count >= 2 ? PaintGradient(kind: kind, stops: stops) : .fading(path.fill ?? color, kind: kind)
+                    path.fillGradient = .fading(path.fill ?? color, kind: kind)
                     path.fillPattern = nil
                     if path.fill == nil { path.fill = color }
                 }

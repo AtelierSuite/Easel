@@ -1,5 +1,4 @@
 @_exported import CoreGraphics
-import EaselHost
 
 // The parts of AppKit's text system Paintbrush sets type with on the Mac,
 // over TextSystem, which asks the page.
@@ -8,7 +7,6 @@ public final class NSFont: @unchecked Sendable, Hashable {
     public struct Weight: Hashable, Sendable {
         public let rawValue: CGFloat
         public init(rawValue: CGFloat) { self.rawValue = rawValue }
-        public static let ultraLight = Weight(rawValue: -0.8)
         public static let thin = Weight(rawValue: -0.6)
         public static let light = Weight(rawValue: -0.4)
         public static let regular = Weight(rawValue: 0)
@@ -38,10 +36,8 @@ public final class NSFont: @unchecked Sendable, Hashable {
     public static func systemFont(ofSize size: CGFloat, weight: Weight = .regular) -> NSFont {
         var traits: NSFontDescriptor.SymbolicTraits = []
         if weight.rawValue >= Weight.semibold.rawValue { traits.insert(.bold) }
-        return NSFont(descriptor: NSFontDescriptor(fontAttributes: [:], traits: traits, design: .default), pointSize: size)
+        return NSFont(descriptor: NSFontDescriptor(family: nil, traits: traits, design: .default), pointSize: size)
     }
-
-    public static func boldSystemFont(ofSize size: CGFloat) -> NSFont { systemFont(ofSize: size, weight: .bold) }
 
     public var familyName: String? { fontDescriptor.family ?? ".AppleSystemUIFont" }
     public var fontName: String { familyName ?? "" }
@@ -51,13 +47,7 @@ public final class NSFont: @unchecked Sendable, Hashable {
     var isBold: Bool { fontDescriptor.symbolicTraits.contains(.bold) }
     var isItalic: Bool { fontDescriptor.symbolicTraits.contains(.italic) }
     var design: String { fontDescriptor.design.rawValue }
-    public var ascender: CGFloat { pointSize * 0.8 }
-    public var descender: CGFloat { -pointSize * 0.2 }
     public var leading: CGFloat { 0 }
-    public var capHeight: CGFloat { pointSize * 0.7 }
-    public var xHeight: CGFloat { pointSize * 0.5 }
-
-    public func withSize(_ size: CGFloat) -> NSFont { NSFont(descriptor: fontDescriptor, pointSize: size) }
 
     public static func == (lhs: NSFont, rhs: NSFont) -> Bool { lhs.fontDescriptor == rhs.fontDescriptor && lhs.pointSize == rhs.pointSize }
     public func hash(into hasher: inout Hasher) {
@@ -83,7 +73,6 @@ public final class NSFontDescriptor: @unchecked Sendable, Hashable {
         public init(rawValue: UInt32) { self.rawValue = rawValue }
         public static let italic = SymbolicTraits(rawValue: 1 << 0)
         public static let bold = SymbolicTraits(rawValue: 1 << 1)
-        public static let monoSpace = SymbolicTraits(rawValue: 1 << 10)
     }
 
     public struct SystemDesign: Hashable, Sendable {
@@ -105,12 +94,6 @@ public final class NSFontDescriptor: @unchecked Sendable, Hashable {
         design = .default
     }
 
-    init(fontAttributes attributes: [AttributeName: Any], traits: SymbolicTraits, design: SystemDesign) {
-        family = attributes[.family] as? String ?? attributes[.name] as? String
-        symbolicTraits = traits
-        self.design = design
-    }
-
     init(family: String?, traits: SymbolicTraits, design: SystemDesign) {
         self.family = family
         symbolicTraits = traits
@@ -124,10 +107,6 @@ public final class NSFontDescriptor: @unchecked Sendable, Hashable {
     }
 
     public func withDesign(_ design: SystemDesign) -> NSFontDescriptor? {
-        NSFontDescriptor(family: family, traits: symbolicTraits, design: design)
-    }
-
-    public func withFamily(_ family: String) -> NSFontDescriptor {
         NSFontDescriptor(family: family, traits: symbolicTraits, design: design)
     }
 
@@ -148,8 +127,6 @@ public final class NSFontManager: @unchecked Sendable {
     public func availableMembers(ofFontFamily family: String) -> [[Any]]? {
         FontAvailability.isInstalled(family) ? [[family, "Regular", 5, 0]] : nil
     }
-
-    public var availableFontFamilies: [String] { [] }
 }
 
 enum FontAvailability {
@@ -158,15 +135,7 @@ enum FontAvailability {
     static func isInstalled(_ family: String) -> Bool {
         if let answer = known[family] { return answer }
         struct Request: Encodable { var op = "font"; var family: String }
-        var answer = false
-        if let json = try? JSONEncoder().encode(Request(family: family)) {
-            let length = json.withUnsafeBytes { easel_host_text($0.baseAddress!.assumingMemoryBound(to: UInt8.self), Int32($0.count)) }
-            if length > 0 {
-                var result = [UInt8](repeating: 0, count: Int(length))
-                result.withUnsafeMutableBufferPointer { easel_host_result($0.baseAddress!) }
-                answer = result.first == UInt8(ascii: "1")
-            }
-        }
+        let answer = TextSystem.ask(Request(family: family))?.first == UInt8(ascii: "1")
         known[family] = answer
         return answer
     }
@@ -195,11 +164,6 @@ public final class NSColor: @unchecked Sendable, Hashable {
     public var cgColor: CGColor {
         CGColor(red: CGFloat(components[0]), green: CGFloat(components[1]), blue: CGFloat(components[2]), alpha: CGFloat(components[3]))
     }
-
-    public var redComponent: CGFloat { CGFloat(components[0]) }
-    public var greenComponent: CGFloat { CGFloat(components[1]) }
-    public var blueComponent: CGFloat { CGFloat(components[2]) }
-    public var alphaComponent: CGFloat { CGFloat(components[3]) }
 
     public static let black = NSColor(red: 0, green: 0, blue: 0, alpha: 1)
     public static let white = NSColor(red: 1, green: 1, blue: 1, alpha: 1)
@@ -283,11 +247,9 @@ extension NSAttributedString.Key {
     public static let kern = NSAttributedString.Key("NSKern")
     public static let tracking = NSAttributedString.Key("NSTracking")
     public static let underlineStyle = NSAttributedString.Key("NSUnderline")
-    public static let strikethroughStyle = NSAttributedString.Key("NSStrikethrough")
     public static let baselineOffset = NSAttributedString.Key("NSBaselineOffset")
     public static let strokeColor = NSAttributedString.Key("NSStrokeColor")
     public static let strokeWidth = NSAttributedString.Key("NSStrokeWidth")
-    public static let ligature = NSAttributedString.Key("NSLigature")
 }
 
 public struct NSStringDrawingOptions: OptionSet, Sendable {
@@ -295,8 +257,6 @@ public struct NSStringDrawingOptions: OptionSet, Sendable {
     public init(rawValue: Int) { self.rawValue = rawValue }
     public static let usesLineFragmentOrigin = NSStringDrawingOptions(rawValue: 1 << 0)
     public static let usesFontLeading = NSStringDrawingOptions(rawValue: 1 << 1)
-    public static let usesDeviceMetrics = NSStringDrawingOptions(rawValue: 1 << 3)
-    public static let truncatesLastVisibleLine = NSStringDrawingOptions(rawValue: 1 << 5)
 }
 
 public final class NSStringDrawingContext {

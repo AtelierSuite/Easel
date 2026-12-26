@@ -6,14 +6,6 @@ public enum CGBlendMode: Int32, Sendable {
          destinationIn, destinationOut, destinationAtop, xor, plusDarker, plusLighter
 }
 
-public enum CGPathDrawingMode: Int32, Sendable {
-    case fill, eoFill, stroke, fillStroke, eoFillStroke
-}
-
-public enum CGTextDrawingMode: Int32, Sendable {
-    case fill, stroke, fillStroke, invisible, fillClip, strokeClip, fillStrokeClip, clip
-}
-
 public struct CGGradientDrawingOptions: OptionSet, Sendable {
     public let rawValue: UInt32
     public init(rawValue: UInt32) { self.rawValue = rawValue }
@@ -174,9 +166,6 @@ private struct GState {
     var interpolation = CGInterpolationQuality.default
     var antialias = true
     var shadow: (offset: CGSize, blur: CGFloat, color: SIMD4<Float>)?
-    var textMatrix = CGAffineTransform.identity
-    var textDrawingMode = CGTextDrawingMode.fill
-    var fontSize: CGFloat = 12
 }
 
 private func unpremultipliedColor(_ color: CGColor) -> SIMD4<Float> {
@@ -225,8 +214,6 @@ public final class CGContext: @unchecked Sendable {
     public func beginPDFPage(_ info: CFDictionary?) {}
     public func endPDFPage() {}
     public func closePDF() {}
-    public func beginPage(mediaBox: UnsafePointer<CGRect>?) {}
-    public func endPage() {}
 
     public var width: Int { base.width }
     public var height: Int { base.height }
@@ -260,15 +247,10 @@ public final class CGContext: @unchecked Sendable {
     public var ctm: CGAffineTransform { state.ctm }
     /// The fill colour, straight alpha.
     public var fillColor: SIMD4<Float> { state.fill }
-    public var userSpaceToDeviceSpaceTransform: CGAffineTransform { state.ctm }
     public func translateBy(x: CGFloat, y: CGFloat) { state.ctm = CGAffineTransform(translationX: x, y: y).concatenating(state.ctm) }
     public func scaleBy(x: CGFloat, y: CGFloat) { state.ctm = CGAffineTransform(scaleX: x, y: y).concatenating(state.ctm) }
     public func rotate(by angle: CGFloat) { state.ctm = CGAffineTransform(rotationAngle: angle).concatenating(state.ctm) }
     public func concatenate(_ transform: CGAffineTransform) { state.ctm = transform.concatenating(state.ctm) }
-    public func convertToDeviceSpace(_ point: CGPoint) -> CGPoint { point.applying(state.ctm) }
-    public func convertToDeviceSpace(_ rect: CGRect) -> CGRect { rect.applying(state.ctm) }
-    public func convertToUserSpace(_ point: CGPoint) -> CGPoint { point.applying(state.ctm.inverted()) }
-    public func convertToUserSpace(_ rect: CGRect) -> CGRect { rect.applying(state.ctm.inverted()) }
 
     public var interpolationQuality: CGInterpolationQuality {
         get { state.interpolation }
@@ -276,25 +258,15 @@ public final class CGContext: @unchecked Sendable {
     }
 
     public func setShouldAntialias(_ value: Bool) { state.antialias = value }
-    public func setAllowsAntialiasing(_ value: Bool) {}
-    public func setShouldSmoothFonts(_ value: Bool) {}
-    public func setAllowsFontSmoothing(_ value: Bool) {}
-    public func setShouldSubpixelPositionFonts(_ value: Bool) {}
-    public func setRenderingIntent(_ intent: CGColorRenderingIntent) {}
-    public func setFlatness(_ flatness: CGFloat) {}
-    public func flush() {}
-    public func synchronize() {}
 
     public func setFillColor(_ color: CGColor) { state.fill = unpremultipliedColor(color) }
     public func setStrokeColor(_ color: CGColor) { state.stroke = unpremultipliedColor(color) }
     public func setFillColor(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) { state.fill = SIMD4(Float(red), Float(green), Float(blue), Float(alpha)) }
-    public func setStrokeColor(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) { state.stroke = SIMD4(Float(red), Float(green), Float(blue), Float(alpha)) }
     public func setFillColor(gray: CGFloat, alpha: CGFloat) { state.fill = SIMD4(Float(gray), Float(gray), Float(gray), Float(alpha)) }
     public func setStrokeColor(gray: CGFloat, alpha: CGFloat) { state.stroke = SIMD4(Float(gray), Float(gray), Float(gray), Float(alpha)) }
     public func setLineWidth(_ width: CGFloat) { state.lineWidth = width }
     public func setLineCap(_ cap: CGLineCap) { state.lineCap = cap }
     public func setLineJoin(_ join: CGLineJoin) { state.lineJoin = join }
-    public func setMiterLimit(_ limit: CGFloat) { state.miterLimit = limit }
     public func setLineDash(phase: CGFloat, lengths: [CGFloat]) {
         state.dashPhase = phase
         state.dashLengths = lengths
@@ -308,38 +280,16 @@ public final class CGContext: @unchecked Sendable {
         }
         state.shadow = (offset, blur, unpremultipliedColor(color))
     }
-    public func setShadow(offset: CGSize, blur: CGFloat) {
-        state.shadow = (offset, blur, SIMD4(0, 0, 0, 1.0 / 3.0))
-    }
-    public var textMatrix: CGAffineTransform {
-        get { state.textMatrix }
-        set { state.textMatrix = newValue }
-    }
-    public var textPosition: CGPoint {
-        get { CGPoint(x: state.textMatrix.tx, y: state.textMatrix.ty) }
-        set {
-            state.textMatrix.tx = newValue.x
-            state.textMatrix.ty = newValue.y
-        }
-    }
-    public func setTextDrawingMode(_ mode: CGTextDrawingMode) { state.textDrawingMode = mode }
-    public func setFontSize(_ size: CGFloat) { state.fontSize = size }
-    public func setCharacterSpacing(_ spacing: CGFloat) {}
 
     // MARK: Path
 
     public func beginPath() { currentPath = CGMutablePath() }
-    public var isPathEmpty: Bool { currentPath.isEmpty }
-    public var path: CGPath? { currentPath.isEmpty ? nil : currentPath.copy() }
-    public var boundingBoxOfPath: CGRect { currentPath.boundingBoxOfPath }
-    public var currentPointOfPath: CGPoint { currentPath.currentPoint }
     public func move(to point: CGPoint) { currentPath.move(to: point, transform: state.ctm) }
     public func addLine(to point: CGPoint) { currentPath.addLine(to: point, transform: state.ctm) }
     public func addLines(between points: [CGPoint]) { currentPath.addLines(between: points, transform: state.ctm) }
     public func addCurve(to end: CGPoint, control1: CGPoint, control2: CGPoint) { currentPath.addCurve(to: end, control1: control1, control2: control2, transform: state.ctm) }
     public func addQuadCurve(to end: CGPoint, control: CGPoint) { currentPath.addQuadCurve(to: end, control: control, transform: state.ctm) }
     public func addRect(_ rect: CGRect) { currentPath.addRect(rect, transform: state.ctm) }
-    public func addRects(_ rects: [CGRect]) { for r in rects { addRect(r) } }
     public func addEllipse(in rect: CGRect) { currentPath.addEllipse(in: rect, transform: state.ctm) }
     public func addArc(center: CGPoint, radius: CGFloat, startAngle: CGFloat, endAngle: CGFloat, clockwise: Bool) {
         currentPath.addArc(center: center, radius: radius, startAngle: startAngle, endAngle: endAngle, clockwise: clockwise, transform: state.ctm)
@@ -355,15 +305,6 @@ public final class CGContext: @unchecked Sendable {
         let flattened = currentPath.flattened(tolerance: 0.1, transform: flip)
         currentPath = CGMutablePath()
         return flattened
-    }
-
-    public func replacePathWithStrokedPath() {
-        let stroked = strokePolygons(takeDevicePath())
-        currentPath = CGMutablePath()
-        for polygon in stroked {
-            currentPath.addLines(between: polygon)
-            currentPath.closeSubpath()
-        }
     }
 
     private func takeDevicePath() -> [FlatSubpath] {
@@ -389,35 +330,14 @@ public final class CGContext: @unchecked Sendable {
         paint(polygons, rule: rule, color: state.fill)
     }
 
-    public func eoFillPath() { fillPath(using: .evenOdd) }
-
     public func strokePath() {
         let polygons = strokePolygons(takeDevicePath()).map { $0.map { $0.applying(flip) } }
         paint(polygons, rule: .winding, color: state.stroke)
     }
 
-    public func drawPath(using mode: CGPathDrawingMode) {
-        let path = currentPath.copy()
-        switch mode {
-        case .fill: fillPath(using: .winding)
-        case .eoFill: fillPath(using: .evenOdd)
-        case .stroke: strokePath()
-        case .fillStroke, .eoFillStroke:
-            fillPath(using: mode == .eoFillStroke ? .evenOdd : .winding)
-            currentPath = path.mutableCopy()
-            strokePath()
-        }
-    }
-
     public func fill(_ rect: CGRect) {
         beginPath()
         addRect(rect)
-        fillPath()
-    }
-
-    public func fill(_ rects: [CGRect]) {
-        beginPath()
-        addRects(rects)
         fillPath()
     }
 
@@ -427,33 +347,9 @@ public final class CGContext: @unchecked Sendable {
         fillPath()
     }
 
-    public func stroke(_ rect: CGRect) {
-        beginPath()
-        addRect(rect)
-        strokePath()
-    }
-
-    public func stroke(_ rect: CGRect, width: CGFloat) {
-        saveGState()
-        setLineWidth(width)
-        stroke(rect)
-        restoreGState()
-    }
-
     public func strokeEllipse(in rect: CGRect) {
         beginPath()
         addEllipse(in: rect)
-        strokePath()
-    }
-
-    public func strokeLineSegments(between points: [CGPoint]) {
-        beginPath()
-        var i = 0
-        while i + 1 < points.count {
-            move(to: points[i])
-            addLine(to: points[i + 1])
-            i += 2
-        }
         strokePath()
     }
 
@@ -474,7 +370,6 @@ public final class CGContext: @unchecked Sendable {
     }
 
     public func clip() { clip(using: .winding) }
-    public func eoClip() { clip(using: .evenOdd) }
 
     public func clip(to rect: CGRect) {
         let t = toRaster
@@ -487,14 +382,6 @@ public final class CGContext: @unchecked Sendable {
             return
         }
         clip(polygons: [corners], rule: .winding)
-    }
-
-    public func clip(to rects: [CGRect]) {
-        let t = toRaster
-        let polygons = rects.map { r in
-            [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY)].map { $0.applying(t) }
-        }
-        clip(polygons: polygons, rule: .winding)
     }
 
     public func clip(to rect: CGRect, mask: CGImage) {
@@ -513,14 +400,6 @@ public final class CGContext: @unchecked Sendable {
                 }
             }
         }
-    }
-
-    public func resetClip() { state.clip = nil }
-
-    public var boundingBoxOfClipPath: CGRect {
-        let b = state.clip?.bounds ?? fullBounds
-        let device = CGRect(x: b.x0, y: base.height - b.y1, width: b.x1 - b.x0, height: b.y1 - b.y0)
-        return device.applying(state.ctm.inverted())
     }
 
     private func clip(polygons: [[CGPoint]], rule: CGPathFillRule) {
@@ -544,16 +423,15 @@ public final class CGContext: @unchecked Sendable {
     // MARK: Drawing
 
     /// Image pixel space (rows top first) to raster space, for an image drawn in `rect`.
-    private func imageTransform(_ rect: CGRect, imageWidth: Int? = nil, imageHeight: Int? = nil, image: CGImage? = nil) -> CGAffineTransform {
-        let w = CGFloat(imageWidth ?? image?.width ?? 1), h = CGFloat(imageHeight ?? image?.height ?? 1)
-        let r = rect
+    private func imageTransform(_ r: CGRect, image: CGImage) -> CGAffineTransform {
+        let w = CGFloat(image.width), h = CGFloat(image.height)
         let toUser = CGAffineTransform(a: r.width / w, b: 0, c: 0, d: -r.height / h, tx: r.minX, ty: r.maxY)
         return toUser.concatenating(toRaster)
     }
 
     public func draw(_ image: CGImage, in rect: CGRect, byTiling: Bool = false) {
         guard rect.width != 0, rect.height != 0 else { return }
-        let t = imageTransform(rect, imageWidth: image.width, imageHeight: image.height)
+        let t = imageTransform(rect, image: image)
         let paint = ImagePaint(image: image, toRaster: t, quality: state.interpolation, tiled: byTiling)
         let polygon: [[CGPoint]]
         if byTiling {
@@ -561,13 +439,6 @@ public final class CGContext: @unchecked Sendable {
             polygon = [[CGPoint(x: b.x0, y: b.y0), CGPoint(x: b.x1, y: b.y0), CGPoint(x: b.x1, y: b.y1), CGPoint(x: b.x0, y: b.y1)]]
         } else {
             polygon = [[CGPoint(x: 0, y: 0), CGPoint(x: image.width, y: 0), CGPoint(x: image.width, y: image.height), CGPoint(x: 0, y: image.height)].map { $0.applying(t) }]
-        }
-        if image.isMask {
-            // An image mask paints the fill colour through it.
-            let fill = state.fill
-            let color = SIMD4(fill.x * fill.w, fill.y * fill.w, fill.z * fill.w, fill.w)
-            composite(polygon, rule: .winding, paint: .gradient({ x, y in color * paint.sample(x, y).w }))
-            return
         }
         composite(polygon, rule: .winding, paint: .image(paint))
     }
@@ -638,13 +509,10 @@ public final class CGContext: @unchecked Sendable {
 
     public func endTransparencyLayer() {
         guard let (surface, saved) = layers.popLast() else { return }
-        let inner = state
         state = saved
         let b = state.clip?.bounds ?? fullBounds
         let polygon = [[CGPoint(x: b.x0, y: b.y0), CGPoint(x: b.x1, y: b.y0), CGPoint(x: b.x1, y: b.y1), CGPoint(x: b.x0, y: b.y1)]]
         composite(polygon, rule: .winding, paint: .surface(surface, dx: 0, dy: 0))
-        state.ctm = saved.ctm
-        _ = inner
     }
 
     // MARK: Compositing
@@ -666,12 +534,10 @@ public final class CGContext: @unchecked Sendable {
             state.shadow = nil
             state.blendMode = .normal
             state.alpha = 1
-            let clip = state.clip
             state.clip = nil
             let moved = polygons.map { $0.map { CGPoint(x: $0.x + CGFloat(dx), y: $0.y + CGFloat(dy)) } }
             render(moved, rule: rule, paint: paint.moved(dx: dx, dy: dy), into: shape)
             state = saved
-            state.clip = clip
             var alpha = [Float](repeating: 0, count: shape.width * shape.height)
             for y in 0..<shape.height {
                 for x in 0..<shape.width { alpha[y * shape.width + x] = shape.read(x, y).w }

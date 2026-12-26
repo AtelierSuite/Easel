@@ -11,24 +11,17 @@ public let kCGImagePropertyOrientation: CFString = "Orientation"
 public let kCGImagePropertyDepth: CFString = "Depth"
 public let kCGImagePropertyColorModel: CFString = "ColorModel"
 public let kCGImagePropertyProfileName: CFString = "ProfileName"
-public let kCGImagePropertyHasAlpha: CFString = "HasAlpha"
-public let kCGImagePropertyDPIWidth: CFString = "DPIWidth"
-public let kCGImagePropertyDPIHeight: CFString = "DPIHeight"
 public let kCGImagePropertyTIFFDictionary: CFString = "{TIFF}"
 public let kCGImagePropertyTIFFOrientation: CFString = "Orientation"
-public let kCGImagePropertyExifDictionary: CFString = "{Exif}"
-public let kCGImagePropertyGPSDictionary: CFString = "{GPS}"
 public let kCGImagePropertyPNGDictionary: CFString = "{PNG}"
 public let kCGImagePropertyPNGGamma: CFString = "Gamma"
 public let kCGImagePropertyPNGChromaticities: CFString = "Chromaticities"
 public let kCGImagePropertyPNGsRGBIntent: CFString = "sRGBIntent"
 public let kCGImagePropertyPNGInterlaceType: CFString = "InterlaceType"
 public let kCGImageSourceCreateThumbnailFromImageAlways: CFString = "kCGImageSourceCreateThumbnailFromImageAlways"
-public let kCGImageSourceCreateThumbnailFromImageIfAbsent: CFString = "kCGImageSourceCreateThumbnailFromImageIfAbsent"
 public let kCGImageSourceCreateThumbnailWithTransform: CFString = "kCGImageSourceCreateThumbnailWithTransform"
 public let kCGImageSourceThumbnailMaxPixelSize: CFString = "kCGImageSourceThumbnailMaxPixelSize"
 public let kCGImageSourceShouldCacheImmediately: CFString = "kCGImageSourceShouldCacheImmediately"
-public let kCGImageSourceShouldCache: CFString = "kCGImageSourceShouldCache"
 public let kCGImageDestinationLossyCompressionQuality: CFString = "kCGImageDestinationLossyCompressionQuality"
 
 enum RawPixels {
@@ -134,15 +127,6 @@ public func CGImageSourceCreateWithURL(_ url: CFURL, _ options: CFDictionary?) -
 }
 
 public func CGImageSourceGetCount(_ source: CGImageSource) -> Int { source.info == nil ? 0 : 1 }
-
-public func CGImageSourceGetType(_ source: CGImageSource) -> CFString? {
-    switch source.kind {
-    case .png: return UTType.png.identifier
-    case .jpeg: return UTType.jpeg.identifier
-    case .gif: return UTType.gif.identifier
-    default: return nil
-    }
-}
 
 public func CGImageSourceCopyPropertiesAtIndex(_ source: CGImageSource, _ index: Int, _ options: CFDictionary?) -> CFDictionary? {
     guard index == 0, let info = source.info else { return nil }

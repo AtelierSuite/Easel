@@ -138,8 +138,6 @@ public final class CIImage: @unchecked Sendable {
         return result
     }
 
-    func dropCache() { cache = nil }
-
     // MARK: Making images
 
     public convenience init(cgImage: CGImage) {
@@ -171,10 +169,6 @@ public final class CIImage: @unchecked Sendable {
         }
     }
 
-    public convenience init(cgImage: CGImage, options: [CIImageOption: Any]?) {
-        self.init(cgImage: cgImage)
-    }
-
     public convenience init(color: CIColor) {
         let p = color.linearPremultiplied
         self.init(extent: .infiniteExtent) { rect in
@@ -199,14 +193,9 @@ public final class CIImage: @unchecked Sendable {
                 for x in area.x..<area.maxX {
                     var p: SIMD4<Float>
                     switch format {
-                    case .L8, .R8:
+                    case .L8:
                         let v = Float(bytes[row * bytesPerRow + x]) / 255
-                        p = format == .R8 ? SIMD4(v, 0, 0, 1) : SIMD4(v, v, v, 1)
-                    case .A8:
-                        p = SIMD4(0, 0, 0, Float(bytes[row * bytesPerRow + x]) / 255)
-                    case .BGRA8:
-                        let i = row * bytesPerRow + x * 4
-                        p = SIMD4(Float(bytes[i + 2]), Float(bytes[i + 1]), Float(bytes[i]), Float(bytes[i + 3])) / 255
+                        p = SIMD4(v, v, v, 1)
                     case .RGBAf:
                         let i = row * bytesPerRow + x * 16
                         p = bytes.withUnsafeBytes { raw in SIMD4((0..<4).map { raw.loadUnaligned(fromByteOffset: i + $0 * 4, as: Float.self) }) }
@@ -223,14 +212,6 @@ public final class CIImage: @unchecked Sendable {
     }
 
     public static func empty() -> CIImage { CIImage(extent: .null) { PixelBuffer(rect: $0) } }
-
-    public static var clear: CIImage { CIImage(color: .clear) }
-    public static var black: CIImage { CIImage(color: .black) }
-    public static var white: CIImage { CIImage(color: .white) }
-
-    public var properties: [String: Any] { [:] }
-    public var colorSpace: CGColorSpace? { CGColorSpace(name: CGColorSpace.sRGB) }
-    public var cgImage: CGImage? { nil }
 
     // MARK: Changing images
 
@@ -264,10 +245,6 @@ public final class CIImage: @unchecked Sendable {
     }
 
     public func transformed(by t: CGAffineTransform) -> CIImage {
-        transformed(by: t, highQualityDownsample: false)
-    }
-
-    public func transformed(by t: CGAffineTransform, highQualityDownsample: Bool) -> CIImage {
         if t == .identity { return self }
         let newExtent = extent.isInfiniteExtent ? extent : extent.applying(t)
         // Whole-pixel moves need no resampling.
@@ -344,8 +321,6 @@ public final class CIImage: @unchecked Sendable {
 
     public func applyingFilter(_ name: String) -> CIImage { applyingFilter(name, parameters: [:]) }
 
-    public func applyingGaussianBlur(sigma: Double) -> CIImage { Kernels.gaussianBlur(self, sigma: sigma) }
-
     public func premultiplyingAlpha() -> CIImage {
         Kernels.map(self) { p in SIMD4(p.x * p.w, p.y * p.w, p.z * p.w, p.w) }
     }
@@ -354,38 +329,16 @@ public final class CIImage: @unchecked Sendable {
         Kernels.map(self) { p in p.w > 0 ? SIMD4(p.x / p.w, p.y / p.w, p.z / p.w, p.w) : .zero }
     }
 
-    public func settingAlphaOne(in rect: CGRect) -> CIImage {
-        Kernels.map(self) { p in p.w > 0 ? SIMD4(p.x / p.w, p.y / p.w, p.z / p.w, 1) : SIMD4(0, 0, 0, 1) }
-    }
-
     public func matchedToWorkingSpace(from space: CGColorSpace) -> CIImage? { self }
     public func matchedFromWorkingSpace(to space: CGColorSpace) -> CIImage? { self }
-    public func samplingLinear() -> CIImage { self }
-    public func samplingNearest() -> CIImage { self }
-    public func insertingIntermediate() -> CIImage { self }
-    public func insertingIntermediate(cache: Bool) -> CIImage { self }
-}
-
-public struct CIImageOption: Hashable, Sendable {
-    public let rawValue: String
-    public init(rawValue: String) { self.rawValue = rawValue }
-    public static let colorSpace = CIImageOption(rawValue: "kCIImageColorSpace")
-    public static let applyOrientationProperty = CIImageOption(rawValue: "kCIImageApplyOrientationProperty")
 }
 
 public struct CIFormat: Hashable, Sendable {
     public let rawValue: Int32
     public init(rawValue: Int32) { self.rawValue = rawValue }
     public static let RGBA8 = CIFormat(rawValue: 1)
-    public static let BGRA8 = CIFormat(rawValue: 2)
-    public static let ARGB8 = CIFormat(rawValue: 3)
-    public static let A8 = CIFormat(rawValue: 4)
     public static let L8 = CIFormat(rawValue: 5)
-    public static let R8 = CIFormat(rawValue: 6)
-    public static let RGBAh = CIFormat(rawValue: 7)
     public static let RGBAf = CIFormat(rawValue: 8)
-    public static let Lf = CIFormat(rawValue: 9)
-    public static let Rf = CIFormat(rawValue: 10)
 }
 
 public final class CIColor: @unchecked Sendable {
@@ -406,18 +359,9 @@ public final class CIColor: @unchecked Sendable {
         self.init(red: red, green: green, blue: blue, alpha: 1)
     }
 
-    public convenience init(cgColor: CGColor) {
-        let c = cgColor.rgba
-        self.init(red: c.0, green: c.1, blue: c.2, alpha: c.3)
-    }
-
     public static let black = CIColor(red: 0, green: 0, blue: 0)
     public static let white = CIColor(red: 1, green: 1, blue: 1)
     public static let clear = CIColor(red: 0, green: 0, blue: 0, alpha: 0)
-    public static let red = CIColor(red: 1, green: 0, blue: 0)
-    public static let green = CIColor(red: 0, green: 1, blue: 0)
-    public static let blue = CIColor(red: 0, green: 0, blue: 1)
-    public static let gray = CIColor(red: 0.5, green: 0.5, blue: 0.5)
 
     /// The colour in the working space: linear, premultiplied.
     var linearPremultiplied: SIMD4<Float> {
@@ -433,13 +377,10 @@ public final class CIVector: @unchecked Sendable {
 
     public init(values: UnsafePointer<CGFloat>, count: Int) { self.values = Array(UnsafeBufferPointer(start: values, count: count)) }
     public init(values: [CGFloat]) { self.values = values }
-    public init(x: CGFloat) { values = [x] }
     public init(x: CGFloat, y: CGFloat) { values = [x, y] }
     public init(x: CGFloat, y: CGFloat, z: CGFloat) { values = [x, y, z] }
     public init(x: CGFloat, y: CGFloat, z: CGFloat, w: CGFloat) { values = [x, y, z, w] }
     public convenience init(cgPoint: CGPoint) { self.init(x: cgPoint.x, y: cgPoint.y) }
-    public convenience init(cgRect: CGRect) { self.init(x: cgRect.minX, y: cgRect.minY, z: cgRect.width, w: cgRect.height) }
-    public convenience init(cgAffineTransform t: CGAffineTransform) { self.init(values: [t.a, t.b, t.c, t.d, t.tx, t.ty]) }
 
     public var count: Int { values.count }
     public func value(at index: Int) -> CGFloat { index < values.count ? values[index] : 0 }
@@ -458,10 +399,6 @@ public struct CIContextOption: Hashable, Sendable {
     public static let workingColorSpace = CIContextOption(rawValue: "working_color_space")
     public static let outputColorSpace = CIContextOption(rawValue: "output_color_space")
     public static let cacheIntermediates = CIContextOption(rawValue: "kCIContextCacheIntermediates")
-    public static let useSoftwareRenderer = CIContextOption(rawValue: "software_renderer")
-    public static let workingFormat = CIContextOption(rawValue: "working_format")
-    public static let highQualityDownsample = CIContextOption(rawValue: "high_quality_downsample")
-    public static let priorityRequestLow = CIContextOption(rawValue: "priority_request_low")
 }
 
 public final class CIContext: @unchecked Sendable {
@@ -490,29 +427,10 @@ public final class CIContext: @unchecked Sendable {
         }
     }
 
-    public func createCGImage(_ image: CIImage, from rect: CGRect) -> CGImage? {
-        createCGImage(image, from: rect, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
-    }
-
     public func createCGImage(_ image: CIImage, from rect: CGRect, format: CIFormat, colorSpace: CGColorSpace?) -> CGImage? {
         let area = PixelRect(covering: rect)
         guard !area.isEmpty, area.width <= 32768, area.height <= 32768 else { return nil }
         let w = area.width, h = area.height
-        let gray = format == .L8 || format == .A8 || format == .R8 || colorSpace?.model == .monochrome
-        if gray {
-            var bytes = [UInt8](repeating: 0, count: w * h)
-            draw(image, bounds: area.cgRect) { x, row, v in
-                let e = encode(v)
-                let value: Float = format == .A8 ? v.w : (format == .R8 ? e.x : 0.2126 * e.x + 0.7152 * e.y + 0.0722 * e.z)
-                bytes[row * w + x] = UInt8(min(max(value, 0), 1) * 255 + 0.5)
-            }
-            guard let provider = CGDataProvider(data: Data(bytes)) else { return nil }
-            return CGImage(
-                width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: w,
-                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: format == .A8 ? CGImageAlphaInfo.alphaOnly.rawValue : 0),
-                provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent
-            )
-        }
         var bytes = [UInt8](repeating: 0, count: w * h * 4)
         draw(image, bounds: area.cgRect) { x, row, v in
             let e = encode(v).clamped(lowerBound: .zero, upperBound: SIMD4(repeating: 1))
@@ -539,48 +457,19 @@ public final class CIContext: @unchecked Sendable {
             let e = (managed ? encode(v) : v).clamped(lowerBound: .zero, upperBound: SIMD4(repeating: 1))
             @inline(__always) func byte(_ f: Float) -> UInt8 { UInt8(f * 255 + 0.5) }
             switch format {
-            case .A8: bytes[row * rowBytes + x] = byte(v.w)
             case .L8: bytes[row * rowBytes + x] = byte(min(0.2126 * e.x + 0.7152 * e.y + 0.0722 * e.z, 1))
-            case .R8: bytes[row * rowBytes + x] = byte(e.x)
-            case .BGRA8:
-                let i = row * rowBytes + x * 4
-                bytes[i] = byte(e.z); bytes[i + 1] = byte(e.y); bytes[i + 2] = byte(e.x); bytes[i + 3] = byte(e.w)
-            case .RGBAf:
-                let i = row * rowBytes + x * 16
-                let raw = UnsafeMutableRawPointer(bytes + i)
-                for c in 0..<4 { raw.storeBytes(of: v[c], toByteOffset: c * 4, as: Float.self) }
-            case .Lf:
-                UnsafeMutableRawPointer(bytes + row * rowBytes + x * 4).storeBytes(of: 0.2126 * v.x + 0.7152 * v.y + 0.0722 * v.z, as: Float.self)
-            case .Rf:
-                UnsafeMutableRawPointer(bytes + row * rowBytes + x * 4).storeBytes(of: v.x, as: Float.self)
             default:
                 let i = row * rowBytes + x * 4
                 bytes[i] = byte(e.x); bytes[i + 1] = byte(e.y); bytes[i + 2] = byte(e.z); bytes[i + 3] = byte(e.w)
             }
         }
     }
-
-    public func clearCaches() {}
 }
 
 public let kCIInputImageKey = "inputImage"
 public let kCIInputBackgroundImageKey = "inputBackgroundImage"
 public let kCIInputMaskImageKey = "inputMaskImage"
 public let kCIInputTargetImageKey = "inputTargetImage"
-public let kCIInputRadiusKey = "inputRadius"
 public let kCIInputScaleKey = "inputScale"
 public let kCIInputAspectRatioKey = "inputAspectRatio"
-public let kCIInputIntensityKey = "inputIntensity"
-public let kCIInputAngleKey = "inputAngle"
-public let kCIInputCenterKey = "inputCenter"
-public let kCIInputColorKey = "inputColor"
-public let kCIInputAmountKey = "inputAmount"
-public let kCIInputSaturationKey = "inputSaturation"
-public let kCIInputBrightnessKey = "inputBrightness"
-public let kCIInputContrastKey = "inputContrast"
-public let kCIInputEVKey = "inputEV"
-public let kCIInputTransformKey = "inputTransform"
-public let kCIInputSharpnessKey = "inputSharpness"
-public let kCIInputWidthKey = "inputWidth"
-public let kCIInputExtentKey = "inputExtent"
 public let kCIOutputImageKey = "outputImage"
