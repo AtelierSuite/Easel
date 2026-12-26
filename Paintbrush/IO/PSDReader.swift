@@ -497,20 +497,24 @@ package enum PSDReader {
             if let effects = record.blocks["lfx2"] ?? record.blocks["lmfx"] {
                 layer.effects = PSDEffects.effects(from: effects, patterns: patterns)
             }
+            // The mask over the whole canvas, for a layer whose picture is
+            // not the pixels it was cut to.
+            func maskInLayerSpace() -> LayerMask? {
+                var whole = record
+                (whole.left, whole.top, whole.right, whole.bottom) = (0, 0, Int(canvas.width), Int(canvas.height))
+                return userMask(record, planes: planes, frame: whole, canvas: canvas, samples: samples, depth: format.depth).map { mask in
+                    LayerMask(image: LayerImage(inLayerSpace(mask.image.cgImage, of: layer, outside: record.mask?.defaultColor ?? 255)),
+                              isEnabled: mask.isEnabled)
+                }
+            }
             // Linked smart objects keep the same as `SoLE`.
             if let block = record.blocks["SoLd"] ?? record.blocks["SoLE"], let placed = PSDSmartObjects.placement(from: block) {
                 if let contents = openedContents(placed.id) {
                     // A smart object: its contents whole, drawn where its
                     // corners sit. Ones Easel cannot place stay as pixels.
-                    var whole = record
-                    (whole.left, whole.top, whole.right, whole.bottom) = (0, 0, Int(canvas.width), Int(canvas.height))
-                    let canvasMask = userMask(record, planes: planes, frame: whole, canvas: canvas, samples: samples, depth: format.depth)
                     let filterMask = placed.placedID.flatMap { shared.filterMasks[$0] }
                     if PSDSmartObjects.place(&layer, placed, contents: contents, filterMask: filterMask) {
-                        layer.mask = canvasMask.map { mask in
-                            LayerMask(image: LayerImage(inLayerSpace(mask.image.cgImage, of: layer, outside: record.mask?.defaultColor ?? 255)),
-                                      isEnabled: mask.isEnabled)
-                        }
+                        layer.mask = maskInLayerSpace()
                     }
                 } else if let name = shared.links[placed.id] {
                     // Its contents are a file of their own, to be chosen.
@@ -540,10 +544,12 @@ package enum PSDReader {
                             layer.setSmartObjectWarp(WarpShape(points: points))
                         }
                         layer.filters = restoredFilters
+                        layer.mask = maskInLayerSpace()
                     } else if let sourcePNG = payload.sourcePNG, let sourceImage = try? ImageCodec.decode(sourcePNG) {
                         layer.image = LayerImage(sourceImage)
                         layer.transform = payload.transform ?? layer.transform
                         layer.filters = restoredFilters
+                        layer.mask = maskInLayerSpace()
                     }
                     if let maskPNG = payload.filterMaskPNG, let maskImage = try? ImageCodec.decode(maskPNG) {
                         layer.filterMask = LayerMask(image: LayerImage(maskImage), isEnabled: payload.filterMaskEnabled ?? true)

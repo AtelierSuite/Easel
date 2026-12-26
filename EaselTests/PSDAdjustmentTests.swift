@@ -319,4 +319,33 @@ struct PSDAdjustmentTests {
             #expect(abs(a.x - b.x) < 0.01 && abs(a.y - b.y) < 0.01)
         }
     }
+
+
+    @Test(arguments: [false, true])
+    func masksStayInPlaceUnderFiltersOnlyEaselHas(smart: Bool) throws {
+        let whole = CGSize(width: 40, height: 40)
+        let picture = Bitmap.render(size: whole) { context in
+            context.setFillColor(RGBAColor(red: 0.8, green: 0.4, blue: 0.2).cgColor)
+            context.fill(CGRect(x: 20, y: 10, width: 16, height: 20))
+        }
+        var layer = Layer(name: "Cutout", image: LayerImage(picture), canvasSize: whole)
+        if smart { layer.setSmartObjectContents(Composition(size: whole, layers: [layer])) }
+        var filter = LayerFilter(kind: .hdrToning)
+        filter.values = [40, 1.5, 1.1, 0.25, 30, 20, -15, 10, 5]
+        layer.filters = [filter]
+        layer.mask = LayerMask(image: LayerImage(Bitmap.render(size: whole) { context in
+            context.setFillColor(RGBAColor.white.cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: 28, height: 40))
+        }))
+        let before = Composition(size: whole, layers: [layer])
+        let after = try PSDReader.composition(from: try PSDWriter.data(for: before))
+        #expect(after.layers.first?.filters.map(\.kind) == [.hdrToning])
+        #expect(after.layers.first?.mask != nil)
+        func shown(_ composition: Composition) -> [Bool] {
+            let image = CompositionRenderer.render(composition)
+            return [22, 26, 30, 34].map { TestImages.pixel(image, x: $0, y: 20).alpha > 0.5 }
+        }
+        #expect(shown(before) == [true, true, false, false])
+        #expect(shown(after) == [true, true, false, false])
+    }
 }
