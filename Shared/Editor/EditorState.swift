@@ -1688,13 +1688,17 @@ final class EditorState {
 
     /// Flattens what lies within `quad` square-on, off the main thread.
     func applyPerspectiveCrop(_ quad: [CGPoint]) {
-        let composition = read()
-        enqueue({ () -> Composition? in
+        enqueue(reading: { [weak self] in self?.read() }, { composition -> Composition? in
             var cropped = composition
             cropped.perspectiveCrop(to: quad)
             return cropped.size == composition.size && cropped.layers == composition.layers ? nil : cropped
-        }, apply: { [weak self] cropped in
+        }, apply: { [weak self] source, cropped in
             guard let self else { return }
+            guard read() == source else {
+                // Edited meanwhile: worked out again with those edits in.
+                if read().size == source.size { applyPerspectiveCrop(quad) }
+                return
+            }
             let before = (read(), selection)
             self.write(cropped)
             self.selection = nil
