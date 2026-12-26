@@ -211,7 +211,6 @@ extension EditorState {
         } else { updateActiveLayer { change(&$0.transform) } }
     }
 
-    /// Back to the layer's own size, in the middle of the canvas.
     /// The layers aligning and distributing move: a picked group's, or the
     /// active layer.
     var arrangedLayerIDs: [Layer.ID] {

@@ -53,7 +53,6 @@ package enum Painter {
         return GroupMask(image: edited, transform: centered, isEnabled: mask.isEnabled)
     }
 
-    /// Fills the selected area.
     package static func fill(_ selection: Selection, with color: RGBAColor, onto image: CGImage) -> CGImage {
         let size = CGSize(width: image.width, height: image.height)
         return Bitmap.render(size: size) { context in
@@ -64,7 +63,6 @@ package enum Painter {
         }
     }
 
-    /// Makes the selected area transparent.
     package static func clear(_ selection: Selection, in image: CGImage) -> CGImage {
         let size = CGSize(width: image.width, height: image.height)
         return Bitmap.render(size: size) { context in

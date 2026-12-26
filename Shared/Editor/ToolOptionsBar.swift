@@ -323,8 +323,6 @@ struct ToolOptionsBar: View {
         }
     }
 
-    /// A feather, grow or shrink being tried: its size on a slider, the
-    /// canvas showing the result as it changes.
     private func refineValue(_ key: WritableKeyPath<SelectionEditDraft, Double>) -> Binding<Double> {
         Binding(get: { state.selectionEditDraft?[keyPath: key] ?? 0 }, set: { value in
             state.selectionEditDraft?[keyPath: key] = value

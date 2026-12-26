@@ -5,11 +5,7 @@ import zlib
 
 /// Reads Photoshop documents (`.psd`, and large `.psb`) into layers.
 ///
-/// Each pixel layer comes in with its placement, opacity, blend mode,
-/// clipping, visibility, name and mask. Group folders are flattened into the
-/// stack — their layers keep their order — and adjustment, type and
-/// smart-object layers come in as the pixels Photoshop saved for them. A file with no
-/// layer data opens as its flattened picture.
+/// A file with no layer data opens as its flattened picture.
 package enum PSDReader {
     package enum Failure: LocalizedError {
         case notPhotoshop

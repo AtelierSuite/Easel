@@ -10,7 +10,6 @@ struct WhiteBalanceTests {
     @Test func aWarmGreyIsMadeNeutral() {
         let warm = RGBAColor(red: 0.62, green: 0.58, blue: 0.52)
         let balance = WhiteBalance(neutralizing: warm)
-        // Warm light is cooled.
         // Warm light is cooled: blue is raised more than red.
         #expect(balance.blue > balance.red)
         var adjustments = Adjustments()

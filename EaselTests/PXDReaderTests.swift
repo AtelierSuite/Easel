@@ -18,7 +18,6 @@ struct PXDPixels {
     var bits = 8
     var compression = 1
 
-    /// A solid BGRA buffer.
     static func bgra(_ b: UInt8, _ g: UInt8, _ r: UInt8, width: Int, height: Int) -> PXDPixels {
         PXDPixels(bytes: Array((0..<(width * height)).map { _ in [b, g, r, 255] }.joined()), width: width, height: height)
     }
@@ -359,7 +358,6 @@ struct PXDReaderTests {
         #expect(pixels.color(x: 25, y: 5).alpha < 5)
     }
 
-    /// Groups inside a warp group mix and mask as they do anywhere else.
     @Test func groupsInsideWarpGroupsKeepTheirBlendModesAndMasks() throws {
         let quad = [CGPoint(x: 10, y: 10), CGPoint(x: 30, y: 10), CGPoint(x: 30, y: 30), CGPoint(x: 10, y: 30)]
         // Not bent at all: the patch lies on the corners.
@@ -512,7 +510,6 @@ struct PXDReaderTests {
         #expect(TestImages.isRed(layer.image.cgImage, x: 1, y: 1))
     }
 
-    /// Retina documents keep places and sizes in points, two pixels each.
     /// Pixelmator keeps angles clockwise, flipped or not: a layer it shows
     /// turned a quarter anticlockwise is kept at 270.
     @Test func anglesTurnClockwiseFlippedOrNot() throws {
@@ -531,6 +528,7 @@ struct PXDReaderTests {
         #expect(abs(turned.transform.rotation - .pi / 2) < 1e-9)
     }
 
+    /// Retina documents keep places and sizes in points, two pixels each.
     @Test func backingScaleTurnsPointsIntoPixels() throws {
         let group = UUID().uuidString
         let wrapper = try PXDBuilder(canvas: (40, 20), layers: [
