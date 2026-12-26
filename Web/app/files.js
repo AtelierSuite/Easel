@@ -294,18 +294,27 @@ export async function decodePicture(blob, size = null) {
 export async function saveFile(bytes, name, type) {
   const blob = new Blob([bytes], { type });
   if ("showSaveFilePicker" in window) {
+    let handle;
     try {
-      const handle = await window.showSaveFilePicker({
+      handle = await window.showSaveFilePicker({
         suggestedName: name,
         id: "easel-export",
         types: [{ description: name, accept: { [type]: [`.${extension(name)}`] } }],
       });
-      const writable = await handle.createWritable();
-      await writable.write(blob);
-      await writable.close();
-      return true;
     } catch (error) {
-      if (error.name === "AbortError") return false;
+      if (error.name === "AbortError") return null;
+      if (error.name !== "SecurityError") throw error;
+    }
+    if (handle) {
+      const writable = await handle.createWritable();
+      try {
+        await writable.write(blob);
+        await writable.close();
+      } catch (error) {
+        await writable.abort?.().catch(() => {});
+        throw error;
+      }
+      return "saved";
     }
   }
   const link = document.createElement("a");
@@ -315,7 +324,7 @@ export async function saveFile(bytes, name, type) {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
-  return true;
+  return "downloaded";
 }
 
 // ------------------------------------------------------------------ Zip

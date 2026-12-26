@@ -30,6 +30,7 @@ const ICONS = {
 const ZOOMS = [0.05, 0.0833, 0.125, 0.1667, 0.25, 0.3333, 0.5, 0.6667, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32];
 const DISPLAY_LIMIT = 4096;
 const RECENT_LIMIT = 12;
+const RECOVERY_LIMIT = 12;
 const SOURCE_CODE_URL = "https://github.com/AtelierSuite/Easel";
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -464,6 +465,7 @@ export class EaselWindow {
       this.original = remembering?.directory ?? remembering?.handle ?? null;
       this.recoveryID = crypto.randomUUID();
       this.recoveredID = remembering?.record?.recovery ? remembering.record.id : null;
+      this.downloadedRecoveryID = null;
       this.originalTimestamp = remembering?.lastModified;
       this.originalManifest = remembering?.manifest;
       this.name = name.replace(/\.(?:easel|pxd)\.zip$|\.[^.]+$/i, "");
@@ -510,6 +512,7 @@ export class EaselWindow {
     this.info = null;
     this.original = null;
     this.recoveredID = null;
+    this.downloadedRecoveryID = null;
     this.scheduleDetail();
     await dropped;
     if (this.doc === null) await this.showStart();
@@ -793,18 +796,35 @@ export class EaselWindow {
     return this.recovering;
   }
 
+  recoveryName() {
+    return this.name + " (" + t("Web.Recovery") + ").easel.zip";
+  }
+
+  async saveRecovery(id, name, bytes, { keep = new Set(), replace = null } = {}) {
+    if (!(await storage.writeCopy(id, bytes))) return;
+    await storage.saveRecord({ id, name, openedAt: Date.now(), kept: true, recovery: true });
+    if (replace && replace !== id) await storage.removeRecord(replace);
+    const recoveries = (await storage.recentDocuments()).filter((r) => r.recovery);
+    let excess = recoveries.length - RECOVERY_LIMIT;
+    for (let i = recoveries.length - 1; i >= 0 && excess > 0; i--) {
+      if (keep.has(recoveries[i].id)) continue;
+      await storage.removeRecord(recoveries[i].id);
+      excess--;
+    }
+  }
+
   scheduleRecovery() {
     clearTimeout(this.recoveryTimer);
     if (!this.edited) return;
     const id = this.recoveryID, doc = this.doc;
-    const name = this.name + " (" + t("Web.Recovery") + ").easel.zip";
+    const name = this.recoveryName();
     this.recoveryTimer = setTimeout(() => {
       this.recovering = (this.recovering ?? Promise.resolve()).then(async () => {
-        if (this.doc !== doc || !this.edited) return;
+        if (this.doc !== doc || !this.edited || this.recoveryID !== id) return;
         const { payload } = await this.engine.call("export", { doc, format: "easel", snapshot: true });
-        if (await storage.writeCopy(id, payload)) {
-          await storage.saveRecord({ id, name, openedAt: Date.now(), kept: true, recovery: true });
-        }
+        if (this.doc !== doc || !this.edited || this.recoveryID !== id) return;
+        const keep = new Set([id, this.recoveryID, this.recoveredID, this.downloadedRecoveryID].filter(Boolean));
+        await this.saveRecovery(id, name, payload, { keep });
       }).catch((error) => console.warn(error));
     }, 1500);
   }
@@ -838,30 +858,58 @@ export class EaselWindow {
     this.setBusy(t("Web.Exporting"));
     try {
       const doc = this.doc;
+      const wasEdited = this.edited;
       const parent = options.folder ? await window.showDirectoryPicker({ mode: "readwrite" }) : null;
       const { payload } = await this.engine.call("export", { doc, format: options.directory ? "package" : format, snapshot, quality: options.quality });
       this.setBusy(null);
+      let confirmed = true;
       if (options.directory) {
         const manifest = await writePackage(options.handle, payload, options.manifest);
         if (this.doc === doc) this.originalManifest = manifest;
         await this.remember(options.handle.name, { bytes: payload, isPackage: true });
       } else if (options.handle) {
         const writable = await options.handle.createWritable();
-        await writable.write(payload);
-        await writable.close();
+        try {
+          await writable.write(payload);
+          await writable.close();
+        } catch (error) {
+          await writable.abort?.().catch(() => {});
+          throw error;
+        }
         if (this.doc === doc) this.originalTimestamp = (await options.handle.getFile()).lastModified;
       } else if (parent) await savePackage(parent, this.name, payload);
-      else if (!(await saveFile(payload, `${this.name}.${ext}`, type))) return;
+      else {
+        const outcome = await saveFile(payload, `${this.name}.${ext}`, type);
+        if (!outcome) return;
+        confirmed = outcome === "saved";
+      }
       if (this.doc !== doc || snapshot) return;
       const { response } = await this.engine.call("saved", { doc });
       if (this.doc === doc) {
         this.info = { ...this.info, ...response };
-        if (this.recoveredID) {
-          const recovered = this.recoveredID;
+        if (confirmed) {
+          const retired = [this.recoveredID, this.downloadedRecoveryID].filter(Boolean);
           this.recoveredID = null;
-          this.recovering = (this.recovering ?? Promise.resolve()).then(() => storage.removeRecord(recovered));
+          this.downloadedRecoveryID = null;
+          if (retired.length) {
+            this.recovering = (this.recovering ?? Promise.resolve()).then(async () => {
+              for (const id of retired) await storage.removeRecord(id);
+            });
+          }
+          if (!this.edited) this.dropRecovery();
+        } else if (wasEdited) {
+          const id = this.recoveryID;
+          const previous = this.downloadedRecoveryID;
+          const name = this.recoveryName();
+          this.downloadedRecoveryID = id;
+          this.recoveryID = crypto.randomUUID();
+          const keep = new Set([id, this.recoveryID, this.recoveredID].filter(Boolean));
+          clearTimeout(this.recoveryTimer);
+          this.recovering = (this.recovering ?? Promise.resolve()).then(() =>
+            this.saveRecovery(id, name, payload, { keep, replace: previous })
+          ).catch((error) => console.warn(error));
+          if (this.edited) this.scheduleRecovery();
         }
-        if (!this.edited) this.dropRecovery();
       }
     } catch (error) {
       if (options.directory && error.name === "InvalidStateError") this.alert(t("Web.Save.Conflict"));

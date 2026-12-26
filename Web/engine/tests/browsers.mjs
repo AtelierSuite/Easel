@@ -430,12 +430,59 @@ try {
             throw Error("Unmodified recovery dropped on close");
           }
           await easel.openRecord(restored);
+          await easel.edit("update", { id: easel.selected, name: "Edited" });
           const hasPicker = Object.prototype.hasOwnProperty.call(window, "showSaveFilePicker");
           const picker = window.showSaveFilePicker;
-          window.showSaveFilePicker = async () => ({ createWritable: async () => ({ write: async () => {}, close: async () => {} }) });
+          const alerts = [];
+          const realAlert = easel.alert;
+          easel.alert = (message) => alerts.push(message);
           try {
+            window.showSaveFilePicker = async () => ({
+              createWritable: async () => ({
+                write: async () => { throw new DOMException("Disk full", "QuotaExceededError"); },
+                close: async () => {},
+                abort: async () => {},
+              }),
+            });
+            await easel.export("easel");
+            await easel.recovering;
+            if (!alerts.length) throw Error("Write failure not reported");
+            if (!easel.edited) throw Error("Failed write cleared edited");
+            if (!(await storage.recentDocuments()).some((r) => r.id === restoredID)) {
+              throw Error("Failed write dropped recovery copy");
+            }
+
+            delete window.showSaveFilePicker;
+            const now = Date.now();
+            for (let i = 0; i < 14; i++) {
+              const oldID = `old-recovery-${i}`;
+              await storage.writeCopy(oldID, bytes);
+              await storage.saveRecord({ id: oldID, name: `Old ${i}`, openedAt: now - 60_000 - i * 1000, kept: true, recovery: true });
+            }
+            const downloadedID = easel.recoveryID;
+            await easel.export("easel");
+            await easel.recovering;
+            if (easel.edited) throw Error("Download left unsaved-changes warning");
+            let asked = false;
+            easel.confirm = async () => { asked = true; return true; };
+            await easel.close();
+            if (asked) throw Error("Closing after download prompted for unsaved changes");
+            const afterDownload = (await storage.recentDocuments()).filter((r) => r.recovery);
+            if (!afterDownload.some((r) => r.id === restoredID) || !afterDownload.some((r) => r.id === downloadedID)) {
+              throw Error("Download dropped recovery copies");
+            }
+            if (!(await storage.readCopy(downloadedID))?.length) throw Error("Downloaded recovery copy missing bytes");
+            if (afterDownload.length > 12) throw Error(`Recovery copies grew past limit: ${afterDownload.length}`);
+            for (const entry of afterDownload) {
+              if (entry.id !== restoredID) await storage.removeRecord(entry.id);
+            }
+            easel.confirm = async () => true;
+
+            await easel.openRecord(restored);
+            window.showSaveFilePicker = async () => ({ createWritable: async () => ({ write: async () => {}, close: async () => {} }) });
             await easel.export("easel");
           } finally {
+            easel.alert = realAlert;
             if (hasPicker) window.showSaveFilePicker = picker;
             else delete window.showSaveFilePicker;
           }
