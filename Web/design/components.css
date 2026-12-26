@@ -989,16 +989,6 @@ textarea.ds-text-input {
   overflow: auto;
 }
 
-.ds-inspector__section {
-  padding: var(--ds-spacing-05);
-  border-bottom: 1px solid var(--ds-border-subtle-01);
-}
-
-.ds-inspector__section-title {
-  margin: 0 0 var(--ds-spacing-04);
-  font: var(--ds-type-heading-compact);
-}
-
 /* ---------------------------------------------------------------- Pages */
 
 /*

@@ -47,7 +47,6 @@ struct PXDWriterTests {
             .map { ($0.identifier, $0.parent, $0.index, $0.type) }
     }
 
-    /// One row's settings.
     private func info(_ wrapper: FileWrapper, _ identifier: String) throws -> [String: [UInt8]] {
         let metadata = try #require(try entries(wrapper)["metadata.info"]?.contents())
         let database = try PXDFormat.Database(data: metadata)
@@ -546,9 +545,9 @@ struct PXDWriterTests {
         #expect(abs(a.alpha - b.alpha) < 20 && abs(a.red - b.red) < 20 && abs(a.blue - b.blue) < 20)
     }
 
-    /// A group's mask is kept as it was when the group is written back.
-    @Test func groupMasksAreKept() throws {
-        let original = try PXDBuilder(canvas: (4, 4), layers: [
+    /// A red layer in a group masked to its left half.
+    private func maskedGroupDocument() throws -> FileWrapper {
+        try PXDBuilder(canvas: (4, 4), layers: [
             .init(identifier: "GROUP", index: 0, type: 4, name: "Group", position: CGPoint(x: 2, y: 2),
                   size: CGSize(width: 4, height: 4), blend: "pass"),
             .init(identifier: "RED", parent: "GROUP", index: 0, type: 1, name: "Red", position: CGPoint(x: 2, y: 2),
@@ -557,6 +556,10 @@ struct PXDWriterTests {
                   position: CGPoint(x: 1, y: 2), size: CGSize(width: 2, height: 4), isMask: true, maskBackground: 0,
                   pixels: .grey([UInt8](repeating: 255, count: 8), width: 2, height: 4)),
         ], zipped: true).build()
+    }
+
+    @Test func groupMasksAreKept() throws {
+        let original = try maskedGroupDocument()
         var composition = try PXDReader.composition(from: original)
         composition.groups[0].name = "Renamed"
         let written = try PXDWriter.fileWrapper(for: composition, original: original)
@@ -567,15 +570,7 @@ struct PXDWriterTests {
     /// A group's mask changed in Easel is saved over the one it had; turned
     /// off, it stays; taken away, it goes.
     @Test func groupMasksAreWrittenBack() throws {
-        let original = try PXDBuilder(canvas: (4, 4), layers: [
-            .init(identifier: "GROUP", index: 0, type: 4, name: "Group", position: CGPoint(x: 2, y: 2),
-                  size: CGSize(width: 4, height: 4), blend: "pass"),
-            .init(identifier: "RED", parent: "GROUP", index: 0, type: 1, name: "Red", position: CGPoint(x: 2, y: 2),
-                  size: CGSize(width: 4, height: 4), pixels: red),
-            .init(identifier: "GROUPMASK", parent: "GROUP", index: PXDFormat.maskIndex, type: 1, name: "Mask",
-                  position: CGPoint(x: 1, y: 2), size: CGSize(width: 2, height: 4), isMask: true, maskBackground: 0,
-                  pixels: .grey([UInt8](repeating: 255, count: 8), width: 2, height: 4)),
-        ], zipped: true).build()
+        let original = try maskedGroupDocument()
         var composition = try PXDReader.composition(from: original)
         #expect(TestImages.isRed(CompositionRenderer.render(composition), x: 0, y: 1))
         // Shows the right half instead.
@@ -600,7 +595,6 @@ struct PXDWriterTests {
         #expect(try PXDReader.composition(from: removed).groups.first?.mask == nil)
     }
 
-    /// A group made and masked in Easel takes its mask with it.
     @Test func newGroupsKeepTheirMasks() throws {
         let original = try document()
         var composition = try PXDReader.composition(from: original)
@@ -707,7 +701,6 @@ struct PXDWriterTests {
         #expect(try rows(removed).count == 3)
     }
 
-    /// Sixteen-bit LZ4 layers are saved the way they came.
     @Test func sixteenBitLayersStaySixteenBit() throws {
         let pixel: [UInt8] = [0xFF, 0xFF, 0, 0, 0, 0, 0xFF, 0xFF]
         let deep = PXDPixels(bytes: Array(Array(repeating: pixel, count: 16).joined()), width: 4, height: 4, bits: 16, compression: 4)
@@ -752,5 +745,134 @@ struct PXDWriterTests {
         composition.size = CGSize(width: 6, height: 5)
         let written = try PXDWriter.fileWrapper(for: composition, original: original)
         #expect(try PXDReader.composition(from: written).size == CGSize(width: 6, height: 5))
+    }
+
+    @Test func databaseWriteFailureAbortsSave() throws {
+        func withTrigger(_ sql: String) throws -> FileWrapper {
+            let parts = try PXDWriter.Parts(try document())
+            let database = try PXDFormat.Database(data: try #require(parts.data(PXDFormat.databaseName)), writable: true)
+            try database.execute(sql)
+            parts.replace(PXDFormat.databaseName, with: try database.finish())
+            return parts.write()
+        }
+
+        let failingMask = try withTrigger("CREATE TRIGGER fail_tiles BEFORE INSERT ON layer_tiles BEGIN SELECT RAISE(ABORT, 'fail'); END")
+        var withMask = try PXDReader.composition(from: failingMask)
+        let redIndex = try #require(withMask.layers.firstIndex { $0.name == "Red" })
+        withMask.layers[redIndex].mask = .revealingAll(size: withMask.layers[redIndex].image.size)
+        #expect(throws: PXDWriter.Failure.self) {
+            _ = try PXDWriter.fileWrapper(for: withMask, original: failingMask)
+        }
+
+        let failingInfo = try withTrigger("CREATE TRIGGER fail_info BEFORE INSERT ON layer_info BEGIN SELECT RAISE(ABORT, 'fail'); END")
+        var renamed = try PXDReader.composition(from: failingInfo)
+        let index = try #require(renamed.layers.firstIndex { $0.name == "Red" })
+        renamed.layers[index].name = "Crimson"
+        #expect(throws: PXDWriter.Failure.self) {
+            _ = try PXDWriter.fileWrapper(for: renamed, original: failingInfo)
+        }
+    }
+
+    @Test func layersChangingTypeSaveAcrossConsecutiveSaves() throws {
+        func rectangle(_ color: RGBAColor) -> VectorPath {
+            VectorPath(nodes: [
+                VectorNode(point: .zero),
+                VectorNode(point: CGPoint(x: 4, y: 0)),
+                VectorNode(point: CGPoint(x: 4, y: 4)),
+                VectorNode(point: CGPoint(x: 0, y: 4)),
+            ], isClosed: true, fill: color, strokeWidth: 0)
+        }
+
+        for zipped in [false, true] {
+            let source = try document(zipped: zipped)
+
+            var painted = try PXDReader.composition(from: source)
+            var box = Layer.vector([rectangle(RGBAColor(red: 0, green: 1, blue: 0))], name: "Box")
+            box.transform.position = CGPoint(x: 2, y: 2)
+            painted.layers.append(box)
+            let shapeSaved = try PXDWriter.fileWrapper(for: painted, original: source)
+            let boxIndex = try #require(painted.layers.firstIndex { $0.id == box.id })
+            painted.layers[boxIndex].vector = nil
+            painted.layers[boxIndex].image = LayerImage(TestImages.solid(RGBAColor(red: 0, green: 0, blue: 1), width: 4, height: 4))
+            let paintedSaved = try PXDWriter.fileWrapper(for: painted, original: shapeSaved)
+            let reopenedPainted = try PXDReader.composition(from: paintedSaved)
+            let paintedLayer = try layer(reopenedPainted, "Box")
+            #expect(paintedLayer.vector == nil)
+            #expect(TestImages.isBlue(CompositionRenderer.render(reopenedPainted), x: 2, y: 2))
+
+            var styled = try PXDReader.composition(from: source)
+            styled.layers.append(box)
+            let styledFirst = try PXDWriter.fileWrapper(for: styled, original: source)
+            let styledIndex = try #require(styled.layers.firstIndex { $0.id == box.id })
+            styled.layers[styledIndex].filters = [LayerFilter(kind: .invert)]
+            let filteredSaved = try PXDWriter.fileWrapper(for: styled, original: styledFirst)
+            let reopenedFiltered = try PXDReader.composition(from: filteredSaved)
+            #expect(try layer(reopenedFiltered, "Box").vector == nil)
+            let filteredPixel = TestImages.pixel(CompositionRenderer.render(reopenedFiltered), x: 2, y: 2)
+            #expect(filteredPixel.red > 200 && filteredPixel.blue > 200 && filteredPixel.green < 80)
+
+            styled.layers[styledIndex].filters = []
+            var outline = LayerEffect(kind: .stroke)
+            outline.color = RGBAColor(red: 0, green: 0, blue: 1)
+            outline.position = .inside
+            styled.layers[styledIndex].effects = [outline]
+            let outlinedSaved = try PXDWriter.fileWrapper(for: styled, original: styledFirst)
+            let reopenedOutlined = try PXDReader.composition(from: outlinedSaved)
+            #expect(try layer(reopenedOutlined, "Box").vector == nil)
+            #expect(TestImages.isBlue(CompositionRenderer.render(reopenedOutlined), x: 0, y: 0))
+
+            styled.layers[styledIndex].effects = []
+            let backToShape = try PXDWriter.fileWrapper(for: styled, original: outlinedSaved)
+            #expect(try rows(backToShape).first { $0.identifier == box.id.uuidString }?.type == PXDFormat.shapeLayer)
+            let reopenedShape = try PXDReader.composition(from: backToShape)
+            #expect(try layer(reopenedShape, "Box").vector != nil)
+
+            var adjusted = try PXDReader.composition(from: source)
+            var adjustment = adjusted.adjustmentLayer(.saturation)
+            adjustment.adjustment?.amount = -0.5
+            adjusted.layers.append(adjustment)
+            let adjFirst = try PXDWriter.fileWrapper(for: adjusted, original: source)
+            let adjIndex = try #require(adjusted.layers.firstIndex { $0.id == adjustment.id })
+            adjusted.layers[adjIndex].adjustment = LayerFilter(kind: .gradientMap)
+            let adjPixelSaved = try PXDWriter.fileWrapper(for: adjusted, original: adjFirst)
+            #expect(try rows(adjPixelSaved).first { $0.identifier == adjustment.id.uuidString }?.type == PXDFormat.pixelLayer)
+            let reopenedAdjPixel = try PXDReader.composition(from: adjPixelSaved)
+            #expect(try !layer(reopenedAdjPixel, adjustment.name).isAdjustment)
+            let expectedPixel = TestImages.pixel(CompositionRenderer.render(adjusted), x: 2, y: 2)
+            let actualPixel = TestImages.pixel(CompositionRenderer.render(reopenedAdjPixel), x: 2, y: 2)
+            #expect(abs(expectedPixel.red - actualPixel.red) < 5 && abs(expectedPixel.green - actualPixel.green) < 5 && abs(expectedPixel.blue - actualPixel.blue) < 5)
+
+            var bright = LayerFilter(kind: .brightness)
+            bright.amount = 0.25
+            adjusted.layers[adjIndex].adjustment = bright
+            let adjBackSaved = try PXDWriter.fileWrapper(for: adjusted, original: adjPixelSaved)
+            #expect(try rows(adjBackSaved).first { $0.identifier == adjustment.id.uuidString }?.type == PXDFormat.adjustmentsLayer)
+            let reopenedAdj = try PXDReader.composition(from: adjBackSaved)
+            #expect(reopenedAdj.layers.first { $0.isAdjustment }?.adjustment?.kind == .brightness)
+            #expect(reopenedAdj.layers.first { $0.isAdjustment }?.adjustment?.amount == 0.25)
+        }
+    }
+
+    @Test func deletingLayerWithoutStorableInfoTableStillReportsRealErrors() throws {
+        func withSQL(_ sql: String) throws -> FileWrapper {
+            let parts = try PXDWriter.Parts(try document())
+            let database = try PXDFormat.Database(data: try #require(parts.data(PXDFormat.databaseName)), writable: true)
+            try database.execute(sql)
+            parts.replace(PXDFormat.databaseName, with: try database.finish())
+            return parts.write()
+        }
+
+        let withoutTable = try withSQL("DROP TABLE storable_info")
+        var deleted = try PXDReader.composition(from: withoutTable)
+        deleted.layers.removeAll { $0.name == "Red" }
+        let saved = try PXDWriter.fileWrapper(for: deleted, original: withoutTable)
+        #expect(try rows(saved).map(\.identifier) == ["TEXT", "BLUE"])
+
+        let failingDelete = try withSQL("CREATE TRIGGER fail_storable BEFORE DELETE ON storable_info BEGIN SELECT RAISE(ABORT, 'fail'); END")
+        var blocked = try PXDReader.composition(from: failingDelete)
+        blocked.layers.removeAll { $0.name == "Blue" }
+        #expect(throws: PXDWriter.Failure.self) {
+            _ = try PXDWriter.fileWrapper(for: blocked, original: failingDelete)
+        }
     }
 }

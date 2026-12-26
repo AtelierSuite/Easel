@@ -140,7 +140,7 @@ package enum PSDSmartObjects {
             let start = reader.offset
             let end = reader.offset + length
             let raw = end <= data.count ? Array(data[start..<end]) : nil
-            switch try? entry(&reader) {
+            switch try? entry(&reader, end: end) {
             case .file(let id, let contents):
                 files[id] = contents
                 entries[id] = raw
@@ -159,16 +159,12 @@ package enum PSDSmartObjects {
         case link(id: String, name: String)
     }
 
-    private static func entry(_ reader: inout BigEndianReader) throws -> Entry? {
+    private static func entry(_ reader: inout BigEndianReader, end: Int) throws -> Entry? {
         let kind = try reader.ascii(4)
         guard kind == "liFD" || kind == "liFE" else { return nil }
         let version = try reader.uint32()
         let id = try reader.ascii(Int(try reader.uint8()))
-        let nameLength = Int(try reader.uint32())
-        var units: [UInt16] = []
-        for _ in 0..<nameLength { units.append(try reader.uint16()) }
-        while units.last == 0 { units.removeLast() }
-        let name = String(decoding: units, as: UTF16.self)
+        let name = try PSDDescriptor.readUnicode(&reader)
         try reader.skip(8) // Type and creator.
         // A linked file's size, which need not be kept here.
         let size = Int(clamping: try reader.uint64())
@@ -183,7 +179,7 @@ package enum PSDSmartObjects {
         _ = try PSDDescriptor.read(&reader)
         if version > 3 { try reader.skip(16) }
         try reader.skip(8)
-        if version > 2, size > 0, let contents = try? reader.bytes(size) { return .file(id: id, contents: contents) }
+        if version > 2, size > 0, size <= end - reader.offset, let contents = try? reader.bytes(size) { return .file(id: id, contents: contents) }
         return .link(id: id, name: name)
     }
 

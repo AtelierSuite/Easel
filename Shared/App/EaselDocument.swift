@@ -71,7 +71,7 @@ struct EaselDocument: FileDocument {
         } else {
             guard let data = file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
             var composition = Composition(image: try ImageCodec.decode(data), name: String(localized: "Layer.DefaultName.Background"))
-            if ImageCodec.isReadSmaller(data) { composition.writeBackLosses = [.resolution] }
+            composition.writeBackLosses = ImageCodec.losses(reading: data)
             return composition
         }
     }

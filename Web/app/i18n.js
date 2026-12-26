@@ -62,7 +62,3 @@ export function t(key, ...values) {
   });
   return text.replace(/%%/g, "%");
 }
-
-export function strings() {
-  return table;
-}

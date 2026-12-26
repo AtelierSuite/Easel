@@ -684,6 +684,8 @@ extension PDFImport {
         var contours: [[VectorNode]] = []
         var nodes: [VectorNode] = []
         var closed = false
+        /// Which of `contours` were closed.
+        var closes: [Bool] = []
         var pixelBudget = 96_000_000.0
         var operations = 100000
         var dashBudget = 500_000.0
@@ -771,19 +773,36 @@ extension PDFImport {
                 nodes[0].controlIn = end.controlIn
                 closed = true
             }
-            if nodes.count > 1 { contours.append(nodes) }
+            if nodes.count > 1 {
+                contours.append(nodes)
+                closes.append(closed)
+            }
             nodes = []
+            closed = false
+        }
+
+        /// Outlines covering all `outlines` wind round, for filling the
+        /// even-odd way as layers do. Nil when that fills them the same as it is.
+        private static func solidOutlines(_ outlines: [[VectorNode]]) -> [[VectorNode]]? {
+            guard outlines.count > 1 || outlines[0].count > 3 else { return nil }
+            let path = VectorPath(nodes: outlines[0], isClosed: true, extraContours: Array(outlines.dropFirst()), strokeWidth: 0).cgPath
+            let solid = path.normalized(using: .winding)
+            let missing = solid.subtracting(path.normalized(using: .evenOdd), using: .evenOdd).boundingBoxOfPath
+            guard !missing.isNull, missing.width > 0.01, missing.height > 0.01 else { return nil }
+            let result = VectorBoolean.contours(of: solid)
+            return result.isEmpty ? nil : result
         }
 
         mutating func paint(_ op: String) throws {
             finishContour()
-            defer { contours = []; closed = false }
-            guard op != "n", let first = contours.first else { return }
-            let fills = !["s", "S"].contains(op)
+            defer { contours = []; closes = [] }
+            guard op != "n", !contours.isEmpty else { return }
+            if ["s", "b", "b*"].contains(op) { closes[closes.count - 1] = true }
+            var fills = !["s", "S"].contains(op)
             let strokes = !["f", "F", "f*"].contains(op)
             let scale = hypot(state.matrix.a, state.matrix.b)
             let width = state.width * scale
-            guard width.isFinite, (0...8192).contains(width), paths.count < 10000 else { throw unsupported }
+            guard width.isFinite, (0...8192).contains(width), paths.count + contours.count < 10000 else { throw unsupported }
             var style = state.style
             if strokes, !state.dash.isEmpty {
                 let lengths = state.dash.map { $0 * scale }
@@ -802,11 +821,26 @@ extension PDFImport {
                 dashBudget -= distance * Double(lengths.count) / lengths.reduce(0, +)
                 guard dashBudget >= 0 else { throw unsupported }
             }
-            let path = VectorPath(nodes: first, isClosed: closed || fills || op == "s",
-                                  extraContours: contours.count > 1 ? Array(contours.dropFirst()) : nil,
-                                  fill: fills ? state.fill : nil, stroke: strokes ? state.stroke : nil,
-                                  strokeWidth: strokes ? max(width, 0.1) : 0, strokeStyle: strokes ? style : nil)
-            paths.append(path)
+            func path(_ outlines: [[VectorNode]], isClosed: Bool, fills: Bool, strokes: Bool) -> VectorPath {
+                VectorPath(nodes: outlines[0], isClosed: isClosed,
+                           extraContours: outlines.count > 1 ? Array(outlines.dropFirst()) : nil,
+                           fill: fills ? state.fill : nil, stroke: strokes ? state.stroke : nil,
+                           strokeWidth: strokes ? max(width, 0.1) : 0, strokeStyle: strokes ? style : nil)
+            }
+            if ["f", "F", "B", "b"].contains(op), let solid = Self.solidOutlines(contours) {
+                paths.append(path(solid, isClosed: true, fills: true, strokes: false))
+                guard strokes else { return }
+                fills = false
+            }
+            guard strokes, closes.contains(false) else {
+                paths.append(path(contours, isClosed: true, fills: fills, strokes: strokes))
+                return
+            }
+            // A path's further outlines are always closed, so open ones are paths of their own.
+            if fills { paths.append(path(contours, isClosed: true, fills: true, strokes: false)) }
+            for (contour, isClosed) in zip(contours, closes) {
+                paths.append(path([contour], isClosed: isClosed, fills: false, strokes: true))
+            }
         }
 
         mutating func shade(_ reference: Object, file: inout File) throws {
@@ -1101,7 +1135,6 @@ extension PDFImport {
                     state.matrix = m
                 case ("m", 2):
                     finishContour()
-                    closed = false
                     nodes = [VectorNode(point: try point(args[0], args[1]))]
                 case ("l", 2):
                     guard !nodes.isEmpty else { throw invalid }
@@ -1129,7 +1162,7 @@ extension PDFImport {
                     guard !contours.isEmpty, op == "W*" || contours.count == 1 else { throw unsupported }
                     state.shadingClip = contours
                     contours = []
-                    closed = false
+                    closes = []
                 case ("h", 0): closed = true
                 case (_, 0) where ["S", "s", "f", "F", "f*", "B", "B*", "b", "b*", "n"].contains(op): try paint(op)
                 case ("w", 1): state.width = args[0]

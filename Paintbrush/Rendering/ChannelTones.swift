@@ -128,16 +128,7 @@ extension LayerFilter {
     /// and blue), as a function. The combined curve is the filter's own
     /// five points unless a file gave its own.
     package func toneCurve(_ channel: Int) -> (Double) -> Double {
-        var flat = curvePoints?.indices.contains(channel) == true ? curvePoints![channel] : []
-        if channel == 0, flat.isEmpty {
-            let values = curve?.count == 5 ? curve! : Self.straightCurve
-            flat = zip([0, 0.25, 0.5, 0.75, 1.0], values).flatMap { [$0, $1] }
-        }
-        guard flat.count >= 4 else { return { $0 } }
-        var points: [(x: Double, y: Double)] = []
-        for index in stride(from: 0, to: flat.count - 1, by: 2) { points.append((flat[index], flat[index + 1])) }
-        points.sort { $0.x < $1.x }
-        let spline = NaturalSpline(points)
+        let spline = NaturalSpline(curvePoints(for: channel).map { ($0.x, $0.y) })
         return { min(max(spline.value(at: $0), 0), 1) }
     }
 

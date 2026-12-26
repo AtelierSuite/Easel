@@ -50,6 +50,7 @@ public sealed partial class MainWindow : Window
         BuildTools();
         canvas.ZoomChanged += ShowZoom;
         canvas.ViewChanged += RefreshTiles;
+        canvas.PictureLost += () => _ = Render();
         canvas.ContextRequestedAt += ShowCanvasMenu;
         Root.PreviewKeyDown += OnLayerShortcut;
         Root.KeyDown += OnKeyDown;

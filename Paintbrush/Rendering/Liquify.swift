@@ -178,7 +178,8 @@ package struct Liquifier: PixelPusher {
             for y in Int(area.minY)..<Int(area.maxY) {
                 for x in Int(area.minX)..<Int(area.maxX) {
                     let index = y * width + x
-                    if let allowed, allowed[index] == 0 { continue }
+                    let share = allowed.map { Float($0[index]) / 255 } ?? 1
+                    guard share > 0 else { continue }
                     let (dx, dy) = Self.sample(
                         offsetX, offsetY, width: fieldWidth, height: fieldHeight, x: Double(x) / cell, y: Double(y) / cell
                     )
@@ -194,7 +195,9 @@ package struct Liquifier: PixelPusher {
                         let c = Float(original[(y1 * width + x0) * 4 + channel])
                         let d = Float(original[(y1 * width + x1) * 4 + channel])
                         let top = a + (b - a) * tx
-                        let value = top + (c + (d - c) * tx - top) * ty
+                        let moved = top + (c + (d - c) * tx - top) * ty
+                        let still = Float(original[index * 4 + channel])
+                        let value = still + (moved - still) * share
                         output[index * 4 + channel] = UInt8(min(max(value.rounded(), 0), 255))
                     }
                 }

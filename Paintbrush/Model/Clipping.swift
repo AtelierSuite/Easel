@@ -29,11 +29,6 @@ extension Array where Element == Layer {
 }
 
 extension Composition {
-    /// The layer `id` is clipped to, if it is clipped to one.
-    package func clippingBase(of id: Layer.ID) -> Layer? {
-        layers.clippingUnits.first { unit in unit.clipped.contains { $0.id == id } }?.base
-    }
-
     /// Whether the layer could be clipped to the one below it: there is one,
     /// in the same group.
     package func canClip(_ id: Layer.ID) -> Bool {

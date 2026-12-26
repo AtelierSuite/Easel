@@ -113,7 +113,7 @@ struct LayerCompsPanel: View {
         }
         .panelListStyle()
         .scrollContentBackground(.hidden)
-        .onChange(of: state.composition.layerComps) { _, _ in files = [] }
+        .onChange(of: state.composition) { _, _ in files = [] }
         .alert("Comps.Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Layers.Rename.Placeholder", text: $newName)
             Button("Common.Cancel", role: .cancel) { renaming = nil }
@@ -131,9 +131,10 @@ struct LayerCompsPanel: View {
         Task {
             defer { isExporting = false }
             do {
-                files = try await Task.detached(priority: .userInitiated) {
+                let exported = try await Task.detached(priority: .userInitiated) {
                     try EditorState.exportLayerComps(of: composition)
                 }.value
+                if state.composition == composition { files = exported }
             } catch {
                 state.errorMessage = error.localizedDescription
             }

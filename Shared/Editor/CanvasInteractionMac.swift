@@ -162,8 +162,10 @@ final class CanvasInputView: NSView {
         }
     }
 
-    /// Another window or app in front gets the pointer back.
+    /// Another window or app in front gets the pointer back, and the space
+    /// bar's release, which this view never hears of.
     @objc private func windowResignedKey(_ notification: Notification) {
+        isSpaceDown = false
         hidesPointer = false
     }
 

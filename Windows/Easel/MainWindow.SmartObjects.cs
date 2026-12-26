@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Easel.Editor;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 

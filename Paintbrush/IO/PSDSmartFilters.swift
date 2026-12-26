@@ -447,8 +447,6 @@ package enum PSDSmartFilters {
         ])
     }
 
-    private static var noSettings: [(key: String, value: PSDDescriptor.Value)] { .init() }
-
     /// One entry of the filter list.
     private static func filterItems(
         name: String, opacity: Double, filter: LayerFilter, settings: PSDDescriptor, id: Int32
@@ -470,17 +468,32 @@ package enum PSDSmartFilters {
         return items
     }
 
+    private static func looksLike(_ read: LayerFilter, _ filter: LayerFilter) -> Bool {
+        func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) <= max(abs(a), abs(b), 0.01) * 0.001 }
+        func nearTurn(_ a: Double, _ b: Double) -> Bool { abs((a - b).remainder(dividingBy: 360)) < 0.05 }
+        let count = max(read.values?.count ?? 0, filter.values?.count ?? 0)
+        return read.kind == filter.kind
+            // A gradient map's is its opacity, which is written apart.
+            && (filter.kind == .gradientMap || near(read.amount, filter.amount))
+            && near(read.radius ?? 0, filter.radius ?? 0) && nearTurn(read.angle, filter.angle)
+            && (0..<count).allSatisfy { near(read.value($0), filter.value($0)) }
+    }
+
     /// Photoshop's name, id and settings for one filter.
     private static func settings(for filter: LayerFilter, placement: Placement) -> (String, Int32, PSDDescriptor)? {
         if let record = filter.photoshopFilter {
-            // As Photoshop had it, unchanged here.
+            // As Photoshop had it, unless the layer's size or turn no longer
+            // makes the same of it.
             var descriptor = PSDDescriptor(classID: "null")
+            var known = PSDDescriptor(classID: fourCC(UInt32(bitPattern: record.id)))
             if let data = record.settings {
                 var reader = BigEndianReader(bytes: [UInt8](data))
                 _ = try? reader.uint32()
-                if let read = try? PSDDescriptor.read(&reader) { descriptor = read }
+                if let read = try? PSDDescriptor.read(&reader) { (descriptor, known) = (read, read) }
             }
-            return (record.name, record.id, descriptor)
+            if let read = Self.filter(from: known, placement: placement), looksLike(read, filter) {
+                return (record.name, record.id, descriptor)
+            }
         }
         let unit = placement.unit
         func entry(_ name: String, _ classID: String, _ items: [(key: String, value: PSDDescriptor.Value)]) -> (String, Int32, PSDDescriptor) {
@@ -552,7 +565,7 @@ package enum PSDSmartFilters {
                 ("Scl ", .integer(Int32(filter.value(25).rounded()))), ("Ofst", .integer(Int32(filter.value(26).rounded()))),
                 ("Mtrx", .list((0..<25).map { .integer(Int32(filter.value($0).rounded())) })),
             ])
-        case .findEdges: return entry("Find Edges", "FndE", noSettings)
+        case .findEdges: return entry("Find Edges", "FndE", [])
         case .traceContour:
             return entry("Trace Contour...", "TrcC", [
                 ("Lvl ", .integer(Int32(filter.value(0).rounded()))),
@@ -560,8 +573,8 @@ package enum PSDSmartFilters {
             ])
         case .fragment where abs(filter.value(0) * unit - 4) < 0.5:
             // Photoshop's copies are always four pixels apart.
-            return entry("Fragment", "Frgm", noSettings)
-        case .facet: return entry("Facet", "Fct ", noSettings)
+            return entry("Fragment", "Frgm", [])
+        case .facet: return entry("Facet", "Fct ", [])
         case .wind:
             return entry("Wind...", "Wnd ", [
                 ("WndM", .enumerated(type: "WndM", value: ["Wnd ", "Blst", "Stgr"][min(max(Int(filter.value(0).rounded()), 0), 2)])),
@@ -599,12 +612,12 @@ package enum PSDSmartFilters {
             return entry("Mosaic...", "Msc ", [("ClSz", .unit("#Pxl", max(2, filter.amount * 60 * unit)))])
         case .boxBlur:
             return numbered("Box Blur...", 697, "boxblur", [("Rds ", .unit("#Pxl", filter.value(0) * unit))])
-        case .blur: return entry("Blur", "Blr ", noSettings)
-        case .blurMore: return entry("Blur More", "BlrM", noSettings)
-        case .average: return entry("Average", "Avrg", noSettings)
-        case .sharpen: return entry("Sharpen", "Shrp", noSettings)
-        case .sharpenMore: return entry("Sharpen More", "ShrM", noSettings)
-        case .sharpenEdges: return entry("Sharpen Edges", "ShrE", noSettings)
+        case .blur: return entry("Blur", "Blr ", [])
+        case .blurMore: return entry("Blur More", "BlrM", [])
+        case .average: return entry("Average", "Avrg", [])
+        case .sharpen: return entry("Sharpen", "Shrp", [])
+        case .sharpenMore: return entry("Sharpen More", "ShrM", [])
+        case .sharpenEdges: return entry("Sharpen Edges", "ShrE", [])
         case .surfaceBlur:
             return numbered("Surface Blur...", 701, "surfaceBlur", [
                 ("Rds ", .unit("#Pxl", filter.value(0) * unit)), ("Thsh", .integer(Int32(filter.value(1).rounded()))),
@@ -638,7 +651,7 @@ package enum PSDSmartFilters {
                 ("removeJPEGArtifact", .bool(false)), ("channelDenoise", .list([.descriptor(channel)])), ("preset", .text("Default")),
             ])
         case .despeckle:
-            return entry("Despeckle", "Dspc", noSettings)
+            return entry("Despeckle", "Dspc", [])
         case .spinBlur:
             return entry("Radial Blur...", "RdlB", [
                 ("Amnt", .integer(Int32(min(max(filter.value(0), 1), 100).rounded()))),
@@ -688,7 +701,7 @@ package enum PSDSmartFilters {
                 ("IntE", .enumerated(type: "IntE", value: filter.value(0) >= 0.5 ? "ElmE" : "ElmO")),
                 ("IntC", .enumerated(type: "IntC", value: filter.value(1) >= 0.5 ? "CrtI" : "CrtD")),
             ])
-        case .ntscColors: return entry("NTSC Colors", "NTSC", noSettings)
+        case .ntscColors: return entry("NTSC Colors", "NTSC", [])
         case .clouds: return entry("Clouds", "Clds", [("FlRs", .integer(1))])
         case .differenceClouds: return entry("Difference Clouds", "DfrC", [("FlRs", .integer(1))])
         case .fibers:
@@ -713,12 +726,12 @@ package enum PSDSmartFilters {
             ]
             items += mono ? [("Gry ", mix(3))] : [("Rd  ", mix(0)), ("Grn ", mix(1)), ("Bl  ", mix(2))]
             return entry("Channel Mixer...", "ChnM", items)
-        case .desaturate: return entry("Desaturate", "Dstt", noSettings)
-        case .equalize: return entry("Equalize", "Eqlz", noSettings)
+        case .desaturate: return entry("Desaturate", "Dstt", [])
+        case .equalize: return entry("Equalize", "Eqlz", [])
         case .invert:
-            return entry("Invert", "Invr", noSettings)
+            return entry("Invert", "Invr", [])
         case .solarize:
-            return entry("Solarize", "Slrz", noSettings)
+            return entry("Solarize", "Slrz", [])
         case .posterize:
             return entry("Posterize...", "Pstr", [("Lvls", .integer(Int32(filter.value(0).rounded())))])
         case .threshold:
@@ -757,25 +770,9 @@ package enum PSDSmartFilters {
                 ("ShdL", levels([0, 0, 0])), ("MdtL", levels(balance)), ("HghL", levels([0, 0, 0])), ("PrsL", .bool(false)),
             ])
         case .gradientMap:
-            func stop(_ color: RGBAColor, at location: Int32) -> PSDDescriptor.Value {
-                .descriptor(PSDDescriptor(classID: "Clrt", items: [
-                    ("Clr ", .rgb(color)), ("Type", .enumerated(type: "Clry", value: "UsrS")),
-                    ("Lctn", .integer(location)), ("Mdpn", .integer(50)),
-                ]))
-            }
-            func transparency(at location: Int32) -> PSDDescriptor.Value {
-                .descriptor(PSDDescriptor(classID: "TrnS", items: [
-                    ("Opct", .unit("#Prc", 100)), ("Lctn", .integer(location)), ("Mdpn", .integer(50)),
-                ]))
-            }
-            let gradient = PSDDescriptor(classID: "Grdn", name: "Gradient", items: [
-                ("Nm  ", .text("Easel")), ("GrdF", .enumerated(type: "GrdF", value: "CstS")), ("Intr", .double(4096)),
-                ("Clrs", .list([
-                    stop(filter.shadowColor ?? LayerFilter.defaultShadowColor, at: 0),
-                    stop(filter.highlightColor ?? LayerFilter.defaultHighlightColor, at: 4096),
-                ])),
-                ("Trns", .list([transparency(at: 0), transparency(at: 4096)])),
-            ])
+            let gradient = PSDDescriptor.gradient(
+                from: filter.shadowColor ?? LayerFilter.defaultShadowColor, to: filter.highlightColor ?? LayerFilter.defaultHighlightColor
+            )
             return entry("Gradient Map...", "GrMp", [("Grad", .descriptor(gradient)), ("Dthr", .bool(false)), ("Rvrs", .bool(false))])
         case .curves:
             var adjustments: [PSDDescriptor.Value] = []

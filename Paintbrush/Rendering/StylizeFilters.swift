@@ -9,7 +9,7 @@ extension LayerFilter {
         let extent = input.extent
         let unit = max(extent.width, extent.height) / 1000
         func length(_ index: Int) -> Double { value(index) * unit }
-        let seed = id.uuidString.utf8.reduce(UInt64(1469598103934665603)) { ($0 ^ UInt64($1)) &* 1099511628211 }
+        let seed = noiseSeed
         let foreground = color ?? .black
         let background = backgroundColor ?? .white
         switch kind {
@@ -328,6 +328,13 @@ extension LayerFilter {
     // MARK: - Random
 
     package typealias Random = StylizeRandom
+}
+
+extension LayerFilter {
+    /// The same for the same filter every time. Changing it would change how saved filters look.
+    var noiseSeed: UInt64 {
+        id.uuidString.utf8.reduce(UInt64(1469598103934665603)) { ($0 ^ UInt64($1)) &* 1099511628211 }
+    }
 }
 
 /// Numbers that look random, the same from the same seed.

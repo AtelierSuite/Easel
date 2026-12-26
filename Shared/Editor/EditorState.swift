@@ -201,6 +201,8 @@ final class EditorState {
     /// should be grey, to balance the picture's colour by it.
     @ObservationIgnored var neutralPick: ((RGBAColor) -> Void)?
     var isPickingNeutral = false
+    /// Whether the touch now down picked the neutral grey, which is all it does.
+    @ObservationIgnored private var touchPickedNeutral = false
     /// Whether magic select picks only the run of colour touching the tap,
     /// or that colour anywhere in the picture.
     var selectsContiguously = true
@@ -237,7 +239,6 @@ final class EditorState {
 
     @ObservationIgnored var selectionEdited: (_ old: Selection?, _ new: Selection?) -> Void = { _, _ in }
     @ObservationIgnored private var isSuppressingSelectionHistory = false
-    @ObservationIgnored var actionSelectionChanged: (Selection?, Selection?) -> Void = { _, _ in }
 
     func restoreSelection(_ selection: Selection?) {
         isSuppressingSelectionHistory = true
@@ -257,7 +258,6 @@ final class EditorState {
         var next = selection
         picture.playAction(on: id, batch: batch, selection: &next)
         if next != selection {
-            actionSelectionChanged(selection, next)
             selection = next
         }
         if picture != composition { write(picture) }
@@ -307,6 +307,8 @@ final class EditorState {
     /// The vector layer as it was when the drag began, to go back to if
     /// the drag is called off.
     @ObservationIgnored var vectorDragOrigin: Layer?
+    /// What a touch with the Pen changed, to go back to in the same way.
+    @ObservationIgnored var penOrigin: PenOrigin?
     var draftSelection: Selection?
     /// The mode a held Shift or Option key picks for the selection being
     /// made, over `selectionMode`.
@@ -705,6 +707,7 @@ final class EditorState {
         shapeBuilder = nil
         vectorDrag = nil
         vectorDragOrigin = nil
+        penOrigin = nil
     }
 
     // MARK: - Filtered layers
@@ -1035,11 +1038,6 @@ final class EditorState {
 
     var editsAnyMask: Bool { editsGroupMask || editsMask || editsFilterMask }
 
-    /// Selection outline for clipping, in canvas pixels.
-    var selectionPath: CGPath? {
-        selection.map { $0.path(in: read().size) }
-    }
-
     // MARK: - Gestures
 
     /// A finger or pencil came down on the canvas.
@@ -1055,6 +1053,7 @@ final class EditorState {
         }
         // Touching down ends a hover.
         hoverPoint = nil
+        touchPickedNeutral = isPickingNeutral
         if isPickingNeutral {
             isPickingNeutral = false
             if let color = CompositionRenderer.color(at: point, in: composition) { neutralPick?(color) }
@@ -1179,7 +1178,7 @@ final class EditorState {
             }
             return
         }
-        guard let last = points.last else { return }
+        guard let last = points.last, !touchPickedNeutral else { return }
         if isSmudging {
             continueSmudge(to: points.map(\.location))
             return
@@ -1331,6 +1330,10 @@ final class EditorState {
             finishEdgeStroke()
             return
         }
+        if touchPickedNeutral {
+            touchPickedNeutral = false
+            return
+        }
         if isSmudging {
             if let blocker = paintingBlocker(), isTap {
                 errorMessage = blocker
@@ -1409,7 +1412,7 @@ final class EditorState {
             }
         case .pen:
             vectorDrag = nil
-            vectorDragOrigin = nil
+            penOrigin = nil
         case .nodes:
             guard shapeBuilder == nil else { return }
             nodesEnded(isTap: isTap, at: point)
@@ -1456,6 +1459,7 @@ final class EditorState {
     /// A second finger came down, or the system took the touch: nothing the
     /// gesture had started is kept.
     func toolCancelled() {
+        touchPickedNeutral = false
         edgeStroke = []
         activeStroke = nil
         predictedStrokePoints = []
@@ -1498,6 +1502,8 @@ final class EditorState {
         if vectorDrag != nil, let origin = vectorDragOrigin, restores {
             update { $0[origin.id] = origin }
         }
+        if let penOrigin, restores { restorePen(penOrigin) }
+        penOrigin = nil
         vectorDrag = nil
         vectorDragOrigin = nil
     }
@@ -1688,13 +1694,17 @@ final class EditorState {
 
     /// Flattens what lies within `quad` square-on, off the main thread.
     func applyPerspectiveCrop(_ quad: [CGPoint]) {
-        let composition = read()
-        enqueue({ () -> Composition? in
+        enqueue(reading: { [weak self] in self?.read() }, { composition -> Composition? in
             var cropped = composition
             cropped.perspectiveCrop(to: quad)
             return cropped.size == composition.size && cropped.layers == composition.layers ? nil : cropped
-        }, apply: { [weak self] cropped in
+        }, apply: { [weak self] source, cropped in
             guard let self else { return }
+            guard read() == source else {
+                // Edited meanwhile: worked out again with those edits in.
+                if read().size == source.size { applyPerspectiveCrop(quad) }
+                return
+            }
             let before = (read(), selection)
             self.write(cropped)
             self.selection = nil
@@ -1730,12 +1740,25 @@ final class EditorState {
         apply: @escaping @MainActor (Result) -> Void,
         finally: @escaping @MainActor () -> Void = {}
     ) {
+        enqueue(reading: { () }, { _ in work() }, apply: { apply($1) }, finally: finally)
+    }
+
+    /// The same, with what `work` starts from read once its turn comes, so
+    /// queued edits build on each other.
+    func enqueue<Input: Sendable, Result: Sendable>(
+        reading input: @escaping @MainActor () -> Input?,
+        _ work: @escaping @Sendable (Input) -> Result?,
+        apply: @escaping @MainActor (Input, Result) -> Void,
+        finally: @escaping @MainActor () -> Void = {}
+    ) {
         let previous = queue
         runningJobs += 1
         queue = Task { @MainActor in
             await previous?.value
-            let result = await Task.detached(priority: .userInitiated) { work() }.value
-            if let result { apply(result) }
+            if let input = input(),
+               let result = await Task.detached(priority: .userInitiated, operation: { work(input) }).value {
+                apply(input, result)
+            }
             finally()
             runningJobs -= 1
         }
@@ -1786,32 +1809,33 @@ final class EditorState {
                     }
                     return edited
                 }.value
-                if let result {
-                    // Whatever happened to the layer meanwhile besides its
-                    // pixels — a rename, a new opacity, a move — is kept.
-                    update { composition in
-                        guard var current = composition[layerID] else { return }
-                        if current.transform == layer.transform {
-                            current.transform = result.transform
-                        } else if result.transform != layer.transform {
-                            // Moved while the edit was worked out, from
-                            // pixels lined up anew: they follow the move.
-                            current.transform = Self.placement(of: result, carriedFrom: layer, to: current)
-                        }
-                        current.image = result.image
-                        current.text = nil
-                        current.vector = nil
-                        // Its pixels are no longer drawn from its contents.
-                        current.smartObject = nil
-                        if let mask = result.mask { current.mask?.image = mask.image }
-                        if let mask = result.filterMask { current.filterMask?.image = mask.image }
-                        composition[layerID] = current
-                    }
-                }
+                if let result { update { Self.land(result, from: layer, in: &$0) } }
             }
             finally()
             runningJobs -= 1
         }
+    }
+
+    /// Puts the pixels of `result`, worked out from `layer`, on the layer.
+    /// Whatever happened to it meanwhile besides its pixels — a rename, a
+    /// new opacity, a move — is kept.
+    static func land(_ result: Layer, from layer: Layer, in composition: inout Composition) {
+        guard var current = composition[layer.id] else { return }
+        if current.transform == layer.transform {
+            current.transform = result.transform
+        } else if result.transform != layer.transform {
+            // Moved while the edit was worked out, from pixels lined up
+            // anew: they follow the move.
+            current.transform = placement(of: result, carriedFrom: layer, to: current)
+        }
+        current.image = result.image
+        current.text = nil
+        current.vector = nil
+        // Its pixels are no longer drawn from its contents.
+        current.smartObject = nil
+        if let mask = result.mask { current.mask?.image = mask.image }
+        if let mask = result.filterMask { current.filterMask?.image = mask.image }
+        composition[layer.id] = current
     }
 
     /// Where `edited` — worked out from `original` — goes when the layer has

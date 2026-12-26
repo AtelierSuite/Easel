@@ -123,7 +123,28 @@ package struct PSDDescriptor: Equatable, Sendable {
         return try reader.ascii(length == 0 ? 4 : length)
     }
 
-    private static func readUnicode(_ reader: inout BigEndianReader) throws -> String {
+    /// A gradient of two colours, as Photoshop writes one.
+    static func gradient(from first: RGBAColor, to last: RGBAColor) -> PSDDescriptor {
+        func stop(_ color: RGBAColor, at location: Int32) -> Value {
+            .descriptor(PSDDescriptor(classID: "Clrt", items: [
+                ("Clr ", .rgb(color)), ("Type", .enumerated(type: "Clry", value: "UsrS")),
+                ("Lctn", .integer(location)), ("Mdpn", .integer(50)),
+            ]))
+        }
+        func transparency(at location: Int32) -> Value {
+            .descriptor(PSDDescriptor(classID: "TrnS", items: [
+                ("Opct", .unit("#Prc", 100)), ("Lctn", .integer(location)), ("Mdpn", .integer(50)),
+            ]))
+        }
+        return PSDDescriptor(classID: "Grdn", name: "Gradient", items: [
+            ("Nm  ", .text("Easel")), ("GrdF", .enumerated(type: "GrdF", value: "CstS")), ("Intr", .double(4096)),
+            ("Clrs", .list([stop(first, at: 0), stop(last, at: 4096)])),
+            ("Trns", .list([transparency(at: 0), transparency(at: 4096)])),
+        ])
+    }
+
+    /// A length-prefixed UTF-16 string, with or without the zero ending it.
+    static func readUnicode(_ reader: inout BigEndianReader) throws -> String {
         let count = Int(try reader.uint32())
         var units: [UInt16] = []
         for _ in 0..<count { units.append(try reader.uint16()) }

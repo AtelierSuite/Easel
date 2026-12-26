@@ -37,6 +37,15 @@ package enum ImageCodec {
         return !Bitmap.fits(width: width, height: height)
     }
 
+    /// What a picture loses when it is read, and so when it is written back.
+    package static func losses(reading data: Data) -> Set<WriteBackLoss> {
+        var losses: Set<WriteBackLoss> = isReadSmaller(data) ? [.resolution] : []
+        if let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 1 {
+            losses.insert(.frames)
+        }
+        return losses
+    }
+
     /// The first image in the source, turned the way its orientation tag
     /// says, no larger than a canvas may be, and redrawn into the app's own
     /// pixel layout.
@@ -85,10 +94,18 @@ package enum ImageCodec {
         // Formats without transparency would otherwise go black where the
         // picture is clear; white is what a print of it would show.
         let supportsAlpha = type.conforms(to: .png) || type.conforms(to: .tiff) || type.conforms(to: .gif)
+            || (type.conforms(to: .heic) && hasClearAreas(image))
         let written = supportsAlpha ? image : opaque(image)
         CGImageDestinationAddImage(destination, written, properties as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw Failure.unwritable }
         return data as Data
+    }
+
+    private static func hasClearAreas(_ image: CGImage) -> Bool {
+        guard let pixels = Bitmap.pixels(of: image) else { return false }
+        return pixels.bytes.withUnsafeBufferPointer { bytes in
+            stride(from: 3, to: bytes.count, by: 4).contains { bytes[$0] < 255 }
+        }
     }
 
     private static func encodeWebP(_ image: CGImage) throws -> Data {

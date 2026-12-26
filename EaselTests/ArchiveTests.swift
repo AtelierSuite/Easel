@@ -122,8 +122,9 @@ struct ArchiveTests {
         var decoder = DNGLosslessJPEG(Array(data[start...]))
         let samples = try decoder.decode(count: 16, depth: 12, legacy: false)
         #expect(samples == [0, 1, 2, 3, 4095, 4094, 3000, 127, 511, 255, 88, 16, 1000, 2120, 333, 1500])
-        let dropped = await ImageImport.loadLayers([DroppedImage(data: data, raw: true)])
-        #expect(dropped.first?.image.rawSource?.data == data)
+        let dropped = await ImageImport.loadLayers([DroppedImage(data: data, raw: true), DroppedImage(data: Data([1, 2, 3]), raw: false)])
+        #expect(dropped.images.first?.image.rawSource?.data == data)
+        #expect(dropped.images.count == 1 && dropped.failed)
         let picture = try BayerDNG.develop(.init(data: data))
         let layer = Layer(name: "DNG", image: picture, canvasSize: picture.size)
         let archive = try CompositionArchive.zipped(Composition(size: picture.size, layers: [layer]))
@@ -433,25 +434,41 @@ struct PhotoEditPayloadTests {
         #expect(PhotoEditPayload.decode(data) == archive)
     }
 
-    #if os(iOS)
     @Test func largeEditsStayUnderWhatPhotosAccepts() throws {
         let archive = Data(repeating: 7, count: PhotoEditPayload.inlineLimit + 1)
         let data = try PhotoEditPayload.encode(archive)
+        defer { PhotoEditPayload.discard(data) }
         // Photos raises an exception for adjustment data over 2 MiB.
         #expect(data.count < 2 * 1024 * 1024)
         #expect(PhotoEditPayload.decode(data) == archive)
     }
-    #endif
 
     @Test func somethingElsesDataIsNotOurs() {
         #expect(!PhotoEditPayload.isAvailable(Data("not ours".utf8)))
         #expect(PhotoEditPayload.decode(Data()) == nil)
     }
+
+    @Test func adjustmentDataPropagatesStorageFailuresAndRoundTripsLayers() throws {
+        let original = LayerImage(TestImages.solid(.white, width: 4, height: 4))
+        let top = Layer(name: "Overlay", image: LayerImage(TestImages.solid(.black, width: 4, height: 4)), canvasSize: original.size)
+        let composition = Composition(size: original.size, layers: [
+            Layer(name: "Photo", image: original, canvasSize: original.size), top,
+        ])
+        #expect(throws: CocoaError.self) {
+            _ = try PhotoEditingSession.adjustmentData(for: composition, original: original) { _ in
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+        }
+        let adjustment = try PhotoEditingSession.adjustmentData(for: composition, original: original)
+        #expect(PhotoEditingSession.canHandle(adjustment))
+        let archive = try #require(PhotoEditPayload.decode(adjustment.data))
+        let restored = try CompositionArchive.composition(from: archive, original: original)
+        #expect(restored.layers.map(\.name) == ["Photo", "Overlay"])
+    }
 }
 
 @Suite("Photo edit clean-up")
 struct PhotoEditCleanupTests {
-    #if os(iOS)
     @Test func discardingRemovesTheKeptCopy() throws {
         let archive = Data(repeating: 9, count: PhotoEditPayload.inlineLimit + 10)
         let data = try PhotoEditPayload.encode(archive)
@@ -459,7 +476,17 @@ struct PhotoEditCleanupTests {
         PhotoEditPayload.discard(data)
         #expect(!PhotoEditPayload.isAvailable(data))
     }
-    #endif
+
+    @Test func aReplacedCopyStaysUntilTheNewOneIsOpened() throws {
+        let archive = Data(repeating: 9, count: PhotoEditPayload.inlineLimit + 10)
+        let old = try PhotoEditPayload.encode(archive), new = try PhotoEditPayload.encode(archive)
+        defer { PhotoEditPayload.discard(new) }
+        PhotoEditPayload.discard(old, onceSaved: new)
+        #expect(PhotoEditPayload.decode(old) == archive)
+        PhotoEditPayload.finishDiscarding(replacedBy: new)
+        #expect(!PhotoEditPayload.isAvailable(old))
+        #expect(PhotoEditPayload.decode(new) == archive)
+    }
 
     @Test func discardingInlineDataIsHarmless() throws {
         let data = try PhotoEditPayload.encode(Data([1, 2, 3]))

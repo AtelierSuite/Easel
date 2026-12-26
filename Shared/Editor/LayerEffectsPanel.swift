@@ -71,7 +71,7 @@ struct LayerEffectsPanel: View {
     @ViewBuilder
     private func effectActions(_ layer: Layer) -> some View {
         Button("LayerEffects.Apply", systemImage: "square.and.arrow.down.on.square") {
-            state.applyFilters(of: layer.id)
+            state.rasterizeLayer(layer.id)
         }
         .disabled(!layer.hasActiveEffects || layer.isLocked)
         Button("LayerEffects.RemoveAll", systemImage: "trash", role: .destructive) {

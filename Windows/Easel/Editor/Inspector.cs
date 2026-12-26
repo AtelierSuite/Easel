@@ -119,6 +119,4 @@ public sealed class Inspector : Grid
         if (content.Child == layers) layers.Refresh();
         if (content.Child == adjustments) adjustments.Refresh();
     }
-
-    public void ThumbnailsChanged() => layers.RefreshThumbnails();
 }

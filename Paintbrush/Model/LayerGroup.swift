@@ -193,14 +193,7 @@ extension Composition {
             var result: [DrawItem] = []
             var placed = Set<UUID>()
             for layer in members {
-                // The group directly under `parent` that holds this layer.
-                let chain = ancestors(of: layer.groupID).map(\.id)
-                let child: UUID? = if let parent {
-                    chain.firstIndex(of: parent).flatMap { $0 > 0 ? chain[$0 - 1] : nil }
-                } else {
-                    chain.last
-                }
-                guard let child, let folder = group(child) else {
+                guard let child = child(under: parent, holding: layer), let folder = group(child) else {
                     var shown = layer
                     shown.isVisible = shown.isVisible && isVisible
                     shown.opacity *= opacity
@@ -260,11 +253,39 @@ extension Composition {
 
     /// A name nobody has used yet: "Group 2" after "Group 1".
     package func nextGroupName() -> String {
-        let base = String(localized: "Layer.DefaultName.Group")
-        let names = Set(groups.map(\.name))
-        var number = groups.count + 1
-        while names.contains("\(base) \(number)") { number += 1 }
-        return "\(base) \(number)"
+        Self.unusedName(String(localized: "Layer.DefaultName.Group"), among: groups.map(\.name))
+    }
+
+    /// The group directly under `parent` that holds `layer`.
+    private func child(under parent: UUID?, holding layer: Layer) -> UUID? {
+        let chain = ancestors(of: layer.groupID).map(\.id)
+        guard let parent else { return chain.last }
+        return chain.firstIndex(of: parent).flatMap { $0 > 0 ? chain[$0 - 1] : nil }
+    }
+
+    /// Moves a layer into a group, or out of every group with nil: on top of
+    /// the group it joins, or of the whole stack.
+    package mutating func moveLayer(_ id: Layer.ID, toGroup groupID: UUID?) {
+        guard let index = index(of: id) else { return }
+        var layer = layers.remove(at: index)
+        layer.groupID = groupID
+        if let groupID, let last = layers.lastIndex(where: { other in
+            other.groupID == groupID || ancestors(of: other.groupID).contains { $0.id == groupID }
+        }) {
+            layers.insert(layer, at: last + 1)
+        } else {
+            layers.append(layer)
+        }
+        normalizeGroups()
+    }
+
+    /// Lets go of a group, its layers and groups moving up into its parent.
+    package mutating func ungroup(_ groupID: UUID) {
+        guard let group = group(groupID) else { return }
+        for index in layers.indices where layers[index].groupID == groupID { layers[index].groupID = group.parentID }
+        for index in groups.indices where groups[index].parentID == groupID { groups[index].parentID = group.parentID }
+        groups.removeAll { $0.id == groupID }
+        normalizeGroups()
     }
 
     /// Puts every group's layers next to each other, keeping the stack's
@@ -285,14 +306,7 @@ extension Composition {
             var result: [Layer] = []
             var placed = Set<UUID>()
             for layer in members {
-                // The group directly under `parent` that holds this layer.
-                let chain = ancestors(of: layer.groupID).map(\.id)
-                let child: UUID? = if let parent {
-                    chain.firstIndex(of: parent).flatMap { $0 > 0 ? chain[$0 - 1] : nil }
-                } else {
-                    chain.last
-                }
-                guard let child else {
+                guard let child = child(under: parent, holding: layer) else {
                     result.append(layer)
                     continue
                 }

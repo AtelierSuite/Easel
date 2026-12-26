@@ -255,11 +255,11 @@ enum LayerActions {
             return created.id
         case "moveToGroup":
             guard let id else { return nil }
-            moveLayer(id, toGroup: group, in: &composition)
+            composition.moveLayer(id, toGroup: group)
             return nil
         case "ungroup":
             guard let group else { return nil }
-            ungroup(group, in: &composition)
+            composition.ungroup(group)
             return composition.layers.last?.id
         case "deleteGroup":
             guard let group, composition.layers(in: group).count < composition.layers.count else { return nil }
@@ -343,34 +343,6 @@ enum LayerActions {
         guard let id, let layer = composition[id] else { throw Bridge.Failure(message: String(localized: "Error.NoLayer")) }
         if composition.isLocked(layer) { throw Bridge.Failure(message: String(localized: "Error.LayerLocked")) }
         return layer
-    }
-
-    private static func moveLayer(_ id: Layer.ID, toGroup groupID: UUID?, in composition: inout Composition) {
-        guard let index = composition.index(of: id) else { return }
-        var layer = composition.layers.remove(at: index)
-        layer.groupID = groupID
-        // On top of the group it joins, or of the whole stack.
-        let snapshot = composition
-        if let groupID, let last = composition.layers.lastIndex(where: { other in
-            other.groupID == groupID || snapshot.ancestors(of: other.groupID).contains { $0.id == groupID }
-        }) {
-            composition.layers.insert(layer, at: last + 1)
-        } else {
-            composition.layers.append(layer)
-        }
-        composition.normalizeGroups()
-    }
-
-    private static func ungroup(_ groupID: UUID, in composition: inout Composition) {
-        guard let group = composition.group(groupID) else { return }
-        for index in composition.layers.indices where composition.layers[index].groupID == groupID {
-            composition.layers[index].groupID = group.parentID
-        }
-        for index in composition.groups.indices where composition.groups[index].parentID == groupID {
-            composition.groups[index].parentID = group.parentID
-        }
-        composition.groups.removeAll { $0.id == groupID }
-        composition.normalizeGroups()
     }
 
     /// Draws a group's layers into one, which takes the group's place.

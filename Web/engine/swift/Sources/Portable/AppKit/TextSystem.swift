@@ -58,7 +58,7 @@ private struct TextRequest: Encodable {
 }
 
 public enum TextSystem {
-    private static func ask(_ request: TextRequest) -> [UInt8]? {
+    static func ask(_ request: some Encodable) -> [UInt8]? {
         guard let json = try? JSONEncoder().encode(request) else { return nil }
         let length = json.withUnsafeBytes { easel_host_text($0.baseAddress!.assumingMemoryBound(to: UInt8.self), Int32($0.count)) }
         guard length >= 0 else { return nil }

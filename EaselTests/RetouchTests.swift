@@ -350,6 +350,20 @@ struct RetouchToolTests {
         #expect(TestImages.isRed(published.layers[0].image.cgImage, x: 22, y: 10))
     }
 
+    @Test func liquifyFadesOutWithASoftSelection() throws {
+        let pixels = try #require(Bitmap.pixels(of: TestImages.halves(width: 40, height: 20)))
+        func pushed(_ coverage: UInt8) throws -> Double {
+            let mask = try #require(SelectionMask(bytes: [UInt8](repeating: coverage, count: 800), width: 40, height: 20))
+            var liquifier = Liquifier(pixels: pixels, settings: BrushSettings(size: 16), selection: Selection(shape: .mask(mask)),
+                                      start: CGPoint(x: 16, y: 10))
+            _ = liquifier.drag(to: CGPoint(x: 26, y: 10))
+            return liquifier.pixels.color(x: 22, y: 10).blue
+        }
+        #expect(try pushed(255) < 60)
+        let half = try pushed(128)
+        #expect(half > 90 && half < 200)
+    }
+
     @Test func liquifyingASmartObjectGoesIntoItsLiquifyFilter() throws {
         let state = EditorState()
         var composition = Composition.blank(size: CGSize(width: 40, height: 20))

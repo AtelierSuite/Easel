@@ -17,7 +17,7 @@ package enum PSDFills {
               let ramp = ramp(gradient, reversed: settings["Rvrs"]?.bool ?? false)
         else { return nil }
         let width = Int(canvas.width), height = Int(canvas.height)
-        guard PSDReader.fitsBitmap(width: width, height: height) else { return nil }
+        guard Bitmap.fits(width: width, height: height) else { return nil }
 
         let aligned = settings["Algn"]?.bool ?? true
         let box = (aligned ? bounds : nil) ?? CGRect(origin: .zero, size: canvas)
@@ -130,7 +130,7 @@ package enum PSDFills {
                 ?? tiles[id]
         else { return nil }
         let scale = (settings["Scl "]?.number ?? 100) / 100
-        guard scale > 0, PSDReader.fitsBitmap(width: Int(canvas.width), height: Int(canvas.height)) else { return nil }
+        guard scale > 0, Bitmap.fits(width: Int(canvas.width), height: Int(canvas.height)) else { return nil }
         // Tiles start from the canvas's corner, or the layer's when it is
         // aligned with it, moved by the phase.
         var origin = (settings["Algn"]?.bool ?? true) ? (bounds?.origin ?? .zero) : .zero

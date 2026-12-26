@@ -204,7 +204,13 @@ public sealed partial class MainWindow
         using var input = new InMemoryRandomAccessStream();
         await input.WriteAsync(bytes.AsBuffer());
         input.Seek(0);
-        var decoder = await BitmapDecoder.CreateAsync(input);
+        return await PngBytes(input);
+    }
+
+    /// A picture Windows can decode, as PNG.
+    static async Task<byte[]> PngBytes(IRandomAccessStream picture)
+    {
+        var decoder = await BitmapDecoder.CreateAsync(picture);
         using var bitmap = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Rgba8, BitmapAlphaMode.Straight);
         using var output = new InMemoryRandomAccessStream();
         var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, output);
@@ -323,7 +329,13 @@ public sealed partial class MainWindow
         foreach (var type in PictureTypes.Append(".dng")) picker.FileTypeFilter.Add(type);
         var file = await picker.PickSingleFileAsync();
         if (file == null) return;
-        var bytes = await PictureBytes(file.Path);
+        byte[] bytes;
+        try { bytes = await PictureBytes(file.Path); }
+        catch (Exception error)
+        {
+            await Alert(Loc.T("Web.Error.Open %@ %@", file.Name, error.Message));
+            return;
+        }
         await Edit("layers", new JsonObject { ["action"] = "addImage", ["name"] = file.Name }, all: true, payload: bytes);
     }
 
@@ -633,7 +645,8 @@ public sealed partial class MainWindow
         if (png == null) return;
         var folder = Path.Combine(Path.GetTempPath(), "Easel-Share-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
-        var path = Path.Combine(folder, (documentName.Length > 0 ? documentName : "Easel") + ".png");
+        var name = string.Join("_", documentName.Split(Path.GetInvalidFileNameChars()));
+        var path = Path.Combine(folder, (name.Length > 0 ? name : "Easel") + ".png");
         await File.WriteAllBytesAsync(path, png);
         var file = await StorageFile.GetFileFromPathAsync(path);
         var manager = DataTransferManagerInterop.GetForWindow(Handle);
@@ -679,15 +692,7 @@ public sealed partial class MainWindow
         }
         var reference = await content.GetBitmapAsync();
         using var stream = await reference.OpenReadAsync();
-        var decoder = await BitmapDecoder.CreateAsync(stream);
-        using var bitmap = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Rgba8, BitmapAlphaMode.Straight);
-        using var output = new InMemoryRandomAccessStream();
-        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, output);
-        encoder.SetSoftwareBitmap(bitmap);
-        await encoder.FlushAsync();
-        var bytes = new byte[output.Size];
-        output.Seek(0);
-        await output.ReadAsync(bytes.AsBuffer(), (uint)output.Size, InputStreamOptions.None);
+        var bytes = await PngBytes(stream);
         await Edit("layers", new JsonObject { ["action"] = "addImage", ["name"] = Loc.T("Layers.Paste") }, all: true, payload: bytes);
     }
 

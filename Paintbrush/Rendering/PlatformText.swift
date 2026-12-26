@@ -49,7 +49,6 @@ extension PlatformFontDescriptor {
 }
 
 extension PlatformFont {
-    /// Whether a family of this name is installed.
     package static func isInstalled(family: String) -> Bool {
         #if canImport(UIKit)
         !UIFont.fontNames(forFamilyName: family).isEmpty

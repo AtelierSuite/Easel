@@ -13,7 +13,8 @@ try {
     console.log(type.name());
     const browser = await type.launch({ timeout: 120000 });
     try {
-      const page = await browser.newPage({ viewport: { width: 390, height: 800 }, reducedMotion: "reduce" });
+      const context = await browser.newContext({ viewport: { width: 390, height: 800 }, reducedMotion: "reduce" });
+      const page = await context.newPage();
       const errors = [];
       page.on("pageerror", (error) => { console.error(error); errors.push(error.message); });
       page.setDefaultTimeout(90000);
@@ -401,21 +402,250 @@ try {
       await page.waitForFunction(() => easel.selectedRow().adjustment?.fields.some((field) => field.key === "gamma" && field.value === 1.5));
       await page.evaluate(() => easel.update({ locked: true }));
       assert.ok(await gamma.isDisabled());
-      await page.waitForFunction(() => Boolean(easel.recovering));
-      await page.evaluate(async () => {
-        await easel.recovering;
-        const storage = await import("/app/storage.js");
-        const record = (await storage.recentDocuments()).find((r) => r.recovery);
-        if (!record || !(await storage.readCopy(record.id))?.length) throw Error("Missing autosave");
-      });
-      await page.evaluate(async () => {
-        const doc = easel.doc;
-        await easel.engine.call("export", { doc, format: "easel" });
-        const { response } = await easel.engine.call("saved", { doc });
-        easel.info = response;
-        await easel.load(() => easel.engine.call("new", { width: 8000, height: 16 }), "Wide.easel");
-        easel.setZoom(1);
-      });
+      const otherPage = await page.context().newPage();
+      otherPage.on("pageerror", (error) => { console.error(error); errors.push(error.message); });
+      otherPage.setDefaultTimeout(90000);
+      try {
+        await otherPage.goto(`http://127.0.0.1:${port}/?offline&lang=en`);
+        await otherPage.waitForFunction(() => window.easel);
+        const otherTabID = await otherPage.evaluate(async () => {
+          const storage = await import("/app/storage.js");
+          await easel.load(() => easel.engine.call("new", { width: 32, height: 32 }), "OtherTab.easel");
+          await easel.edit("update", { id: easel.selected, name: "Other Tab" });
+          const id = easel.recoveryID;
+          const deadline = Date.now() + 10_000;
+          while (Date.now() < deadline) {
+            const entry = (await storage.recentDocuments()).find((r) => r.id === id);
+            if (entry && (await storage.readCopy(id))?.length > 0) return id;
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+          throw Error("Missing other-tab recovery record");
+        });
+        const recoveryState = await page.evaluate(async (otherTabID) => {
+          const storage = await import("/app/storage.js");
+          const waitForCopy = async (id) => {
+            const deadline = Date.now() + 10_000;
+            while (Date.now() < deadline) {
+              const entry = (await storage.recentDocuments()).find((r) => r.id === id);
+              const data = entry ? await storage.readCopy(id) : null;
+              if (data?.length > 0) return { entry, bytes: data };
+              await new Promise((resolve) => setTimeout(resolve, 100));
+            }
+            throw Error(`Missing recovery record ${id}`);
+          };
+          const { entry: record, bytes } = await waitForCopy(easel.recoveryID);
+          const closed = record.id;
+          const confirm = easel.confirm;
+          easel.confirm = async () => true;
+          try {
+            await easel.close();
+            if (easel.recents.some((r) => r.id === closed) || document.querySelector(`tr[data-id="${closed}"]`)) {
+              throw Error("Closed recovery still visible");
+            }
+            const restoredID = "restored-recovery";
+            const restored = { id: restoredID, name: record.name, openedAt: Date.now(), kept: true, recovery: true };
+            await storage.writeCopy(restoredID, bytes);
+            await storage.saveRecord(restored);
+            await easel.openRecord(restored);
+            await easel.close();
+            if (!(await storage.recentDocuments()).some((r) => r.id === restoredID)) {
+              throw Error("Unmodified recovery dropped on close");
+            }
+            await easel.openRecord(restored);
+            await easel.edit("update", { id: easel.selected, name: "Edited" });
+            const hasPicker = Object.prototype.hasOwnProperty.call(window, "showSaveFilePicker");
+            const picker = window.showSaveFilePicker;
+            const alerts = [];
+            const realAlert = easel.alert;
+            easel.alert = (message) => alerts.push(message);
+            try {
+              window.showSaveFilePicker = async () => ({
+                createWritable: async () => ({
+                  write: async () => { throw new DOMException("Disk full", "QuotaExceededError"); },
+                  close: async () => {},
+                  abort: async () => {},
+                }),
+              });
+              await easel.export("easel");
+              await easel.recovering;
+              if (!alerts.length) throw Error("Write failure not reported");
+              if (!easel.edited) throw Error("Failed write cleared edited");
+              if (!(await storage.recentDocuments()).some((r) => r.id === restoredID)) {
+                throw Error("Failed write dropped recovery copy");
+              }
+
+              delete window.showSaveFilePicker;
+              const now = Date.now();
+              const crashID = "crash-recovery";
+              await storage.writeCopy(crashID, bytes);
+              await storage.saveRecord({ id: crashID, name: "Crashed (Autosave).easel.zip", openedAt: now - 300_000, kept: true, recovery: true });
+              const existingIDs = [];
+              for (let i = 0; i < 14; i++) {
+                const existingID = `existing-unmarked-${i}`;
+                existingIDs.push(existingID);
+                await storage.writeCopy(existingID, bytes);
+                await storage.saveRecord({ id: existingID, name: `Existing ${i}`, openedAt: now - 120_000 - i * 1000, kept: true, recovery: true });
+              }
+              for (let i = 0; i < 14; i++) {
+                const oldID = `old-downloaded-${i}`;
+                await storage.writeCopy(oldID, bytes);
+                await storage.saveRecord({ id: oldID, name: `Old ${i}`, openedAt: now + 60_000 + i * 1000, kept: true, recovery: true, downloaded: true });
+              }
+
+              const { entry: autosaved } = await waitForCopy(easel.recoveryID);
+              if (autosaved.downloaded) throw Error("Autosave recovery marked as downloaded");
+              const afterAutosave = (await storage.recentDocuments()).filter((r) => r.recovery);
+              if (!afterAutosave.some((r) => r.id === crashID) || !afterAutosave.some((r) => r.id === otherTabID) ||
+                  existingIDs.some((id) => !afterAutosave.some((r) => r.id === id))) {
+                throw Error("Autosave dropped unmarked recovery copies");
+              }
+
+              const downloadedID = easel.recoveryID;
+              await easel.export("easel");
+              await easel.recovering;
+              if (easel.edited) throw Error("Download left unsaved-changes warning");
+              const afterDownload = (await storage.recentDocuments()).filter((r) => r.recovery);
+              const downloadedRecord = afterDownload.find((r) => r.id === downloadedID);
+              if (!downloadedRecord?.downloaded) throw Error("Downloaded recovery copy not marked");
+              if (!(await storage.readCopy(downloadedID))?.length) throw Error("Downloaded recovery copy missing bytes");
+              if (!afterDownload.some((r) => r.id === restoredID)) throw Error("Download dropped reopened recovery copy");
+              if (!afterDownload.some((r) => r.id === crashID) || !(await storage.readCopy(crashID))?.length) {
+                throw Error("Download dropped crash recovery copy");
+              }
+              if (!afterDownload.some((r) => r.id === otherTabID) || !(await storage.readCopy(otherTabID))?.length) {
+                throw Error("Download dropped another tab's recovery copy");
+              }
+              if (existingIDs.some((id) => !afterDownload.some((r) => r.id === id))) {
+                throw Error("Download dropped existing unmarked recovery copies");
+              }
+              const markedCount = afterDownload.filter((r) => r.downloaded).length;
+              if (markedCount !== 12) throw Error(`Downloaded recovery copies not bounded to 12: ${markedCount}`);
+
+              await easel.edit("update", { id: easel.selected, name: "After Download" });
+              const postDownloadEditID = easel.recoveryID;
+              const { entry: postDownloadEdit } = await waitForCopy(postDownloadEditID);
+              if (postDownloadEdit.downloaded) throw Error("Post-download edit marked as downloaded");
+
+              return { restoredID, postDownloadEditID };
+            } finally {
+              easel.alert = realAlert;
+              if (hasPicker) window.showSaveFilePicker = picker;
+              else delete window.showSaveFilePicker;
+            }
+          } finally {
+            easel.confirm = confirm;
+          }
+        }, otherTabID);
+
+        await otherPage.evaluate(async () => {
+          delete window.showSaveFilePicker;
+          await easel.export("easel");
+          await easel.recovering;
+        });
+
+        await page.evaluate(async ({ postDownloadEditID }) => {
+          const storage = await import("/app/storage.js");
+          const waitForCopy = async (id) => {
+            const deadline = Date.now() + 10_000;
+            while (Date.now() < deadline) {
+              const entry = (await storage.recentDocuments()).find((r) => r.id === id);
+              const data = entry ? await storage.readCopy(id) : null;
+              if (data?.length > 0) return { entry, bytes: data };
+              await new Promise((resolve) => setTimeout(resolve, 100));
+            }
+            throw Error(`Missing recovery record ${id}`);
+          };
+          const afterOtherDownload = (await storage.recentDocuments()).filter((r) => r.recovery);
+          const keptPostEdit = afterOtherDownload.find((r) => r.id === postDownloadEditID);
+          if (!keptPostEdit || keptPostEdit.downloaded || !(await storage.readCopy(postDownloadEditID))?.length) {
+            throw Error("Other tab's download dropped post-download edits");
+          }
+
+          const hasPicker = Object.prototype.hasOwnProperty.call(window, "showSaveFilePicker");
+          const picker = window.showSaveFilePicker;
+          const confirm = easel.confirm;
+          easel.confirm = async () => true;
+          try {
+            delete window.showSaveFilePicker;
+            const secondDownloadedID = easel.recoveryID;
+            await easel.export("easel");
+            await easel.recovering;
+            if (easel.edited) throw Error("Second download left unsaved-changes warning");
+            let asked = false;
+            easel.confirm = async () => { asked = true; return true; };
+            await easel.close();
+            if (asked) throw Error("Closing after download prompted for unsaved changes");
+            easel.confirm = async () => true;
+
+            const afterClose = (await storage.recentDocuments()).filter((r) => r.recovery);
+            const secondDownloaded = afterClose.find((r) => r.id === secondDownloadedID);
+            if (!secondDownloaded?.downloaded) throw Error("Second downloaded recovery copy not marked");
+            if (afterClose.filter((r) => r.downloaded).length !== 12) {
+              throw Error("Downloaded recovery copies grew past limit");
+            }
+
+            await easel.openRecord(secondDownloaded);
+            await easel.recovering;
+            await easel.close();
+            const afterReopenUnmodified = (await storage.recentDocuments()).find((r) => r.id === secondDownloadedID);
+            if (!afterReopenUnmodified?.downloaded) throw Error("Reopening marked recovery unmodified cleared its mark");
+
+            await easel.openRecord(afterReopenUnmodified);
+            await easel.edit("update", { id: easel.selected, name: "Reopened Marked Edit" });
+            const reopenedEditID = easel.recoveryID;
+            const { entry: reopenedEdit } = await waitForCopy(reopenedEditID);
+            if (reopenedEdit.downloaded) throw Error("Edits to reopened marked recovery marked as downloaded");
+            window.__reopenedEditID = reopenedEditID;
+          } finally {
+            easel.confirm = confirm;
+            if (hasPicker) window.showSaveFilePicker = picker;
+            else delete window.showSaveFilePicker;
+          }
+        }, recoveryState);
+
+        await otherPage.evaluate(async () => {
+          await easel.edit("update", { id: easel.selected, name: "Other Tab Again" });
+          await easel.export("easel");
+          await easel.recovering;
+        });
+
+        await page.evaluate(async ({ restoredID }) => {
+          const storage = await import("/app/storage.js");
+          const reopenedEditID = window.__reopenedEditID;
+          delete window.__reopenedEditID;
+          const keptReopenedEdit = (await storage.recentDocuments()).find((r) => r.id === reopenedEditID);
+          if (!keptReopenedEdit || keptReopenedEdit.downloaded || !(await storage.readCopy(reopenedEditID))?.length) {
+            throw Error("Other tab's download dropped edits to reopened marked recovery");
+          }
+
+          const hasPicker = Object.prototype.hasOwnProperty.call(window, "showSaveFilePicker");
+          const picker = window.showSaveFilePicker;
+          const confirm = easel.confirm;
+          easel.confirm = async () => true;
+          try {
+            await easel.close();
+            for (const entry of (await storage.recentDocuments()).filter((r) => r.recovery)) {
+              if (entry.id !== restoredID) await storage.removeRecord(entry.id);
+            }
+            const restored = (await storage.recentDocuments()).find((r) => r.id === restoredID);
+            await easel.openRecord(restored);
+            window.showSaveFilePicker = async () => ({ createWritable: async () => ({ write: async () => {}, close: async () => {} }) });
+            await easel.export("easel");
+            await easel.close();
+            if ((await storage.recentDocuments()).some((r) => r.id === restoredID) || await storage.readCopy(restoredID)) {
+              throw Error("Saved recovery not retired");
+            }
+            await easel.load(() => easel.engine.call("new", { width: 8000, height: 16 }), "Wide.easel");
+            easel.setZoom(1);
+          } finally {
+            easel.confirm = confirm;
+            if (hasPicker) window.showSaveFilePicker = picker;
+            else delete window.showSaveFilePicker;
+          }
+        }, recoveryState);
+      } finally {
+        await otherPage.close();
+      }
       await page.locator(".app__detail canvas").first().waitFor();
       assert.equal(await page.evaluate(() => {
         const tile = easel.detail.firstChild;
@@ -443,6 +673,10 @@ try {
       });
       await page.waitForFunction(() => navigator.serviceWorker.controller);
       if (type === chromium) {
+        await page.evaluate(async () => {
+          const storage = await import("/app/storage.js");
+          await storage.saveRecord({ id: "offline", name: "B.png", openedAt: Date.now() });
+        });
         await page.context().setOffline(true);
         await page.reload();
         await page.waitForFunction(() => window.easel);

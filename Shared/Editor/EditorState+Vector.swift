@@ -13,8 +13,6 @@ struct VectorNodeRef: Equatable, Sendable {
     var layerID: Layer.ID
     var path: Int
     var node: Int
-
-    var pathRef: VectorPathRef { VectorPathRef(layerID: layerID, path: path) }
 }
 
 /// What a drag on a path is moving. Starting points are in canvas pixels:
@@ -55,10 +53,33 @@ extension EditorState {
 
     // MARK: - Pen
 
+    /// The picture's paths before a touch with the Pen.
+    struct PenOrigin {
+        /// The layer the point went into, or nil if it made one, `addedLayerID`.
+        var layer: Layer?
+        var addedLayerID: Layer.ID?
+        var path: VectorPathRef?
+        var node: VectorNodeRef?
+        var activeLayerID: Layer.ID?
+    }
+
+    func restorePen(_ origin: PenOrigin) {
+        update { composition in
+            if let layer = origin.layer { composition[layer.id] = layer }
+            if let added = origin.addedLayerID { composition[added] = nil }
+        }
+        activeLayerID = origin.activeLayerID
+        penPath = origin.path
+        selectedNode = origin.node
+    }
+
     func penBegan(at point: CGPoint) {
+        var origin = PenOrigin(path: penPath, node: selectedNode, activeLayerID: activeLayerID)
+        defer { penOrigin = origin }
         if let target = penPath, let layer = composition[target.layerID], let content = layer.vector,
            content.paths.indices.contains(target.path) {
             guard !composition.isLocked(layer) else { return }
+            origin.layer = layer
             let local = layer.localPoint(point)
             let nodes = content.paths[target.path].nodes
             // Back on the first point: the shape is closed and finished.
@@ -73,7 +94,6 @@ extension EditorState {
             let node = VectorNodeRef(layerID: target.layerID, path: target.path, node: nodes.count)
             selectedNode = node
             vectorDrag = .penHandle(node, start: point)
-            vectorDragOrigin = composition[node.layerID]
             return
         }
         let path = VectorPath(
@@ -83,6 +103,7 @@ extension EditorState {
         // Into the vector layer in hand, so a drawing's paths stay together.
         if penAddsToLayer, let layer = activeLayer, layer.isVector, !composition.isLocked(layer),
            let count = layer.vector?.paths.count {
+            origin.layer = layer
             var added = path
             added.nodes = [VectorNode(point: layer.localPoint(point))]
             updateVector(layer.id) { $0.paths.append(added) }
@@ -90,18 +111,17 @@ extension EditorState {
             let node = VectorNodeRef(layerID: layer.id, path: count, node: 0)
             selectedNode = node
             vectorDrag = .penHandle(node, start: point)
-            vectorDragOrigin = composition[node.layerID]
             return
         }
         // Otherwise on a layer of its own.
         let layer = Layer.vector([path], name: String(localized: "Layer.DefaultName.Path"))
+        origin.addedLayerID = layer.id
         update { $0.insert(layer, above: activeLayerID) }
         activeLayerID = layer.id
         penPath = VectorPathRef(layerID: layer.id, path: 0)
         let node = VectorNodeRef(layerID: layer.id, path: 0, node: 0)
         selectedNode = node
         vectorDrag = .penHandle(node, start: point)
-        vectorDragOrigin = composition[node.layerID]
     }
 
     /// Dragging after placing a point pulls out its handles, making a curve.
@@ -350,6 +370,13 @@ extension EditorState {
             for index in content.paths.indices where only == nil || only == index {
                 change(&content.paths[index])
             }
+        }
+    }
+
+    func toggleVectorStroke() {
+        updateVectorStyle { path in
+            path.stroke = path.stroke == nil ? color : nil
+            if path.stroke != nil, path.strokeWidth <= 0 { path.strokeWidth = shapeLineWidth }
         }
     }
 

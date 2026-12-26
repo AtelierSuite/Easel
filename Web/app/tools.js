@@ -13,12 +13,10 @@
 
 import { t } from "./i18n.js";
 import { openMenu } from "../design/menus.js";
-import { editGradient, flatStops, gradientWell, presetStops } from "./gradient.js";
+import { editGradient, escapeHTML, flatStops, fromHex as hexToColor, gradientWell, presetStops } from "./gradient.js";
 
 const icon = (path) => `<svg class="ds-icon" viewBox="0 0 16 16" aria-hidden="true">${path}</svg>`;
 const line = (d) => `<path d="${d}" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>`;
-const escapeHTML = (text) => String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const hexToColor = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).concat(1);
 const toHex = (r, g, b) => `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
 
 const TURN_THRESHOLD = Math.PI / 18;
@@ -206,7 +204,7 @@ class BrushTool {
         context.save();
         context.setTransform(scale, 0, 0, scale, 0, 0);
         context.transform(a, b, c, d, e, f);
-        drawStroke(context, stroke, scale, false);
+        drawStroke(context, stroke, scale);
         context.restore();
       }
       if (selection) context.restore();
@@ -239,9 +237,8 @@ class BrushTool {
 }
 
 /** The stroke's shape, near enough to what the engine paints: pressure thins it as Stroke.width(at:) does. */
-function drawStroke(context, stroke, scale, reset = true) {
+function drawStroke(context, stroke, scale) {
   const { points, size, softness } = stroke;
-  if (reset) context.setTransform(scale, 0, 0, scale, 0, 0);
   context.strokeStyle = context.fillStyle = stroke.color;
   context.lineCap = context.lineJoin = "round";
   if (softness > 0) context.filter = `blur(${size * softness * 0.25 * scale}px)`;
@@ -396,13 +393,13 @@ function isTap(window, a, b) {
 }
 
 /** A handle's square, a fixed size on screen. */
-function handle(window, point) {
+function handle(window, point, picked = false) {
   const side = 8 / window.zoom;
-  return `<rect class="app__draft-handle" x="${number(point.x - side / 2)}" y="${number(point.y - side / 2)}" width="${number(side)}" height="${number(side)}"/>`;
+  return `<rect class="app__draft-handle${picked ? " is-picked" : ""}" x="${number(point.x - side / 2)}" y="${number(point.y - side / 2)}" width="${number(side)}" height="${number(side)}"/>`;
 }
 
 /** The points of a regular polygon or a star inside `rect`, as ShapeSpec draws them. */
-function shapePoints(rect, sides, star, inner = 0.45) {
+function shapePoints(rect, sides, star, inner) {
   const cx = rect.x + rect.width / 2, cy = rect.y + rect.height / 2;
   const count = star ? sides * 2 : sides;
   return Array.from({ length: count }, (_, i) => {
@@ -482,8 +479,10 @@ class MoveTool {
   place(request) {
     const window = this.tools.window, row = window.selectedRow();
     if (!row) return;
-    const target = row.kind === "group" ? { group: row.id } : { peers: [...(this.peers ?? [])] };
-    return window.edit("place", { ...target, ...request }, { all: row.kind === "group" || this.peers?.size > 0 });
+    // Transform places its layer through here too, without Move's companions.
+    const peers = this.tools.current === this ? [...(this.peers ?? [])] : [];
+    const target = row.kind === "group" ? { group: row.id } : { peers };
+    return window.edit("place", { ...target, ...request }, { all: row.kind === "group" || peers.length > 0 });
   }
 
   begin(point) {
@@ -1692,11 +1691,6 @@ function controlHandles(window, node) {
   }).join("");
 }
 
-function nodeMark(window, node, picked) {
-  const side = 8 / window.zoom;
-  return `<rect class="app__draft-handle${picked ? " is-picked" : ""}" x="${number(node.x - side / 2)}" y="${number(node.y - side / 2)}" width="${number(side)}" height="${number(side)}"/>`;
-}
-
 /** Pen: a tap places a corner, a drag pulls out a curve; back on the first point closes the shape. */
 class PenTool {
   constructor(tools) {
@@ -1739,9 +1733,7 @@ class PenTool {
     if (path) {
       const first = path.nodes[0];
       if (path.nodes.length > 1 && Math.hypot(first.x - point.x, first.y - point.y) < reach) {
-        path.closed = true;
-        this.save();
-        this.finish();
+        this.drag = { closing: true };
         return;
       }
       path.nodes.push({ x: point.x, y: point.y, in: null, out: null, smooth: false });
@@ -1761,7 +1753,7 @@ class PenTool {
 
   /** Dragging after placing a point pulls out its handles, making a curve; a short wobble keeps a corner. */
   update(points) {
-    if (!this.drag || !this.path) return;
+    if (!this.drag || this.drag.closing || !this.path) return;
     const p = points.at(-1), start = this.drag.start;
     if (Math.hypot(p.x - start.x, p.y - start.y) <= VECTOR_REACH / this.window.zoom / 4) return;
     const node = this.path.nodes.at(-1);
@@ -1773,12 +1765,24 @@ class PenTool {
 
   end() {
     if (!this.drag) return;
+    const { closing } = this.drag;
     this.drag = null;
-    if (this.path?.nodes.length > 1) this.save();
+    if (closing && this.path) {
+      this.path.closed = true;
+      this.save();
+      this.finish();
+    } else if (this.path?.nodes.length > 1) this.save();
     else this.show();
   }
 
   cancel() {
+    if (this.drag && !this.drag.closing && this.path) {
+      this.path.nodes.pop();
+      if (!this.path.nodes.length) {
+        this.path = null;
+        this.tools.renderOptions();
+      }
+    }
     this.drag = null;
     this.show();
   }
@@ -1823,7 +1827,7 @@ class PenTool {
     const last = path.nodes.at(-1);
     window.draft(
       `<path class="app__draft-line" d="${pathData(path.nodes, path.closed)}"/>`
-      + path.nodes.map((node) => nodeMark(window, node, node === last)).join("")
+      + path.nodes.map((node) => handle(window, node, node === last)).join("")
       + controlHandles(window, last),
     );
   }
@@ -2331,7 +2335,7 @@ class NodesTool {
     const main = this.main;
     window.draft(
       this.paths.map((path) => `<path class="app__draft-line" d="${pathData(path.nodes, path.closed)}"/>`).join("")
-      + this.paths.map((path, p) => path.nodes.map((node, n) => nodeMark(window, node, isPicked(p, n))).join("")).join("")
+      + this.paths.map((path, p) => path.nodes.map((node, n) => handle(window, node, isPicked(p, n))).join("")).join("")
       + (main ? controlHandles(window, this.paths[main.path].nodes[main.node]) : ""),
     );
   }
@@ -2518,7 +2522,7 @@ export class Tools {
     this.renderOptions();
     this.picker.addEventListener("click", (event) => {
       const button = event.target.closest("[data-tool]");
-      if (button && !button.disabled) this.choose(button.dataset.tool);
+      if (button) this.choose(button.dataset.tool);
     });
     const viewport = window.viewport;
     viewport.addEventListener("pointerdown", (event) => this.down(event));
@@ -2534,13 +2538,12 @@ export class Tools {
   renderPicker() {
     this.picker.innerHTML = GROUPS.map((group) => group.map((id) => {
       const label = escapeHTML(t(LABELS[id]));
-      const works = id in this.tools;
-      return `<button class="ds-button ds-button--ghost ds-button--icon app__tool" data-tool="${id}" title="${label}" aria-label="${label}" aria-pressed="${id === this.id}"${works ? "" : " disabled"}>${icon(ICONS[id])}</button>`;
+      return `<button class="ds-button ds-button--ghost ds-button--icon app__tool" data-tool="${id}" title="${label}" aria-label="${label}" aria-pressed="${id === this.id}">${icon(ICONS[id])}</button>`;
     }).join("")).join('<div class="app__tools-separator" role="separator"></div>');
   }
 
   choose(id) {
-    if (!(id in this.tools) || id === this.id) return;
+    if (id === this.id) return;
     this.cancel();
     this.current.leave?.();
     if (id === "eyedropper") this.previous = this.id;

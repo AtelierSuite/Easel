@@ -87,11 +87,6 @@ export class WASIHost {
     this.nextFD = ROOT_FD + 1;
   }
 
-  /** Call once the instance exists, before running anything. */
-  bind(instance) {
-    this.memory = instance.exports.memory;
-  }
-
   get view() {
     return new DataView(this.memory.buffer);
   }
@@ -206,8 +201,11 @@ export class WASIHost {
       }
       return written;
     };
+    // Addresses past 2 GB come as negative numbers.
+    const unsigned = (calls) => Object.fromEntries(Object.entries(calls).map(([name, call]) =>
+      [name, (...values) => call(...values.map((value) => (typeof value === "number" ? value >>> 0 : value)))]));
     return {
-      wasi_snapshot_preview1: {
+      wasi_snapshot_preview1: unsigned({
         args_get: (argv, buf) => host.writeStrings(host.args, argv, buf),
         args_sizes_get: (count, size) => host.sizeStrings(host.args, count, size),
         environ_get: (envp, buf) => host.writeStrings(host.env, envp, buf),
@@ -447,13 +445,13 @@ export class WASIHost {
           host.flush();
           throw new WASIExit(code);
         },
-      },
+      }),
     };
   }
 
   /** Initialises a reactor module (one built with -mexec-model=reactor). */
   initialize(instance) {
-    this.bind(instance);
+    this.memory = instance.exports.memory;
     instance.exports._initialize?.();
     this.flush();
   }

@@ -254,27 +254,30 @@ enum Kernels {
         let r = Int(radius.rounded())
         return neighbourhood(input, margin: r, extent: maximum ? grow(input.extent, by: Double(r)) : input.extent) { source, rect in
             let w = source.rect.width, h = source.rect.height
-            // Separable square passes, then the corners trimmed by a second
-            // pass of a smaller square, approximating a disc.
-            var buffer = source.pixels
-            func pass(_ radius: Int, horizontal: Bool) {
-                var out = buffer
-                for y in 0..<h {
-                    for x in 0..<w {
-                        var v = buffer[y * w + x]
-                        for k in -radius...radius where k != 0 {
-                            let sx = horizontal ? x + k : x, sy = horizontal ? y : y + k
-                            let p = sx >= 0 && sy >= 0 && sx < w && sy < h ? buffer[sy * w + sx] : (maximum ? SIMD4<Float>.zero : SIMD4<Float>.zero)
-                            v = maximum ? pointwiseMax(v, p) : pointwiseMin(v, p)
+            func pick(_ a: SIMD4<Float>, _ b: SIMD4<Float>) -> SIMD4<Float> { maximum ? pointwiseMax(a, b) : pointwiseMin(a, b) }
+            // The disc's rows, by how far each reaches to either side; the
+            // widest value along a row grows from that of the row before.
+            let reaches = (-r...r).map { (dy: $0, reach: Int(Double(r * r - $0 * $0).squareRoot())) }
+            var row = source.pixels, wider = row
+            var out = [SIMD4<Float>](repeating: maximum ? .zero : SIMD4(repeating: .infinity), count: w * h)
+            for reach in 0...r {
+                if reach > 0 {
+                    for y in 0..<h {
+                        for x in 0..<w {
+                            let i = y * w + x
+                            wider[i] = pick(row[i], pick(x > 0 ? row[i - 1] : .zero, x < w - 1 ? row[i + 1] : .zero))
                         }
-                        out[y * w + x] = v
+                    }
+                    swap(&row, &wider)
+                }
+                for (dy, _) in reaches where reaches[dy + r].reach == reach {
+                    for y in 0..<h {
+                        let from = y + dy
+                        for x in 0..<w { out[y * w + x] = pick(out[y * w + x], from >= 0 && from < h ? row[from * w + x] : .zero) }
                     }
                 }
-                buffer = out
             }
-            pass(r, horizontal: true)
-            pass(r, horizontal: false)
-            return crop(PixelBuffer(rect: source.rect, pixels: buffer), to: rect)
+            return crop(PixelBuffer(rect: source.rect, pixels: out), to: rect)
         }
     }
 

@@ -93,6 +93,8 @@ final class PhotoEditingModel {
     var composition: Composition?
     var loaded: Composition?
     var errorMessage: String?
+    var saveError: String?
+    private var pendingCompletion: ((PHContentEditingOutput?) -> Void)?
 
     var hasChanges: Bool { composition != nil && composition != loaded }
 
@@ -120,13 +122,38 @@ final class PhotoEditingModel {
                 completionHandler(nil)
                 return
             }
-            let output = try? await session.output(for: composition)
-            if output != nil { PhotoEditPayload.discard(session.previousPayload) }
-            completionHandler(output)
+            do {
+                let output = try await session.output(for: composition)
+                guard self.session != nil else {
+                    PhotoEditPayload.discard(output.adjustmentData?.data)
+                    completionHandler(nil)
+                    return
+                }
+                if let data = output.adjustmentData?.data {
+                    PhotoEditPayload.discard(session.previousPayload, onceSaved: data)
+                }
+                completionHandler(output)
+            } catch {
+                guard self.session != nil else {
+                    completionHandler(nil)
+                    return
+                }
+                pendingCompletion?(nil)
+                pendingCompletion = completionHandler
+                saveError = error.localizedDescription
+            }
         }
     }
 
+    func dismissSaveError() {
+        saveError = nil
+        let completion = pendingCompletion
+        pendingCompletion = nil
+        completion?(nil)
+    }
+
     func cancel() {
+        dismissSaveError()
         session = nil
     }
 }
@@ -156,6 +183,14 @@ private struct PhotoEditingRoot: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
+        }
+        .alert(
+            "Alert.Error.Title",
+            isPresented: Binding(get: { model.saveError != nil }, set: { if !$0 { model.dismissSaveError() } })
+        ) {
+            Button("Common.OK", role: .cancel) { model.dismissSaveError() }
+        } message: {
+            Text(model.saveError ?? "")
         }
     }
 }
@@ -215,19 +250,16 @@ private struct MacPhotoEditorView: View {
             .frame(minWidth: 280, idealWidth: 300, maxWidth: 360)
         }
         .onAppear {
-            state.attach(to: composition) { updated in
-                let previous = composition
-                composition = updated
-                history.record(from: previous, to: updated, tool: state.tool)
+            state.attach(to: composition) { composition = $0 }
+            state.edited = { [weak state, weak history] in history?.record(from: $0, to: $1, tool: state?.tool) }
+            state.selectionEdited = { [weak state, weak history] before, after in
+                history?.recordSelection(from: before, to: after) { [weak state] in state?.restoreSelection($0) }
             }
             history.attach(
                 to: undoManager,
-                read: { composition },
-                write: { composition = $0 },
-                restored: { restored in
-                    composition = restored
-                    state.sync(restored)
-                }
+                read: { [weak state] in state?.read() ?? .blank() },
+                write: { [weak state] in state?.write($0) },
+                restored: { [weak state] in state?.showRestored($0) }
             )
             state.presentedPanel = .layers
         }

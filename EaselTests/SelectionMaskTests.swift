@@ -65,7 +65,6 @@ struct SelectionMaskTests {
 @Suite("Magnetic select")
 struct EdgeMapTests {
     @Test func pointsSnapToTheNearestEdge() {
-        let size = CGSize(width: 40, height: 20)
         let image = TestImages.halves(width: 40, height: 20)
         let map = EdgeMap(pixels: Bitmap.pixels(of: image)!, scale: 1)
         // The edge is between x 19 and 20; a point a few pixels off lands on it.
@@ -75,7 +74,6 @@ struct EdgeMapTests {
         // Far from any edge, the point stays put.
         let flat = map.snap(CGPoint(x: 4, y: 10), radius: 3)
         #expect(flat == CGPoint(x: 4, y: 10))
-        _ = size
     }
 
     @MainActor

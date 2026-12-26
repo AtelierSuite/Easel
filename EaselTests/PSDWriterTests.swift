@@ -929,7 +929,7 @@ struct PSDWriterTests {
         var shadow = LayerEffect(kind: .dropShadow)
         shadow.distance = 4
         styled.effects = [shadow]
-        let block = try #require(PSDEffects.block(for: styled.effects) { _ in nil })
+        let block = try #require(PSDEffects.block(for: styled.effects, tile: nil))
         styled.photoshop = PhotoshopExtras()
         styled.photoshop?.effects = .init(blocks: [.init(key: "lmfx", data: Data(block))], value: styled.effects, transform: styled.transform)
 

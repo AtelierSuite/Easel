@@ -139,15 +139,10 @@ extension LayerFilter {
             filter.alphaCoefficients = CIVector(x: 0, y: 1, z: 0, w: 0)
             output = filter.outputImage?.applyingFilter("CISRGBToneCurveToLinear").premultiplyingAlpha() ?? input
         case .gradientMap:
-            let space = CGColorSpace(name: CGColorSpace.extendedSRGB)!
-            func ciColor(_ color: RGBAColor) -> CIColor {
-                CIColor(red: color.red, green: color.green, blue: color.blue, alpha: 1, colorSpace: space)
-                    ?? CIColor(red: color.red, green: color.green, blue: color.blue)
-            }
             let map = CIFilter.falseColor()
             map.inputImage = input
-            map.color0 = ciColor(shadowColor ?? Self.defaultShadowColor)
-            map.color1 = ciColor(highlightColor ?? Self.defaultHighlightColor)
+            map.color0 = LayerEffectRenderer.ciColor(shadowColor ?? Self.defaultShadowColor)
+            map.color1 = LayerEffectRenderer.ciColor(highlightColor ?? Self.defaultHighlightColor)
             // False colour fills transparent pixels too; the layer's own
             // shape is kept by masking the result with its alpha.
             guard let mapped = map.outputImage else { output = input; break }
@@ -334,12 +329,6 @@ extension LayerFilter {
         }
     }
 
-    /// The filter's centre, from its fractions of the layer, in Core
-    /// Image's coordinates.
-    private func point(in extent: CGRect) -> CGPoint {
-        CGPoint(x: extent.minX + centerX * extent.width, y: extent.minY + (1 - centerY) * extent.height)
-    }
-
     /// A chain of filters, run in order.
     package static func apply(_ filters: [LayerFilter], to input: CIImage) -> CIImage {
         var image = input
@@ -479,12 +468,10 @@ package final class FilterCache: Sendable {
         return image
     }
 
-    package func render(
-        for key: Key, source: LayerImage, mask: LayerMask? = nil, filterMask: LayerMask? = nil, keeps: Bool = true
-    ) async -> CGImage? {
+    package func render(for key: Key, source: LayerImage, filterMask: LayerMask? = nil) async -> CGImage? {
         if let cached = cached(key) { return cached }
         return await FilterCancellation.run {
-            self.image(for: key, source: source, mask: mask, filterMask: filterMask, keeps: keeps)
+            self.image(for: key, source: source, mask: nil, filterMask: filterMask, keeps: true)
         }
     }
 }

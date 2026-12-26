@@ -22,10 +22,7 @@ struct TransformDraft: Equatable {
     /// neighbours go with it so its curves keep their shape.
     func handlesMoving(with index: Int) -> [Int] {
         guard mode == .warp else { return [index] }
-        let row = index / 4, column = index % 4
-        guard (row == 0 || row == 3) && (column == 0 || column == 3) else { return [index] }
-        let nextRow = row == 0 ? 1 : 2, nextColumn = column == 0 ? 1 : 2
-        return [index, row * 4 + nextColumn, nextRow * 4 + column, nextRow * 4 + nextColumn]
+        return SelectionTransformSession.pointsMoving(with: index)
     }
 
     /// How far outside the warp's box its resize handles sit, in screen
@@ -33,25 +30,13 @@ struct TransformDraft: Equatable {
     static let resizeMargin: CGFloat = 18
 
     /// The box round every handle, which warp's resize handles scale.
-    var bounds: CGRect {
-        let xs = points.map(\.x), ys = points.map(\.y)
-        guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else { return .null }
-        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
-    }
+    var bounds: CGRect { SelectionTransformSession.bounds(of: points) }
 
     /// Warp's eight resize handles, on the corners and edges of its box
     /// pushed out by `margin` canvas pixels; none in the other modes.
     func resizeHandles(margin: CGFloat) -> [TransformResizeHandle] {
         guard mode == .warp, !bounds.isNull else { return [] }
-        let box = bounds.insetBy(dx: -margin, dy: -margin)
-        return TransformResizeHandle.all.map { handle in
-            var handle = handle
-            handle.location = CGPoint(
-                x: box.midX + CGFloat(handle.side.x) * box.width / 2,
-                y: box.midY + CGFloat(handle.side.y) * box.height / 2
-            )
-            return handle
-        }
+        return TransformResizeHandle.all(around: bounds.insetBy(dx: -margin, dy: -margin))
     }
 
     /// The handles scaled from `box` to fill `target`, as a plain resize.
@@ -74,6 +59,29 @@ struct TransformResizeHandle {
     static let all: [TransformResizeHandle] = [
         (-1, -1), (0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0),
     ].map { TransformResizeHandle(side: (x: $0.0, y: $0.1)) }
+
+    /// The eight handles on the corners and edges of `box`.
+    static func all(around box: CGRect) -> [TransformResizeHandle] {
+        all.map { handle in
+            var handle = handle
+            handle.location = CGPoint(
+                x: box.midX + CGFloat(handle.side.x) * box.width / 2,
+                y: box.midY + CGFloat(handle.side.y) * box.height / 2
+            )
+            return handle
+        }
+    }
+
+    /// `box` with the pulled sides following the pointer; it never turns inside out.
+    static func pulled(_ box: CGRect, side: (x: Int, y: Int), dx: CGFloat, dy: CGFloat) -> CGRect {
+        var box = box
+        let minimum: CGFloat = 1
+        if side.x < 0 { box = CGRect(x: min(box.minX + dx, box.maxX - minimum), y: box.minY, width: max(box.width - dx, minimum), height: box.height) }
+        if side.x > 0 { box.size.width = max(box.width + dx, minimum) }
+        if side.y < 0 { box = CGRect(x: box.minX, y: min(box.minY + dy, box.maxY - minimum), width: box.width, height: max(box.height - dy, minimum)) }
+        if side.y > 0 { box.size.height = max(box.height + dy, minimum) }
+        return box
+    }
 }
 
 /// A transform drag in progress.
@@ -180,13 +188,7 @@ extension EditorState {
         guard let drag = transformDrag, var draft = transformDraft else { return }
         let dx = point.x - drag.start.x, dy = point.y - drag.start.y
         if let resize = drag.resize {
-            var box = resize.box
-            // The pulled sides follow the pointer; the box never turns inside out.
-            let minimum: CGFloat = 1
-            if resize.side.x < 0 { box = CGRect(x: min(box.minX + dx, box.maxX - minimum), y: box.minY, width: max(box.width - dx, minimum), height: box.height) }
-            if resize.side.x > 0 { box.size.width = max(box.width + dx, minimum) }
-            if resize.side.y < 0 { box = CGRect(x: box.minX, y: min(box.minY + dy, box.maxY - minimum), width: box.width, height: max(box.height - dy, minimum)) }
-            if resize.side.y > 0 { box.size.height = max(box.height + dy, minimum) }
+            let box = TransformResizeHandle.pulled(resize.box, side: resize.side, dx: dx, dy: dy)
             draft.points = TransformDraft.resized(drag.handles.map(\.origin), from: resize.box, to: box)
             transformDraft = draft
             updateTransformPreview()
@@ -294,7 +296,7 @@ extension EditorState {
             /// painted on them as they were; painted on the bent layer, it
             /// stays where it was.
             func bend(_ mask: LayerMask) -> CGImage {
-                guard layer.smartObject?.warp == nil else { return Self.mask(mask.image.cgImage, of: layer, in: bounds) }
+                guard layer.smartObject?.warp == nil else { return mask.canvasImage(of: layer, in: bounds) }
                 let local = shape.handles.map { CGPoint(x: $0.x - bounds.minX, y: $0.y - bounds.minY) }
                 return MeshWarp.renderMask(mask.image.cgImage, shape: WarpShape(points: local), size: bounds.size)
             }
@@ -311,21 +313,6 @@ extension EditorState {
             transformPreview = nil
             beginTransformDraft()
         })
-    }
-
-    /// `layer`'s mask as it lies on the canvas, cut to `rect`; off the layer
-    /// it shows everything.
-    nonisolated private static func mask(_ mask: CGImage, of layer: Layer, in rect: CGRect) -> CGImage {
-        let size = layer.image.size
-        let transform = layer.affineTransform
-        return Bitmap.render(size: rect.size) { context in
-            context.setFillColor(RGBAColor.white.cgColor)
-            context.fill(CGRect(origin: .zero, size: rect.size))
-            context.translateBy(x: -rect.minX, y: -rect.minY)
-            context.concatenate(transform)
-            context.clear(CGRect(origin: .zero, size: size))
-            Bitmap.draw(mask, in: CGRect(origin: .zero, size: size), context: context)
-        }
     }
 
     func cancelTransform() {

@@ -156,11 +156,6 @@ struct GlassIconButton: View {
         self.init(symbol: symbol, label: Text(label), isOn: isOn, action: action)
     }
 
-    /// For names already looked up, such as a shape's.
-    init(symbol: String, title: String, isOn: Bool = false, action: @escaping () -> Void) {
-        self.init(symbol: symbol, label: Text(verbatim: title), isOn: isOn, action: action)
-    }
-
     init(symbol: String, label: Text, isOn: Bool, action: @escaping () -> Void) {
         self.init(image: Image(systemName: symbol), label: label, isOn: isOn, action: action)
     }

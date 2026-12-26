@@ -48,4 +48,17 @@ struct ArtboardTests {
         state.addArtboard()
         #expect(state.composition.artboards.first?.rect == CGRect(x: 5, y: 5, width: 10, height: 10))
     }
+
+    @Test func artboardsFollowAPerspectiveCrop() {
+        var composition = Composition.blank(size: CGSize(width: 40, height: 20), fill: .white)
+        composition.artboards = [
+            Artboard(name: "Kept", rect: CGRect(x: 25, y: 5, width: 10, height: 10)),
+            Artboard(name: "Cropped away", rect: CGRect(x: 0, y: 0, width: 10, height: 10)),
+        ]
+        composition.perspectiveCrop(to: [CGPoint(x: 20, y: 0), CGPoint(x: 40, y: 0), CGPoint(x: 40, y: 20), CGPoint(x: 20, y: 20)])
+        #expect(composition.artboards.map(\.name) == ["Kept"])
+        let rect = composition.artboards.first?.rect ?? .zero
+        #expect(abs(rect.minX - 5) <= 1 && abs(rect.width - 10) <= 2)
+        #expect(composition.canvasRect.contains(rect))
+    }
 }

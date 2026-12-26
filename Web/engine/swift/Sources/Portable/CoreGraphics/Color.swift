@@ -49,8 +49,6 @@ public final class CGColorSpace: @unchecked Sendable, Hashable {
 
     public func copyICCData() -> CFData? { iccData }
 
-    public var isWideGamutRGB: Bool { name == Self.displayP3 || name == Self.extendedLinearDisplayP3 }
-
     public static func == (lhs: CGColorSpace, rhs: CGColorSpace) -> Bool {
         lhs === rhs || (lhs.name != nil && lhs.name == rhs.name && lhs.model == rhs.model)
     }
@@ -65,24 +63,19 @@ public final class CGColorSpace: @unchecked Sendable, Hashable {
     public static let linearSRGB: CFString = "kCGColorSpaceLinearSRGB"
     public static let extendedLinearSRGB: CFString = "kCGColorSpaceExtendedLinearSRGB"
     public static let displayP3: CFString = "kCGColorSpaceDisplayP3"
-    public static let extendedDisplayP3: CFString = "kCGColorSpaceExtendedDisplayP3"
     public static let extendedLinearDisplayP3: CFString = "kCGColorSpaceExtendedLinearDisplayP3"
     public static let genericGrayGamma2_2: CFString = "kCGColorSpaceGenericGrayGamma2_2"
     public static let linearGray: CFString = "kCGColorSpaceLinearGray"
     public static let extendedGray: CFString = "kCGColorSpaceExtendedGray"
     public static let extendedLinearGray: CFString = "kCGColorSpaceExtendedLinearGray"
-    public static let genericRGBLinear: CFString = "kCGColorSpaceGenericRGBLinear"
-    public static let genericCMYK: CFString = "kCGColorSpaceGenericCMYK"
     public static let adobeRGB1998: CFString = "kCGColorSpaceAdobeRGB1998"
 }
 
 private let deviceRGB = CGColorSpace(name: "kCGColorSpaceDeviceRGB", model: .rgb)
 private let deviceGray = CGColorSpace(name: "kCGColorSpaceDeviceGray", model: .monochrome)
-private let deviceCMYK = CGColorSpace(name: "kCGColorSpaceDeviceCMYK", model: .cmyk)
 
 public func CGColorSpaceCreateDeviceRGB() -> CGColorSpace { deviceRGB }
 public func CGColorSpaceCreateDeviceGray() -> CGColorSpace { deviceGray }
-public func CGColorSpaceCreateDeviceCMYK() -> CGColorSpace { deviceCMYK }
 
 public final class CGColor: @unchecked Sendable, Hashable {
     public let colorSpace: CGColorSpace?

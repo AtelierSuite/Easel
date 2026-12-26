@@ -37,8 +37,9 @@ export class Engine {
     return new Engine(instance, host);
   }
 
+  // Addresses come as signed numbers, negative past 2 GB: `>>> 0` makes them whole again.
   copyIn(bytes) {
-    const pointer = this.exports.easel_alloc(Math.max(bytes.length, 1));
+    const pointer = this.exports.easel_alloc(Math.max(bytes.length, 1)) >>> 0;
     new Uint8Array(this.exports.memory.buffer, pointer, bytes.length).set(bytes);
     return pointer;
   }
@@ -62,11 +63,11 @@ export class Engine {
       this.host.flush();
     }
     const memory = this.exports.memory.buffer;
-    const responseBytes = new Uint8Array(memory, this.exports.easel_response_pointer(), this.exports.easel_response_length());
+    const responseBytes = new Uint8Array(memory, this.exports.easel_response_pointer() >>> 0, this.exports.easel_response_length() >>> 0);
     const response = JSON.parse(decoder.decode(responseBytes));
-    const payloadLength = this.exports.easel_payload_length();
+    const payloadLength = this.exports.easel_payload_length() >>> 0;
     const output = payloadLength > 0
-      ? new Uint8Array(memory, this.exports.easel_payload_pointer(), payloadLength).slice()
+      ? new Uint8Array(memory, this.exports.easel_payload_pointer() >>> 0, payloadLength).slice()
       : null;
     return { response, payload: output };
   }

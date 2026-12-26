@@ -20,9 +20,6 @@ public final class CIFilter: @unchecked Sendable {
 
     public func setValue(_ value: Any?, forKey key: String) { values[key] = value }
     public func value(forKey key: String) -> Any? { key == kCIOutputImageKey ? outputImage : values[key] }
-    public func setDefaults() { values = CIFilter.defaults[name] ?? [:] }
-    public var inputKeys: [String] { Array(values.keys) }
-    public var attributes: [String: Any] { [:] }
 
     private func float(_ key: String, _ fallback: Float = 0) -> Float {
         switch values[key] {
@@ -104,7 +101,6 @@ public final class CIFilter: @unchecked Sendable {
     public static func gaussianBlur() -> CIFilter { CIFilter(name: "CIGaussianBlur")! }
     public static func affineTile() -> CIFilter { CIFilter(name: "CIAffineTile")! }
     public static func blendWithAlphaMask() -> CIFilter { CIFilter(name: "CIBlendWithAlphaMask")! }
-    public static func blendWithMask() -> CIFilter { CIFilter(name: "CIBlendWithMask")! }
     public static func bloom() -> CIFilter { CIFilter(name: "CIBloom")! }
     public static func bokehBlur() -> CIFilter { CIFilter(name: "CIBokehBlur")! }
     public static func bumpDistortion() -> CIFilter { CIFilter(name: "CIBumpDistortion")! }
@@ -131,7 +127,6 @@ public final class CIFilter: @unchecked Sendable {
     public static func sepiaTone() -> CIFilter { CIFilter(name: "CISepiaTone")! }
     public static func sharpenLuminance() -> CIFilter { CIFilter(name: "CISharpenLuminance")! }
     public static func softLightBlendMode() -> CIFilter { CIFilter(name: "CISoftLightBlendMode")! }
-    public static func sourceOverCompositing() -> CIFilter { CIFilter(name: "CISourceOverCompositing")! }
     public static func temperatureAndTint() -> CIFilter { CIFilter(name: "CITemperatureAndTint")! }
     public static func toneCurve() -> CIFilter { CIFilter(name: "CIToneCurve")! }
     public static func unsharpMask() -> CIFilter { CIFilter(name: "CIUnsharpMask")! }
@@ -139,10 +134,6 @@ public final class CIFilter: @unchecked Sendable {
     public static func vignette() -> CIFilter { CIFilter(name: "CIVignette")! }
     public static func vignetteEffect() -> CIFilter { CIFilter(name: "CIVignetteEffect")! }
     public static func zoomBlur() -> CIFilter { CIFilter(name: "CIZoomBlur")! }
-    public static func boxBlur() -> CIFilter { CIFilter(name: "CIBoxBlur")! }
-    public static func discBlur() -> CIFilter { CIFilter(name: "CIDiscBlur")! }
-    public static func pixellate() -> CIFilter { CIFilter(name: "CIPixellate")! }
-    public static func colorMonochrome() -> CIFilter { CIFilter(name: "CIColorMonochrome")! }
 
     static let blendModes: [String: CGBlendMode] = [
         "CIMultiplyBlendMode": .multiply, "CIScreenBlendMode": .screen, "CIOverlayBlendMode": .overlay,
@@ -165,8 +156,6 @@ public final class CIFilter: @unchecked Sendable {
         "CIPhotoEffectChrome", "CIPhotoEffectFade", "CIPhotoEffectInstant", "CIPhotoEffectMono", "CIPhotoEffectNoir",
         "CIPhotoEffectProcess", "CIPhotoEffectTonal", "CIPhotoEffectTransfer", "CIPerspectiveCorrection",
         "CILanczosScaleTransform", "CIGuidedFilter", "CIComicEffect", "CIColorCubeWithColorSpace", "CIColorCube",
-        "CIBoxBlur", "CIDiscBlur", "CIPixellate", "CIColorMonochrome", "CIConstantColorGenerator", "CIAffineTransform",
-        "CICrop", "CIAffineClamp",
     ])
 
     nonisolated(unsafe) static let defaults: [String: [String: Any]] = [
@@ -196,10 +185,6 @@ public final class CIFilter: @unchecked Sendable {
         "CIVignette": ["inputRadius": Float(1), "inputIntensity": Float(0)],
         "CIVignetteEffect": ["inputRadius": Float(150), "inputIntensity": Float(1), "inputFalloff": Float(0.5), "inputCenter": CIVector(x: 150, y: 150)],
         "CIZoomBlur": ["inputAmount": Float(20), "inputCenter": CIVector(x: 150, y: 150)],
-        "CIBoxBlur": ["inputRadius": Float(10)],
-        "CIDiscBlur": ["inputRadius": Float(8)],
-        "CIPixellate": ["inputScale": Float(8), "inputCenter": CIVector(x: 150, y: 150)],
-        "CIColorMonochrome": ["inputIntensity": Float(1), "inputColor": CIColor(red: 0.6, green: 0.45, blue: 0.3)],
         "CILanczosScaleTransform": ["inputScale": Float(1), "inputAspectRatio": Float(1)],
         "CIGuidedFilter": ["inputRadius": Float(1), "inputEpsilon": Float(0.0001)],
         "CIDissolveTransition": ["inputTime": Float(0)],
@@ -210,7 +195,6 @@ public final class CIFilter: @unchecked Sendable {
     public var outputImage: CIImage? {
         if name == "CIRandomGenerator" { return Generators.random() }
         if name == "CILinearGradient" { return Generators.linearGradient(from: point0, color0, to: point1, color1) }
-        if name == "CIConstantColorGenerator" { return CIImage(color: color) }
         guard let input = inputImage else { return nil }
         if let mode = CIFilter.blendModes[name] {
             guard let background = backgroundImage else { return input }
@@ -227,8 +211,7 @@ public final class CIFilter: @unchecked Sendable {
         }
         switch name {
         case "CIGaussianBlur": return Kernels.gaussianBlur(input, sigma: Double(radius))
-        case "CIBoxBlur": return Kernels.gaussianBlur(input, sigma: Double(radius) / 2)
-        case "CIDiscBlur", "CIBokehBlur": return Kernels.discBlur(input, radius: Double(radius))
+        case "CIBokehBlur": return Kernels.discBlur(input, radius: Double(radius))
         case "CIMotionBlur": return Kernels.motionBlur(input, radius: Double(radius), angle: Double(angle))
         case "CIZoomBlur": return Kernels.zoomBlur(input, center: center, amount: Double(amount))
         case "CIMorphologyMaximum": return Kernels.morphology(input, radius: Double(radius), maximum: true)
@@ -352,14 +335,6 @@ public final class CIFilter: @unchecked Sendable {
                 let v = SIMD3(p.x, p.y, p.z) + (sepia - SIMD3(p.x, p.y, p.z)) * k
                 return SIMD4(v.x, v.y, v.z, p.w)
             }
-        case "CIColorMonochrome":
-            let tint = color.linear, k = intensity
-            return Kernels.color(input) { p in
-                let l = 0.2126 * p.x + 0.7152 * p.y + 0.0722 * p.z
-                let mono = SIMD3(tint.x, tint.y, tint.z) * l
-                let v = SIMD3(p.x, p.y, p.z) + (mono - SIMD3(p.x, p.y, p.z)) * k
-                return SIMD4(v.x, v.y, v.z, p.w)
-            }
         case "CIFalseColor":
             let c0 = color0.linear, c1 = color1.linear
             return Kernels.color(input) { p in
@@ -428,24 +403,16 @@ public final class CIFilter: @unchecked Sendable {
             }
         case "CIAffineTile":
             return Generators.tile(input, transform: transform)
-        case "CIAffineTransform":
-            return input.transformed(by: transform)
-        case "CIAffineClamp":
-            return input.clampedToExtent().transformed(by: transform)
-        case "CICrop":
-            return input.cropped(to: vector("inputRectangle")?.cgRectValue ?? input.extent)
         case "CIBumpDistortion":
             return Distortions.bump(input, center: center, radius: Double(radius), scale: Double(scale))
         case "CICrystallize":
             return Distortions.crystallize(input, radius: Double(radius), center: center)
-        case "CIPixellate":
-            return Distortions.pixellate(input, scale: Double(scale), center: center)
         case "CIPerspectiveCorrection":
             let corners = ["inputTopLeft", "inputTopRight", "inputBottomRight", "inputBottomLeft"].map { point($0) }
             return Distortions.perspectiveCorrection(input, corners: corners)
         case "CILanczosScaleTransform":
             let s = CGFloat(scale), aspect = CGFloat(float("inputAspectRatio", 1))
-            return input.transformed(by: CGAffineTransform(scaleX: s * aspect, y: s), highQualityDownsample: true)
+            return input.transformed(by: CGAffineTransform(scaleX: s * aspect, y: s))
         case "CIGuidedFilter":
             let guide = image("inputGuideImage") ?? input
             return Distortions.guidedFilter(input, guide: guide, radius: Int(max(radius.rounded(), 1)), epsilon: float("inputEpsilon", 0.0001))

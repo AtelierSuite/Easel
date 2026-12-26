@@ -46,7 +46,8 @@ extension LayerFilter {
         guard count > 0 else { return (SIMD3(50, 0, 0), SIMD3(repeating: 1)) }
         let mean = sum / count
         let variance = squares / count - mean * mean
-        return (mean, SIMD3(variance.x.squareRoot(), variance.y.squareRoot(), variance.z.squareRoot()))
+        // Rounding can leave a flat colour's variance just below zero.
+        return (mean, SIMD3(max(variance.x, 0).squareRoot(), max(variance.y, 0).squareRoot(), max(variance.z, 0).squareRoot()))
     }
 
     /// Match Color, done as colour transfer is: each pixel's lightness, a
@@ -195,26 +196,5 @@ extension LayerFilter {
             result = boxPass(result, width: width, height: height, radius: radius, across: false)
         }
         return result
-    }
-
-    /// Each value the average of those `radius` either side along a row or
-    /// a column, edges carried on.
-    private static func boxPass(_ plane: [Double], width: Int, height: Int, radius: Int, across: Bool) -> [Double] {
-        var out = plane
-        let lines = across ? height : width, length = across ? width : height
-        let window = Double(radius * 2 + 1)
-        for line in 0..<lines {
-            func at(_ i: Int) -> Double {
-                let i = min(max(i, 0), length - 1)
-                return across ? plane[line * width + i] : plane[i * width + line]
-            }
-            var sum = 0.0
-            for i in -radius...radius { sum += at(i) }
-            for i in 0..<length {
-                if across { out[line * width + i] = sum / window } else { out[i * width + line] = sum / window }
-                sum += at(i + radius + 1) - at(i - radius)
-            }
-        }
-        return out
     }
 }

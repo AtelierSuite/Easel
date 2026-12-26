@@ -250,8 +250,6 @@ extension Selection {
 
 /// Selections as grey Core Image pictures, white where selected.
 package enum SelectionImages {
-    private static let space = CGColorSpaceCreateDeviceGray()
-
     package static func image(_ bytes: [UInt8], width: Int, height: Int) -> CIImage {
         CIImage(
             bitmapData: Data(bytes), bytesPerRow: width, size: CGSize(width: width, height: height),

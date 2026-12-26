@@ -4,18 +4,15 @@ import Foundation
 /// both ways. Photoshop keeps these as layers with no pixels, the setting
 /// in a tagged block named for its kind.
 package enum PSDAdjustments {
-    /// The tagged blocks that make a layer an adjustment layer Easel can
-    /// read, or that carry its settings.
-    package static let keys: Set<String> = [
-        "levl", "curv", "hue2", "brit", "CgEd", "blnc", "blwh", "grdm", "nvrt", "post", "thrs", "expA", "vibA", "phfl", "mixr", "selc",
-    ]
-
     /// Every tagged block that marks an adjustment or fill layer, read or
     /// not: layers holding any of these have no pixels of their own.
     package static let adjustmentKeys: Set<String> = [
         "levl", "curv", "hue2", "hue ", "brit", "blnc", "blwh", "grdm", "expA", "vibA", "nvrt", "post", "thrs",
         "selc", "phfl", "mixr", "clrL",
     ]
+
+    /// Those and `CgEd`, which only carries brightness and contrast's settings.
+    package static let keys = adjustmentKeys.union(["CgEd"])
 
     // MARK: - Reading
 

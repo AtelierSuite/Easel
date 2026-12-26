@@ -9,12 +9,6 @@ namespace Easel;
 /// a filled path on a 16 by 16 grid.
 public static class Icons
 {
-    public const string Undo = "";
-    public const string Redo = "";
-    public const string Export = "";
-    public const string Share = "";
-    public const string Format = "";
-    public const string Document = "";
     public const string Add = "";
     public const string Delete = "";
     public const string More = "";

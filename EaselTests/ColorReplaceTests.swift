@@ -7,12 +7,6 @@ import Testing
 
 @Suite("Colour by colour")
 struct ColorReplaceTests {
-    private func filtered(_ image: CGImage, _ kind: LayerFilter.Kind, _ change: (inout LayerFilter) -> Void) -> CGImage {
-        var filter = LayerFilter(kind: kind)
-        change(&filter)
-        return ImageProcessing.apply({ filter.apply(to: $0) }, to: image)
-    }
-
     /// Red, green, blue and grey in four columns.
     private func swatches() -> CGImage {
         Bitmap.render(size: CGSize(width: 40, height: 10)) { context in

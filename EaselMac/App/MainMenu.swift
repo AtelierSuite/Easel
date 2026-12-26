@@ -74,7 +74,7 @@ enum MainMenu {
     static func exportMenu() -> NSMenu {
         let menu = NSMenu(title: String(localized: "Menu.Export"))
         for (index, format) in CompositionExport.Format.allCases.enumerated() {
-            let entry = item(format.labelString + "…", #selector(EditorWindowController.exportAs(_:)))
+            let entry = item(String(localized: format.label) + "…", #selector(EditorWindowController.exportAs(_:)))
             entry.tag = index
             menu.addItem(entry)
         }
@@ -327,24 +327,5 @@ enum MainMenu {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.keyEquivalentModifierMask = modifiers
         return item
-    }
-}
-
-extension CompositionExport.Format {
-    /// The format's name, looked up, for places that take a string.
-    var labelString: String {
-        switch self {
-        case .png: String(localized: "Export.PNG")
-        case .jpeg: String(localized: "Export.JPEG")
-        case .heic: String(localized: "Export.HEIC")
-        case .tiff: String(localized: "Export.TIFF")
-        case .webp: String(localized: "Export.WebP")
-        case .psd: String(localized: "Export.PSD")
-        case .psb: String(localized: "Export.PSB")
-        case .svg: String(localized: "Export.SVG")
-        case .pdf: String(localized: "Export.PDF")
-        case .assets: String(localized: "Export.Assets")
-        case .easel: String(localized: "Export.Easel")
-        }
     }
 }

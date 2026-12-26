@@ -6,7 +6,7 @@ enum PNG {
 
     static func info(_ bytes: [UInt8]) -> (width: Int, height: Int)? {
         guard bytes.count >= 24, Array(bytes[0..<8]) == signature else { return nil }
-        return (Int(be32(bytes, 16)), Int(be32(bytes, 20)))
+        return (Int(clamping: be32(bytes, 16)), Int(clamping: be32(bytes, 20)))
     }
 
     /// RGBA, straight alpha, rows top first.
@@ -18,16 +18,16 @@ enum PNG {
         var transparency: [UInt8] = []
         var compressed: [UInt8] = []
         while offset + 12 <= bytes.count {
-            let length = Int(be32(bytes, offset))
+            let length = Int(clamping: be32(bytes, offset))
             let type = String(decoding: bytes[offset + 4 ..< offset + 8], as: UTF8.self)
             let start = offset + 8
-            guard length >= 0, start + length <= bytes.count else { break }
+            guard length <= bytes.count - start else { break }
             let chunk = bytes[start ..< start + length]
             switch type {
             case "IHDR":
                 guard length >= 13 else { return nil }
-                width = Int(be32(bytes, start))
-                height = Int(be32(bytes, start + 4))
+                width = Int(clamping: be32(bytes, start))
+                height = Int(clamping: be32(bytes, start + 4))
                 depth = Int(bytes[start + 8])
                 colorType = Int(bytes[start + 9])
                 interlace = Int(bytes[start + 12])

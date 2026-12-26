@@ -178,39 +178,11 @@ package struct LayerFilter: Identifiable, Codable, Hashable, Sendable {
 
         package var label: String {
             switch self {
-            case .invert, .posterize, .threshold, .exposure, .vibrance, .photoFilter, .solarize,
-                 .boxBlur, .blur, .blurMore, .average, .surfaceBlur, .smartBlur, .sharpen, .sharpenMore, .sharpenEdges,
-                 .median, .minimum, .maximum, .dustAndScratches, .addNoise, .reduceNoise, .despeckle,
-                 .offset, .custom, .findEdges, .traceContour, .fragment, .facet, .wind, .diffuse, .tiles, .extrude, .crystallize, .pointillize, .mezzotint,
-                 .spherize, .polarCoordinates, .shear, .zigzag, .ripple, .wave, .spinBlur, .deInterlace, .ntscColors, .clouds, .differenceClouds, .fibers, .lensFlare,
-                 .channelMixer, .desaturate, .equalize, .matchColor, .hdrToning, .variations, .displace, .liquify, .shadowsHighlights, .selectiveColor:
-                return String(localized: String.LocalizationValue("LayerFilter." + rawValue.prefix(1).uppercased() + rawValue.dropFirst()))
-            case .blackAndWhite: return String(localized: "LayerFilter.BlackAndWhite")
-            case .sepia: return String(localized: "LayerFilter.Sepia")
-            case .saturation: return String(localized: "LayerFilter.Saturation")
-            case .brightness: return String(localized: "LayerFilter.Brightness")
-            case .contrast: return String(localized: "LayerFilter.Contrast")
-            case .levels: return String(localized: "LayerFilter.Levels")
-            case .curves: return String(localized: "LayerFilter.Curves")
-            case .colorBalance: return String(localized: "LayerFilter.ColorBalance")
-            case .gradientMap: return String(localized: "LayerFilter.GradientMap")
             case .hsl: return String(localized: "LayerFilter.HSL")
-            case .replaceColor: return String(localized: "LayerFilter.ReplaceColor")
-            case .gaussianBlur: return String(localized: "LayerFilter.GaussianBlur")
-            case .motionBlur: return String(localized: "LayerFilter.MotionBlur")
-            case .zoomBlur: return String(localized: "LayerFilter.ZoomBlur")
-            case .lensBlur: return String(localized: "LayerFilter.LensBlur")
-            case .noiseReduction: return String(localized: "LayerFilter.NoiseReduction")
-            case .mosaic: return String(localized: "LayerFilter.Mosaic")
-            case .lensCorrection: return String(localized: "LayerFilter.LensCorrection")
-            case .unsharpMask: return String(localized: "LayerFilter.UnsharpMask")
-            case .highPass: return String(localized: "LayerFilter.HighPass")
-            case .twirl: return String(localized: "LayerFilter.Twirl")
-            case .pinch: return String(localized: "LayerFilter.Pinch")
-            case .emboss: return String(localized: "LayerFilter.Emboss")
-            case .halftone: return String(localized: "LayerFilter.Halftone")
             case .adjust: return String(localized: "Panel.Adjustments.Title")
             case .look: return String(localized: "Panel.Looks.Title")
+            default:
+                return String(localized: String.LocalizationValue("LayerFilter." + rawValue.prefix(1).uppercased() + rawValue.dropFirst()))
             }
         }
 

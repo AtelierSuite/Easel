@@ -72,10 +72,6 @@ extension CGPath {
         }
     }
 
-    public func apply(info: UnsafeMutableRawPointer?, function: (UnsafeMutableRawPointer?, UnsafePointer<CGPathElement>) -> Void) {
-        applyWithBlock { function(info, $0) }
-    }
-
     /// The smallest rectangle holding the path itself, not its control points.
     public var boundingBoxOfPath: CGRect {
         var minX = CGFloat.infinity, minY = CGFloat.infinity, maxX = -CGFloat.infinity, maxY = -CGFloat.infinity
@@ -87,12 +83,6 @@ extension CGPath {
         }
         guard minX <= maxX else { return .null }
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
-    }
-
-    public func copy(using transform: UnsafePointer<CGAffineTransform>?) -> CGPath? {
-        let path = CGMutablePath()
-        path.addPath(self, transform: transform?.pointee ?? .identity)
-        return path
     }
 
     public func contains(_ point: CGPoint, using rule: CGPathFillRule = .winding, transform: CGAffineTransform = .identity) -> Bool {
@@ -157,13 +147,7 @@ extension CGPath {
             case .close:
                 let start = points.first
                 finish(closed: true)
-                if let start {
-                    last = start
-                    points = [start]
-                    // A close followed by drawing starts a new subpath at the old start.
-                    points = []
-                    last = start
-                }
+                if let start { last = start }
             }
         }
         finish(closed: false)

@@ -10,43 +10,29 @@ import { Tools } from "./tools.js";
 import { GPUCanvas } from "./canvas.js";
 import { layerItems, guideItems, drawGuides } from "./panels.js";
 import { LayersInspector } from "./inspector.js";
+import { escapeHTML } from "./gradient.js";
 
-const icon = (path, extra = "") => `<svg class="ds-icon" viewBox="0 0 16 16" aria-hidden="true"${extra}>${path}</svg>`;
+const icon = (path) => `<svg class="ds-icon" viewBox="0 0 16 16" aria-hidden="true">${path}</svg>`;
 const ICONS = {
-  eye: icon('<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z" fill="none" stroke="currentColor"/><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor"/>'),
-  eyeOff: icon('<path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z" fill="none" stroke="currentColor" opacity=".45"/><path d="M2.5 13.5l11-11" stroke="currentColor"/>'),
   folder: icon('<path d="M1.5 4.5v8h13v-7h-6l-1.5-1.5h-5.5z" fill="none" stroke="currentColor"/>'),
-  chevron: icon('<path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5"/>'),
   zoomIn: icon('<circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor"/><path d="M10.5 10.5l3.5 3.5M5 7h4M7 5v4" stroke="currentColor"/>'),
   zoomOut: icon('<circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor"/><path d="M10.5 10.5l3.5 3.5M5 7h4" stroke="currentColor"/>'),
   fit: icon('<path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor"/>'),
-  open: icon('<path d="M1.5 4.5v8h13v-7h-6l-1.5-1.5h-5.5z" fill="none" stroke="currentColor"/>'),
   share: icon('<path d="M8 10V2M5 5l3-3 3 3M3.5 7.5v6h9v-6" fill="none" stroke="currentColor"/>'),
-  text: icon('<path d="M3 3.5h10M8 3.5v10" stroke="currentColor" stroke-width="1.5"/>'),
-  vector: icon('<path d="M3 13C5 5 11 11 13 3" fill="none" stroke="currentColor"/><rect x="1.5" y="11.5" width="3" height="3" fill="none" stroke="currentColor"/><rect x="11.5" y="1.5" width="3" height="3" fill="none" stroke="currentColor"/>'),
-  adjustment: icon('<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor"/><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/>'),
   picture: icon('<rect x="1.5" y="2.5" width="13" height="11" fill="none" stroke="currentColor"/><path d="M1.5 11l4-4 3 3 2-2 4 4" fill="none" stroke="currentColor"/><circle cx="11" cy="5.5" r="1" fill="currentColor"/>'),
   close: icon('<path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5"/>'),
   undo: icon('<path d="M5.5 3L2.5 6l3 3M2.5 6h7a4 4 0 0 1 0 8h-3" fill="none" stroke="currentColor"/>'),
   redo: icon('<path d="M10.5 3l3 3-3 3M13.5 6h-7a4 4 0 0 0 0 8h3" fill="none" stroke="currentColor"/>'),
   layers: icon('<path d="M8 2l6.5 3.5L8 9 1.5 5.5z" fill="none" stroke="currentColor"/><path d="M1.5 8.5L8 12l6.5-3.5M1.5 11.5L8 15l6.5-3.5" fill="none" stroke="currentColor"/>'),
   rotate: icon('<path d="M13 8a5 5 0 1 1-1.5-3.6M13 2v3h-3" fill="none" stroke="currentColor"/>'),
-  plus: icon('<path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5"/>'),
-  duplicate: icon('<rect x="5.5" y="5.5" width="8" height="8" fill="none" stroke="currentColor"/><path d="M3.5 10.5h-1v-8h8v1" fill="none" stroke="currentColor"/>'),
-  mergeDown: icon('<path d="M8 1.5v6M5.5 5L8 7.5 10.5 5" fill="none" stroke="currentColor"/><path d="M8 9l6.5 2.5L8 14l-6.5-2.5z" fill="currentColor"/>'),
-  trash: icon('<path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4" fill="none" stroke="currentColor"/>'),
-  more: icon('<circle cx="3.5" cy="8" r="1.2" fill="currentColor"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><circle cx="12.5" cy="8" r="1.2" fill="currentColor"/>'),
-  lock: icon('<rect x="3.5" y="7" width="9" height="7" rx="1" fill="currentColor"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor"/>'),
-  clipped: icon('<path d="M4 2.5v6.5h7M8.5 6.5L11 9l-2.5 2.5" fill="none" stroke="currentColor"/>'),
-  smart: icon('<rect x="2.5" y="2.5" width="11" height="11" fill="none" stroke="currentColor"/><path d="M5 11l2.5-3 2 2 1.5-2" fill="none" stroke="currentColor"/>'),
 };
 
 const ZOOMS = [0.05, 0.0833, 0.125, 0.1667, 0.25, 0.3333, 0.5, 0.6667, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32];
 const DISPLAY_LIMIT = 4096;
 const RECENT_LIMIT = 12;
+const RECOVERY_LIMIT = 12;
 const SOURCE_CODE_URL = "https://github.com/AtelierSuite/Easel";
 
-const escapeHTML = (text) => String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const shortcut = (key) => (isMac ? `⌘${key}` : `Ctrl+${key}`);
 
@@ -144,7 +130,10 @@ export class EaselWindow {
       this.gpu = true;
     } catch {
       // Without WebGL 2 the engine draws the whole picture, and strokes show once painted.
-      this.canvasView = { beginStroke() {}, updateStroke() {}, endStroke() {}, cancelStroke() {} };
+      this.canvasView = {
+        beginStroke() {}, updateStroke() {}, endStroke() {}, cancelStroke() {},
+        moveActive() {}, placeActive() {}, hideActive() {},
+      };
       this.gpu = false;
     }
     this.tools = new Tools(this);
@@ -294,7 +283,7 @@ export class EaselWindow {
   showStart() {
     this.root.querySelector(".app__loading")?.remove();
     this.showDocument(false);
-    this.refreshRecents();
+    return this.refreshRecents();
   }
 
   async refreshRecents() {
@@ -449,6 +438,7 @@ export class EaselWindow {
     // Without a handle there's no telling two files apart but by name: the newer copy replaces the older.
     if (!existing && !handle) existing = recents.find((entry) => !entry.handle && !entry.recovery && entry.name === name && Boolean(entry.isPackage) === isPackage) ?? null;
     const entry = { id: existing?.id ?? crypto.randomUUID(), name, openedAt: Date.now(), recovery: Boolean(existing?.recovery), isPackage: isPackage || Boolean(existing?.isPackage) };
+    if (existing?.recovery && existing?.downloaded) entry.downloaded = true;
     if (handle) {
       entry.handle = handle;
       if (existing?.kept) await storage.removeCopy(entry.id);
@@ -468,10 +458,15 @@ export class EaselWindow {
     this.setBusy(t("Web.Opening"));
     try {
       const { response } = await request();
-      if (this.doc !== null) this.engine.call("close", { doc: this.doc }).catch(() => {});
+      if (this.doc !== null) {
+        this.engine.call("close", { doc: this.doc }).catch(() => {});
+        this.dropRecovery();
+      }
       this.doc = response.doc;
       this.original = remembering?.directory ?? remembering?.handle ?? null;
       this.recoveryID = crypto.randomUUID();
+      this.recoveredID = remembering?.record?.recovery ? remembering.record.id : null;
+      this.downloadedRecoveryID = null;
       this.originalTimestamp = remembering?.lastModified;
       this.originalManifest = remembering?.manifest;
       this.name = name.replace(/\.(?:easel|pxd)\.zip$|\.[^.]+$/i, "");
@@ -487,7 +482,11 @@ export class EaselWindow {
       this.rotation = 0;
       this.layout();
       await this.render();
-      if (remembering) this.remember(name, remembering).catch(() => {});
+      if (remembering) {
+        const remember = () => this.remember(name, remembering).catch(() => {});
+        if (this.recoveredID) this.recovering = (this.recovering ?? Promise.resolve()).then(remember);
+        else remember();
+      }
     } catch (error) {
       this.alert(t("Web.Error.Open %@ %@", name, error.message));
     } finally {
@@ -509,11 +508,15 @@ export class EaselWindow {
   async close() {
     if (this.doc === null || !(await this.discardChanges())) return;
     this.engine.call("close", { doc: this.doc }).catch(() => {});
+    const dropped = this.dropRecovery();
     this.doc = null;
     this.info = null;
     this.original = null;
+    this.recoveredID = null;
+    this.downloadedRecoveryID = null;
     this.scheduleDetail();
-    this.showStart();
+    await dropped;
+    if (this.doc === null) await this.showStart();
   }
 
   newImage(mode = "new") {
@@ -785,18 +788,46 @@ export class EaselWindow {
     });
   }
 
+  /** Forgets the open document's recovery copy: it was saved, or its changes were discarded. */
+  dropRecovery() {
+    if (this.hasCrashed) return Promise.resolve();
+    const id = this.recoveryID;
+    clearTimeout(this.recoveryTimer);
+    this.recovering = (this.recovering ?? Promise.resolve()).then(() => storage.removeRecord(id));
+    return this.recovering;
+  }
+
+  recoveryName() {
+    return this.name + " (" + t("Web.Recovery") + ").easel.zip";
+  }
+
+  async saveRecovery(id, name, bytes, { downloaded = false, keep = new Set(), replace = null } = {}) {
+    if (!(await storage.writeCopy(id, bytes))) return;
+    const record = { id, name, openedAt: Date.now(), kept: true, recovery: true };
+    if (downloaded) record.downloaded = true;
+    await storage.saveRecord(record);
+    if (replace && replace !== id) await storage.removeRecord(replace);
+    if (!downloaded) return;
+    const recoveries = (await storage.recentDocuments()).filter((r) => r.recovery && r.downloaded);
+    let excess = recoveries.length - RECOVERY_LIMIT;
+    for (let i = recoveries.length - 1; i >= 0 && excess > 0; i--) {
+      if (keep.has(recoveries[i].id)) continue;
+      await storage.removeRecord(recoveries[i].id);
+      excess--;
+    }
+  }
+
   scheduleRecovery() {
     clearTimeout(this.recoveryTimer);
     if (!this.edited) return;
     const id = this.recoveryID, doc = this.doc;
-    const name = this.name + " (" + t("Web.Recovery") + ").easel.zip";
+    const name = this.recoveryName();
     this.recoveryTimer = setTimeout(() => {
       this.recovering = (this.recovering ?? Promise.resolve()).then(async () => {
-        if (this.doc !== doc || !this.edited) return;
+        if (this.doc !== doc || !this.edited || this.recoveryID !== id) return;
         const { payload } = await this.engine.call("export", { doc, format: "easel", snapshot: true });
-        if (await storage.writeCopy(id, payload)) {
-          await storage.saveRecord({ id, name, openedAt: Date.now(), kept: true, recovery: true });
-        }
+        if (this.doc !== doc || !this.edited || this.recoveryID !== id) return;
+        await this.saveRecovery(id, name, payload);
       }).catch((error) => console.warn(error));
     }, 1500);
   }
@@ -830,28 +861,57 @@ export class EaselWindow {
     this.setBusy(t("Web.Exporting"));
     try {
       const doc = this.doc;
+      const wasEdited = this.edited;
       const parent = options.folder ? await window.showDirectoryPicker({ mode: "readwrite" }) : null;
       const { payload } = await this.engine.call("export", { doc, format: options.directory ? "package" : format, snapshot, quality: options.quality });
       this.setBusy(null);
+      let confirmed = true;
       if (options.directory) {
         const manifest = await writePackage(options.handle, payload, options.manifest);
         if (this.doc === doc) this.originalManifest = manifest;
         await this.remember(options.handle.name, { bytes: payload, isPackage: true });
       } else if (options.handle) {
         const writable = await options.handle.createWritable();
-        await writable.write(payload);
-        await writable.close();
+        try {
+          await writable.write(payload);
+          await writable.close();
+        } catch (error) {
+          await writable.abort?.().catch(() => {});
+          throw error;
+        }
         if (this.doc === doc) this.originalTimestamp = (await options.handle.getFile()).lastModified;
       } else if (parent) await savePackage(parent, this.name, payload);
-      else if (!(await saveFile(payload, `${this.name}.${ext}`, type))) return;
+      else {
+        const outcome = await saveFile(payload, `${this.name}.${ext}`, type);
+        if (!outcome) return;
+        confirmed = outcome === "saved";
+      }
       if (this.doc !== doc || snapshot) return;
       const { response } = await this.engine.call("saved", { doc });
       if (this.doc === doc) {
         this.info = { ...this.info, ...response };
-        if (!this.edited && format === "easel") {
+        if (confirmed) {
+          const retired = [this.recoveredID, this.downloadedRecoveryID].filter(Boolean);
+          this.recoveredID = null;
+          this.downloadedRecoveryID = null;
+          if (retired.length) {
+            this.recovering = (this.recovering ?? Promise.resolve()).then(async () => {
+              for (const id of retired) await storage.removeRecord(id);
+            });
+          }
+          if (!this.edited) this.dropRecovery();
+        } else if (wasEdited) {
           const id = this.recoveryID;
+          const previous = this.downloadedRecoveryID;
+          const name = this.recoveryName();
+          this.downloadedRecoveryID = id;
+          this.recoveryID = crypto.randomUUID();
+          const keep = new Set([id, this.recoveredID].filter(Boolean));
           clearTimeout(this.recoveryTimer);
-          this.recovering = (this.recovering ?? Promise.resolve()).then(() => storage.removeRecord(id));
+          this.recovering = (this.recovering ?? Promise.resolve()).then(() =>
+            this.saveRecovery(id, name, payload, { downloaded: true, keep, replace: previous })
+          ).catch((error) => console.warn(error));
+          if (this.edited) this.scheduleRecovery();
         }
       }
     } catch (error) {
@@ -1193,12 +1253,7 @@ export class EaselWindow {
       const input = form.querySelector("textarea");
       input.value = initial;
       let answer = null;
-      const observer = new MutationObserver(() => {
-        if (backdrop.isConnected) return;
-        observer.disconnect();
-        resolve(answer);
-      });
-      observer.observe(this.root, { childList: true });
+      this.whenClosed(backdrop, () => resolve(answer));
       form.addEventListener("submit", (event) => {
         event.preventDefault();
         answer = input.value;
@@ -1393,6 +1448,16 @@ export class EaselWindow {
     return this.ask({ title: t("Layers.Rename.Title"), placeholder: t("Layers.Rename.Placeholder"), confirm: t("Layers.Rename.Confirm"), value: initial });
   }
 
+  /** Calls `done` once a sheet has gone, however it was closed. */
+  whenClosed(backdrop, done) {
+    const observer = new MutationObserver(() => {
+      if (backdrop.isConnected) return;
+      observer.disconnect();
+      done();
+    });
+    observer.observe(this.root, { childList: true });
+  }
+
   /** Asks for one line of text, or a number with `type: "number"`; resolves to it, or null if cancelled. */
   ask({ title, message = "", placeholder = "", confirm = t("Common.OK"), value = "", type = "text" }) {
     return new Promise((resolve) => {
@@ -1412,12 +1477,7 @@ export class EaselWindow {
       const input = form.querySelector("input");
       input.value = value;
       let answer = null;
-      const observer = new MutationObserver(() => {
-        if (backdrop.isConnected) return;
-        observer.disconnect();
-        resolve(answer);
-      });
-      observer.observe(this.root, { childList: true });
+      this.whenClosed(backdrop, () => resolve(answer));
       form.addEventListener("submit", (event) => {
         event.preventDefault();
         answer = input.value;
@@ -1447,12 +1507,7 @@ export class EaselWindow {
           </div>
         </div>`);
       let answer = false;
-      const observer = new MutationObserver(() => {
-        if (backdrop.isConnected) return;
-        observer.disconnect();
-        resolve(answer);
-      });
-      observer.observe(this.root, { childList: true });
+      this.whenClosed(backdrop, () => resolve(answer));
       backdrop.querySelector("[data-confirm]")?.addEventListener("click", () => {
         answer = true;
         dismissSheet(backdrop);
@@ -1483,6 +1538,7 @@ export class EaselWindow {
     try {
       const { response } = await this.engine.call("update", { doc: this.doc, id, ...changes });
       this.info = { ...this.info, ...response };
+      if (render) this.thumbnails.delete(id);
       this.showUndo();
       this.showInfo();
       this.tools.changed();
@@ -1637,15 +1693,7 @@ export class EaselWindow {
 
   alert(message) {
     if (this.hasCrashed) return;
-    const backdrop = this.sheet(`
-      <div class="ds-sheet ds-alert" role="alertdialog" aria-labelledby="alert-message">
-        <div class="ds-sheet__body">
-          <svg class="ds-alert__icon" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 30 28H2z"/><path d="M16 11v9M16 23v2" stroke="var(--ds-layer-01)" stroke-width="2.5" stroke-linecap="round"/></svg>
-          <div><p class="ds-sheet__message" id="alert-message">${escapeHTML(message)}</p></div>
-        </div>
-        <div class="ds-sheet__buttons"><button class="ds-button ds-button--primary" type="button" data-cancel>${escapeHTML(t("Web.Common.OK"))}</button></div>
-      </div>`);
-    backdrop.querySelector("[data-cancel]").focus();
+    this.confirm({ message });
   }
 
   about() {

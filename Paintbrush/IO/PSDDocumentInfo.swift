@@ -58,14 +58,6 @@ package enum PSDDocumentInfo {
     /// layer comps.
     package static func resources(for composition: Composition) -> [UInt8] {
         var out = PSDBinaryWriter()
-        func resource(_ id: Int, _ body: [UInt8]) {
-            out.ascii("8BIM")
-            out.uint16(id)
-            out.uint16(0)
-            out.uint32(body.count)
-            out.bytes(body)
-            if body.count % 2 != 0 { out.zeros(1) }
-        }
         if let resolution = composition.resolution {
             var body = PSDBinaryWriter()
             for _ in 0..<2 {
@@ -73,7 +65,7 @@ package enum PSDDocumentInfo {
                 body.uint16(1)
                 body.uint16(1)
             }
-            resource(1005, body.data)
+            out.resource(1005, body.data)
         }
         if !composition.guides.isEmpty {
             var body = PSDBinaryWriter()
@@ -85,11 +77,11 @@ package enum PSDDocumentInfo {
                 body.int32(Int((guide.position * 32).rounded()))
                 body.uint8(guide.axis == .vertical ? 0 : 1)
             }
-            resource(1032, body.data)
+            out.resource(1032, body.data)
         }
         if let kept = composition.photoshop?.comps, kept.value == composition.layerComps {
             // Photoshop's own list, saying more than Easel keeps of comps.
-            resource(1065, [UInt8](kept.resource))
+            out.resource(1065, [UInt8](kept.resource))
         } else if !composition.layerComps.isEmpty {
             let list = composition.layerComps.map { comp in
                 PSDDescriptor.Value.descriptor(PSDDescriptor(classID: "Comp", items: [
@@ -98,7 +90,7 @@ package enum PSDDocumentInfo {
                     ("capturedInfo", .integer(7)),
                 ]))
             }
-            resource(1065, PSDDescriptor(classID: "CompList", items: [("list", .list(list))]).versionedBytes)
+            out.resource(1065, PSDDescriptor(classID: "CompList", items: [("list", .list(list))]).versionedBytes)
         }
         return out.data
     }

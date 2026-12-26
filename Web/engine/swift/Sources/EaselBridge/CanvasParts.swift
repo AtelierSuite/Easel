@@ -17,10 +17,6 @@ struct CanvasParts {
     }
 
     let parts: [Part]
-    /// Which part holds the layer being painted; nil when it can't stand
-    /// alone (under an adjustment, or inside a group that doesn't pass
-    /// through), and strokes are only shown over the picture until painted.
-    let activeIndex: Int?
 
     init(_ composition: Composition, active: Layer.ID?) {
         let units = CompositionRenderer.drawnLayers(composition).clippingUnits
@@ -31,7 +27,6 @@ struct CanvasParts {
 
         var parts: [Part] = []
         var run: [Layer] = []
-        var activeIndex: Int?
         func flush() {
             guard !run.isEmpty else { return }
             parts.append(Part(layers: run, blendMode: .normal, opacity: 1, isActive: false))
@@ -45,7 +40,6 @@ struct CanvasParts {
                 continue
             }
             flush()
-            if index == activeUnit { activeIndex = parts.count }
             parts.append(Part(
                 layers: [unit.base.with(opacity: 1, blendMode: .normal)] + unit.clipped,
                 blendMode: unit.base.blendMode, opacity: unit.base.opacity, isActive: index == activeUnit
@@ -53,7 +47,6 @@ struct CanvasParts {
         }
         flush()
         self.parts = parts
-        self.activeIndex = activeIndex
     }
 
     /// What the page compares to tell whether the parts it holds still fit.

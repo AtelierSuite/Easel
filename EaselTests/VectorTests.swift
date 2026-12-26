@@ -134,6 +134,25 @@ struct PenToolTests {
         #expect(abs(corner.x - 120) < 0.01 && abs(corner.y - 20) < 0.01)
     }
 
+    @Test func aCancelledTouchLeavesNoPoint() {
+        let state = editor()
+        let empty = state.composition
+        state.toolBegan(at: CGPoint(x: 20, y: 20), pressure: 1)
+        state.toolCancelled()
+        #expect(state.composition == empty)
+        #expect(state.penPath == nil)
+        tap(state, 20, 20)
+        tap(state, 80, 20)
+        tap(state, 80, 80)
+        let open = state.composition
+        for point in [CGPoint(x: 50, y: 90), CGPoint(x: 20, y: 20)] {
+            state.toolBegan(at: point, pressure: 1)
+            state.toolCancelled()
+            #expect(state.composition == open)
+            #expect(state.penPath != nil)
+        }
+    }
+
     @Test func draggingMakesASmoothCurve() throws {
         let state = editor()
         tap(state, 20, 100)
@@ -274,6 +293,15 @@ struct NodeToolTests {
             state.deleteSelectedNode()
         }
         #expect(state.composition.layers.count == layers - 1)
+    }
+
+    @Test func aStrokeTurnedOnHasAWidth() {
+        let state = editor()
+        state.updateVectorStyle { $0.stroke = nil; $0.strokeWidth = 0 }
+        state.toggleVectorStroke()
+        #expect(state.styledVectorPath?.stroke != nil)
+        #expect((state.styledVectorPath?.strokeWidth ?? 0) > 0)
+        #expect(BrushSizeScale.position(for: 0) == 0)
     }
 
     @Test func coloursChangeOnThePath() throws {

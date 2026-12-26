@@ -116,11 +116,18 @@ extension Composition {
     package mutating func convertToSmartObject(_ ids: [Layer.ID], replacingGroup groupID: UUID? = nil) -> Layer.ID? {
         let picked = layers.filter { ids.contains($0.id) }
         guard let top = picked.last, let topIndex = index(of: top.id) else { return nil }
+        let replaced = group(groupID)
+        let nested = replaced.map { outer in groups.filter { group($0.id, isInside: outer.id) && $0.id != outer.id } } ?? []
         var contents = Composition(size: size, layers: picked.map { layer in
             var inside = layer
-            inside.groupID = nil
+            if !nested.contains(where: { $0.id == layer.groupID }) { inside.groupID = nil }
             return inside
         })
+        contents.groups = nested.map { group in
+            var inside = group
+            if group.parentID == groupID { inside.parentID = nil }
+            return inside
+        }
         contents.swatches = swatches
         contents.patterns = patterns
         var layer = Layer(
@@ -129,6 +136,12 @@ extension Composition {
         )
         layer.smartObject = SmartObject(contents: contents)
         layer.groupID = groupID.map { self.group($0)?.parentID } ?? top.groupID
+        if let replaced {
+            layer.opacity = replaced.opacity
+            layer.blendMode = replaced.blendMode ?? .normal
+            layer.isVisible = replaced.isVisible
+            layer.mask = replaced.mask.map { LayerMask(image: LayerImage($0.canvasImage(size: size)), isEnabled: $0.isEnabled) }
+        }
         layers.insert(layer, at: topIndex + 1)
         layers.removeAll { ids.contains($0.id) }
         normalizeGroups()

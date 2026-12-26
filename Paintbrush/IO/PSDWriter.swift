@@ -43,22 +43,13 @@ package enum PSDWriter {
         var resources = PSDBinaryWriter()
         let profile = native == nil ? (kept?.data ?? Bitmap.colorSpace.copyICCData() as Data?) : native?.format.profile
         if let icc = profile {
-            resources.ascii("8BIM")
-            resources.uint16(1039)
-            resources.uint16(0)
-            resources.uint32(icc.count)
-            resources.bytes([UInt8](icc))
-            if icc.count % 2 != 0 { resources.zeros(1) }
+            resources.resource(1039, [UInt8](icc))
         }
         resources.bytes(PSDDocumentInfo.resources(for: composition))
         if !composition.channels.isEmpty {
             var names = PSDBinaryWriter()
             for channel in composition.channels { names.unicodeString(channel.name) }
-            resources.ascii("8BIM")
-            resources.uint16(1045)
-            resources.uint16(0)
-            resources.uint32(names.data.count)
-            resources.bytes(names.data)
+            resources.resource(1045, names.data)
             if composition.channels.contains(where: { $0.displayInfo != nil }) {
                 var display = PSDBinaryWriter()
                 display.uint32(1)
@@ -67,24 +58,12 @@ package enum PSDWriter {
                     guard info.count == 13 else { throw ImageCodec.Failure.unwritable }
                     display.bytes(Array(info))
                 }
-                resources.ascii("8BIM")
-                resources.uint16(1077)
-                resources.uint16(0)
-                resources.uint32(display.data.count)
-                resources.bytes(display.data)
-                if !display.data.count.isMultiple(of: 2) { resources.uint8(0) }
+                resources.resource(1077, display.data)
             }
         }
         // And what the file it came from had besides.
         for resource in composition.photoshop?.resources ?? [] {
-            resources.ascii("8BIM")
-            resources.uint16(resource.id)
-            resources.uint8(resource.name.count)
-            resources.bytes(resource.name)
-            if (resource.name.count + 1) % 2 != 0 { resources.zeros(1) }
-            resources.uint32(resource.data.count)
-            resources.bytes([UInt8](resource.data))
-            if resource.data.count % 2 != 0 { resources.zeros(1) }
+            resources.resource(resource.id, name: resource.name, [UInt8](resource.data))
         }
         out.uint32(resources.data.count)
         out.bytes(resources.data)
@@ -92,7 +71,8 @@ package enum PSDWriter {
         // Layers.
         var info = PSDBinaryWriter(isLarge: large)
         let records = Self.records(for: composition, space: space, large: large, native: native)
-        info.int16(composition.channels.isEmpty && native == nil ? records.count : -records.count)
+        // Negative: the first extra channel is the merged transparency.
+        info.int16(-records.count)
         for record in records { info.bytes(record.header) }
         for record in records { info.bytes(record.channels) }
         if info.data.count % 2 != 0 { info.zeros(1) }
@@ -335,7 +315,7 @@ package enum PSDWriter {
         // Photoshop keeps one of a kind, as Easel does when it draws.
         let tile = layer.effects.first { $0.kind == .patternOverlay }.flatMap { PSDPatterns.tile(for: $0, swatches: swatches) }
         let keptEffects = adjustment == nil ? original?.effectBlocks(for: layer) : nil
-        let effects = adjustment == nil && keptEffects == nil ? PSDEffects.block(for: layer.effects) { _ in tile } : nil
+        let effects = adjustment == nil && keptEffects == nil ? PSDEffects.block(for: layer.effects, tile: tile) : nil
         let writesEffects = effects != nil || keptEffects != nil
         let originalShape = preserved.contains { ["vmsk", "vsms", "SoCo", "GdFl"].contains($0.key) }
         let shapeBlocks = !originalShape && (writesEffects || !layer.hasActiveEffects)
@@ -659,7 +639,7 @@ package enum PSDWriter {
     }
 
     /// The smallest rectangle holding every visible pixel.
-    private static func opaqueBounds(_ pixels: PixelBuffer) -> CGRect {
+    static func opaqueBounds(_ pixels: PixelBuffer) -> CGRect {
         var minX = pixels.width, minY = pixels.height, maxX = -1, maxY = -1
         pixels.bytes.withUnsafeBufferPointer { bytes in
             for y in 0..<pixels.height {
@@ -678,7 +658,7 @@ package enum PSDWriter {
 
     /// Red, green, blue and alpha planes of a rectangle, colour no longer
     /// premultiplied, as Photoshop stores it.
-    private static func planes(_ pixels: PixelBuffer, rect: CGRect) -> [[UInt8]] {
+    static func planes(_ pixels: PixelBuffer, rect: CGRect) -> [[UInt8]] {
         let width = Int(rect.width), height = Int(rect.height)
         var planes = [[UInt8]](repeating: [UInt8](repeating: 0, count: width * height), count: 4)
         pixels.bytes.withUnsafeBufferPointer { bytes in
@@ -841,6 +821,18 @@ extension PSDBinaryWriter {
         let units = Array(string.utf16) + [0]
         uint32(units.count)
         for unit in units { uint16(Int(unit)) }
+    }
+
+    /// An image resource: signature, id, name and data, each padded to be even.
+    package mutating func resource(_ id: Int, name: [UInt8] = [], _ body: [UInt8]) {
+        ascii("8BIM")
+        uint16(id)
+        uint8(name.count)
+        bytes(name)
+        if (name.count + 1) % 2 != 0 { zeros(1) }
+        uint32(body.count)
+        bytes(body)
+        if body.count % 2 != 0 { zeros(1) }
     }
 
     /// A tagged block: signature, key, length and data, padded to `padding`.

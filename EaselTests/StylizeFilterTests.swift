@@ -7,12 +7,6 @@ import Testing
 
 @Suite("Distort and stylize filters")
 struct StylizeFilterTests {
-    private func filtered(_ image: CGImage, _ kind: LayerFilter.Kind, _ change: (inout LayerFilter) -> Void = { _ in }) -> CGImage {
-        var filter = LayerFilter(kind: kind)
-        change(&filter)
-        return ImageProcessing.apply({ filter.apply(to: $0) }, to: image)
-    }
-
     /// Red on the left, blue on the right, 200 pixels square.
     private let halves = TestImages.halves(width: 200, height: 200)
 
@@ -24,7 +18,7 @@ struct StylizeFilterTests {
         #expect(TestImages.isRed(twirled, x: 2, y: 2))
     }
 
-    @Test func pinchingDrawsTheSidesIn() {
+    @Test func pinchingDrawsTheSidesIn() throws {
         // A thin blue stripe off centre moves towards the middle.
         let stripe = Bitmap.render(size: CGSize(width: 200, height: 200)) { context in
             context.setFillColor(RGBAColor.white.cgColor)
@@ -33,8 +27,8 @@ struct StylizeFilterTests {
             context.fill(CGRect(x: 140, y: 0, width: 6, height: 200))
         }
         let pinched = filtered(stripe, .pinch) { $0.amount = 0.8 }
-        let x = (0..<200).first { TestImages.pixel(pinched, x: $0, y: 100).red < 100 } ?? 0
-        #expect(x != 140)
+        let x = try #require((0..<200).first { TestImages.pixel(pinched, x: $0, y: 100).red < 100 })
+        #expect(x > 100 && x < 140)
     }
 
     @Test func embossingTurnsFlatAreasGrey() {

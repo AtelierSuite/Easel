@@ -29,6 +29,7 @@ struct ShapeBuilderTests {
         let built = ShapeBuilder.merging([corner, overlap], of: faces)
         #expect(built.count == 2)
         let merged = built.last!
+        #expect(merged.fill == blue)
         #expect(merged.cgPath.contains(CGPoint(x: 10, y: 10)) && merged.cgPath.contains(CGPoint(x: 75, y: 75)))
     }
 

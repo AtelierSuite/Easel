@@ -100,12 +100,26 @@ package struct PatternChoice: Codable, Hashable, Sendable {
     /// Fills `rect` of `context` — in canvas coordinates, y down — with the
     /// tile repeated from the canvas's top left.
     package func draw(in context: CGContext, rect: CGRect, swatches: [PatternSwatch]) {
-        guard let tile = tile(in: swatches) else { return }
-        let width = Double(tile.width) * max(scale, 0.05), height = Double(tile.height) * max(scale, 0.05)
+        guard var tile = tile(in: swatches) else { return }
+        var width = Double(tile.width) * max(scale, 0.05), height = Double(tile.height) * max(scale, 0.05)
+        // Many small tiles are laid as blocks of them, which is quicker.
+        let count = (rect.width / width) * (rect.height / height)
+        let block = min(Int((count / 50_000).squareRoot().rounded(.up)), 4096 / max(tile.width, tile.height))
+        if block > 1 {
+            let single = tile
+            tile = Bitmap.render(size: CGSize(width: tile.width * block, height: tile.height * block)) { context in
+                for row in 0..<block {
+                    for column in 0..<block {
+                        Bitmap.draw(single, in: CGRect(x: column * single.width, y: row * single.height,
+                                                       width: single.width, height: single.height), context: context)
+                    }
+                }
+            }
+            width *= Double(block)
+            height *= Double(block)
+        }
         let firstColumn = Int((rect.minX / width).rounded(.down)), lastColumn = Int((rect.maxX / width).rounded(.up))
         let firstRow = Int((rect.minY / height).rounded(.down)), lastRow = Int((rect.maxY / height).rounded(.up))
-        // Too many tiles to lay one by one: nothing that small shows anyway.
-        guard (lastColumn - firstColumn) * (lastRow - firstRow) < 250_000 else { return }
         for row in firstRow..<lastRow {
             for column in firstColumn..<lastColumn {
                 Bitmap.draw(tile, in: CGRect(x: Double(column) * width, y: Double(row) * height, width: width, height: height), context: context)

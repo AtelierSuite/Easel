@@ -123,7 +123,7 @@ extension LayerFilter {
             }
         case .ripple:
             let strength = value(0) / 100, wavelength = [12.0, 24, 48][min(max(Int(value(1).rounded()), 0), 2)] * max(unit, 1)
-            let seed = id.uuidString.utf8.reduce(UInt64(1469598103934665603)) { ($0 ^ UInt64($1)) &* 1099511628211 }
+            let seed = noiseSeed
             var random = StylizeRandom(seed: seed)
             let phases = (0..<4).map { _ in random.next() * 2 * .pi }
             return PixelFilters.process(input) { pixels in
@@ -140,7 +140,7 @@ extension LayerFilter {
             let wavelengths = (min(value(1), value(2)) * unit, max(value(1), value(2)) * unit)
             let amplitudes = (min(value(3), value(4)) * unit, max(value(3), value(4)) * unit)
             let scale = SIMD2(value(5) / 100, value(6) / 100), type = Int(value(7).rounded()), wraps = value(8) < 0.5
-            let seed = id.uuidString.utf8.reduce(UInt64(1469598103934665603)) { ($0 ^ UInt64($1)) &* 1099511628211 }
+            let seed = noiseSeed
             var random = StylizeRandom(seed: seed)
             // Longer waves are the taller ones, which keeps them smooth.
             let waves = (0..<min(generators, 64)).map { _ in

@@ -11,26 +11,6 @@ struct DocumentViewState: Codable, Equatable, Sendable {
     var activeLayerID: UUID?
     var activeGroupID: UUID?
 
-    init(
-        zoom: Double = 1,
-        panX: Double = 0,
-        panY: Double = 0,
-        tool: String = Tool.brush.rawValue,
-        presentedPanel: String? = nil,
-        isInspectorPresented: Bool = true,
-        activeLayerID: UUID? = nil,
-        activeGroupID: UUID? = nil
-    ) {
-        self.zoom = zoom
-        self.panX = panX
-        self.panY = panY
-        self.tool = tool
-        self.presentedPanel = presentedPanel
-        self.isInspectorPresented = isInspectorPresented
-        self.activeLayerID = activeLayerID
-        self.activeGroupID = activeGroupID
-    }
-
     @MainActor
     init(from state: EditorState, inspectorPresented: Bool? = nil) {
         zoom = state.zoom

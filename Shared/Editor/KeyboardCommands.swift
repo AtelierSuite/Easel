@@ -201,10 +201,10 @@ struct KeyboardCommands: View {
             key("-", .command) { state.zoomStep(larger: false) }
             key("n", [.command, .shift]) { state.addEmptyLayer() }
             key("j", .command) {
-                if let id = state.activeLayerID { state.duplicateLayer(id) }
+                state.duplicateActiveLayer()
             }
             key("e", .command) {
-                if let id = state.activeLayerID { state.mergeDown(id) }
+                state.mergeActiveLayerDown()
             }
             key("g", .command) { state.groupActiveLayer() }
             key("g", [.command, .shift]) { state.ungroupActive() }

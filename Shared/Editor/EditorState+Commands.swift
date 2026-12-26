@@ -50,6 +50,22 @@ extension EditorState {
         if let mergedID { activeLayerID = mergedID }
     }
 
+    // With a group picked, no one layer is: these leave the last one alone.
+
+    var canDeleteActive: Bool { activeGroup.map { canDeleteGroup($0.id) } ?? activeLayerID.map(canDelete) ?? false }
+
+    func deleteActive() {
+        if let group = activeGroup { deleteGroup(group.id) } else if let id = activeLayerID { deleteLayer(id) }
+    }
+
+    func duplicateActiveLayer() {
+        if activeGroup == nil, let id = activeLayerID { duplicateLayer(id) }
+    }
+
+    func mergeActiveLayerDown() {
+        if activeGroup == nil, let id = activeLayerID { mergeDown(id) }
+    }
+
     func flatten() {
         var flattenedID: Layer.ID?
         update { flattenedID = $0.flatten() }
@@ -127,22 +143,13 @@ extension EditorState {
         }
     }
 
-    func developRaw(_ layer: Layer, exposure: Float = 0, temperature: Float = 0, reset: Bool = false) {
+    func setRaw(_ layer: Layer, exposure: Float? = nil, temperature: Float? = nil, reset: Bool = false) {
         guard let source = layer.image.rawSource, !composition.isLocked(layer) else { return }
         var next = source
-        next.exposure = reset ? 0 : min(5, max(-5, source.exposure + exposure))
-        next.temperature = reset ? nil : (source.temperature ?? 5500) + temperature
-        enqueue({ [next] in ImageImport.develop(next) }, apply: { [weak self] result in
-            self?.update { composition in
-                guard let current = composition[layer.id], current.image === layer.image, !composition.isLocked(current) else { return }
-                composition[layer.id]?.image = result
-            }
-        })
-    }
-
-    func setRaw(_ layer: Layer, exposure: Float? = nil, temperature: Float? = nil) {
-        guard let source = layer.image.rawSource, !composition.isLocked(layer) else { return }
-        var next = source
+        if reset {
+            next.exposure = 0
+            next.temperature = nil
+        }
         if let exposure { next.exposure = min(5, max(-5, exposure)) }
         if let temperature { next.temperature = min(50000, max(2000, temperature)) }
         enqueue({ [next] in ImageImport.develop(next) }, apply: { [weak self] result in
@@ -204,7 +211,6 @@ extension EditorState {
         } else { updateActiveLayer { change(&$0.transform) } }
     }
 
-    /// Back to the layer's own size, in the middle of the canvas.
     /// The layers aligning and distributing move: a picked group's, or the
     /// active layer.
     var arrangedLayerIDs: [Layer.ID] {
@@ -396,14 +402,14 @@ extension EditorState {
     /// Lifts the selected part of the active layer onto a layer of its own,
     /// leaving a hole behind when `cut`.
     func copySelectionToNewLayer(cut: Bool) {
-        guard let selection, let layer = activeLayer else { return }
+        guard let selection, let layerID = activeLayerID, activeLayer != nil else { return }
         if cut, let blocker = paintingBlocker(byTool: false) {
             errorMessage = blocker
             return
         }
         let size = read().size
         let name = read().nextLayerName()
-        enqueue({ () -> (copy: Layer, source: Layer) in
+        enqueue(reading: { [weak self] in self?.read()[layerID] }, { layer -> (copy: Layer, source: Layer)? in
             let aligned = layer.aligned(in: size)
             var copy = Layer(name: name, image: LayerImage(Painter.extract(selection, from: aligned.image.cgImage)), canvasSize: size)
             copy.blendMode = layer.blendMode
@@ -412,11 +418,11 @@ extension EditorState {
             var source = aligned
             if cut { source.image = LayerImage(Painter.clear(selection, in: aligned.image.cgImage)) }
             return (copy, source)
-        }, apply: { [weak self] result in
+        }, apply: { [weak self] layer, result in
             guard let self else { return }
             update { composition in
-                if cut { composition[layer.id] = result.source }
-                composition.insert(result.copy, above: layer.id)
+                if cut { Self.land(result.source, from: layer, in: &composition) }
+                composition.insert(result.copy, above: layerID)
             }
             activeLayerID = result.copy.id
         })
@@ -575,8 +581,8 @@ extension EditorState {
             return
         }
         let selection = selection
-        let size = read().size
-        enqueue({ () -> Layer? in
+        let size = read().size, layerID = layer.id
+        enqueue(reading: { [weak self] in self?.read()[layerID] }, { layer -> Layer? in
             if let selection {
                 let aligned = layer.aligned(in: size)
                 let original = aligned.image.cgImage
@@ -587,21 +593,11 @@ extension EditorState {
             }
             var result = layer
             result.image = LayerImage(ImageProcessing.apply(process, to: layer.image.cgImage))
-            result.text = nil
-            result.vector = nil
             return result
-        }, apply: { [weak self] result in
-            self?.update { composition in
-                guard var current = composition[layer.id] else { return }
-                current.image = result.image
-                current.text = nil
-                current.vector = nil
-                current.smartObject = nil
-                current.transform = result.transform
-                composition[layer.id] = current
-            }
+        }, apply: { [weak self] layer, result in
+            self?.update { Self.land(result, from: layer, in: &$0) }
         }, finally: { [weak self] in
-            if self?.layerPreview?.layerID == layer.id { self?.layerPreview = nil }
+            if self?.layerPreview?.layerID == layerID { self?.layerPreview = nil }
         })
     }
 
@@ -668,11 +664,6 @@ extension EditorState {
     func moveFilters(from source: IndexSet, to destination: Int) {
         guard !isActiveLayerLocked else { return }
         updateActiveLayer { $0.filters.move(fromOffsets: source, toOffset: destination) }
-    }
-
-    /// Paints the active layer's filters into its pixels and lets them go.
-    func applyFilters(of id: Layer.ID) {
-        rasterizeLayer(id)
     }
 
     /// The active layer's Adjust filter, which the Adjustments panel's
@@ -1053,36 +1044,13 @@ extension EditorState {
 
     /// Lets go of a group, its layers and groups moving up into its parent.
     func ungroup(_ groupID: UUID) {
-        update { composition in
-            guard let group = composition.group(groupID) else { return }
-            for index in composition.layers.indices where composition.layers[index].groupID == groupID {
-                composition.layers[index].groupID = group.parentID
-            }
-            for index in composition.groups.indices where composition.groups[index].parentID == groupID {
-                composition.groups[index].parentID = group.parentID
-            }
-            composition.groups.removeAll { $0.id == groupID }
-            composition.normalizeGroups()
-        }
+        update { $0.ungroup(groupID) }
         if activeGroupID == groupID { activeGroupID = nil }
     }
 
     /// Moves a layer into a group, or out of every group with nil.
     func moveLayer(_ id: Layer.ID, toGroup groupID: UUID?) {
-        update { composition in
-            guard let index = composition.index(of: id) else { return }
-            var layer = composition.layers.remove(at: index)
-            layer.groupID = groupID
-            // On top of the group it joins, or of the whole stack.
-            if let groupID, let last = composition.layers.lastIndex(where: { other in
-                other.groupID == groupID || composition.ancestors(of: other.groupID).contains { $0.id == groupID }
-            }) {
-                composition.layers.insert(layer, at: last + 1)
-            } else {
-                composition.layers.append(layer)
-            }
-            composition.normalizeGroups()
-        }
+        update { $0.moveLayer(id, toGroup: groupID) }
     }
 
     func updateGroup(_ groupID: UUID, _ change: (inout LayerGroup) -> Void) {

@@ -44,7 +44,7 @@ struct CompositionExport: Transferable, Sendable {
             }
         }
 
-        var label: LocalizedStringKey {
+        var label: LocalizedStringResource {
             switch self {
             case .png: return "Export.PNG"
             case .jpeg: return "Export.JPEG"
@@ -97,7 +97,7 @@ struct CompositionExport: Transferable, Sendable {
         .exportingCondition { $0.format == format }
     }
 
-    private func write() throws -> URL {
+    func write() throws -> URL {
         // A per-export folder keeps concurrent shares from colliding on name.
         let folder = FileManager.default.temporaryDirectory
             .appending(path: "Share-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -174,13 +174,7 @@ struct PictureDragItem: Transferable, Sendable {
 
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(exportedContentType: .png) { item in
-            let folder = FileManager.default.temporaryDirectory
-                .appending(path: "Drag-\(UUID().uuidString)", directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let url = folder.appending(path: "\(CompositionExport.sanitizedFilename(item.name)).png")
-            try ImageCodec.encode(CompositionRenderer.render(item.composition), as: .png)
-                .write(to: url, options: .atomic)
-            return SentTransferredFile(url)
+            SentTransferredFile(try CompositionExport(composition: item.composition, name: item.name, format: .png).write())
         }
         .suggestedFileName { "\(CompositionExport.sanitizedFilename($0.name)).png" }
         DataRepresentation(exportedContentType: .png) { item in
@@ -195,13 +189,8 @@ struct LayerExport: Transferable, Sendable {
 
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(exportedContentType: .png) { export in
-            let folder = FileManager.default.temporaryDirectory
-                .appending(path: "Drag-\(UUID().uuidString)", directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let url = folder.appending(path: "\(CompositionExport.sanitizedFilename(export.layer.name)).png")
-            try ImageCodec.encode(export.layer.renderedImage, as: .png)
-                .write(to: url, options: .atomic)
-            return SentTransferredFile(url)
+            let name = CompositionExport.sanitizedFilename(export.layer.name)
+            return SentTransferredFile(try ImageFiles.write([(name: name, image: export.layer.renderedImage)])[0])
         }
         .suggestedFileName { "\(CompositionExport.sanitizedFilename($0.layer.name)).png" }
         DataRepresentation(exportedContentType: .png) { export in

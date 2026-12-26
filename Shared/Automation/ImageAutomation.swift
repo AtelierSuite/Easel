@@ -70,26 +70,18 @@ enum ImageAutomation {
     }
 
     /// The picture written as `format`; `quality` is for JPEG and HEIC.
-    static func data(for image: CGImage, as format: CompositionExport.Format, quality: Double = 0.92) throws -> Data {
+    static func data(for image: CGImage, as format: ImageFileFormat, quality: Double = 0.92) throws -> Data {
         switch format {
-        case .png, .jpeg, .heic, .tiff, .webp:
-            return try ImageCodec.encode(image, as: format.contentType, quality: quality)
-        case .assets:
-            return try Composition(image: image, name: String(localized: "Layer.DefaultName.Background")).assetArchive()
-        case .psd, .easel:
+        case .png, .jpeg, .heic:
+            return try ImageCodec.encode(image, as: format.format.contentType, quality: quality)
+        case .psd:
             return try PSDWriter.data(for: Composition(image: image, name: String(localized: "Layer.DefaultName.Background")))
-        case .psb:
-            return try PSDWriter.data(for: Composition(image: image, name: String(localized: "Layer.DefaultName.Background")), large: true)
-        case .svg:
-            return SVGWriter.data(for: Composition(image: image, name: String(localized: "Layer.DefaultName.Background")))
-        case .pdf:
-            return PDFWriter.data(for: Composition(image: image, name: String(localized: "Layer.DefaultName.Background")))
         }
     }
 
     /// `filename` with its extension changed to suit `format`.
-    static func filename(_ filename: String, as format: CompositionExport.Format) -> String {
+    static func filename(_ filename: String, as format: ImageFileFormat) -> String {
         let stem = (filename as NSString).deletingPathExtension
-        return (stem.isEmpty ? String(localized: "Intent.DefaultName") : stem) + "." + format.pathExtension
+        return (stem.isEmpty ? String(localized: "Intent.DefaultName") : stem) + "." + format.format.pathExtension
     }
 }

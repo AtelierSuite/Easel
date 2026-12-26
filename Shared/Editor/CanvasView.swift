@@ -595,7 +595,8 @@ struct CanvasView: View {
     private func canvasContextMenu() -> UIMenu {
         let hasLayer = state.activeLayer != nil
         let hasSelection = state.selection != nil
-        let canMergeDown = state.activeLayerID.flatMap { state.composition.index(of: $0) }.map { $0 > 0 } ?? false
+        let hasNoGroup = state.activeGroupID == nil
+        let canMergeDown = hasNoGroup && state.activeLayerID.flatMap { state.composition.index(of: $0) }.map { $0 > 0 } ?? false
 
         func action(
             _ key: String.LocalizationValue, symbol: String, enabled: Bool = true, handler: @escaping () -> Void
@@ -626,11 +627,11 @@ struct CanvasView: View {
         ])
         let layers = UIMenu(options: .displayInline, children: [
             action("Layers.NewLayer", symbol: "plus") { state.addEmptyLayer() },
-            action("Layers.Duplicate", symbol: "square.on.square", enabled: hasLayer) {
-                if let id = state.activeLayerID { state.duplicateLayer(id) }
+            action("Layers.Duplicate", symbol: "square.on.square", enabled: hasLayer && hasNoGroup) {
+                state.duplicateActiveLayer()
             },
             action("Layers.MergeDown", symbol: "square.3.layers.3d.down.forward", enabled: canMergeDown) {
-                if let id = state.activeLayerID { state.mergeDown(id) }
+                state.mergeActiveLayerDown()
             },
         ])
         let view = UIMenu(options: .displayInline, children: [

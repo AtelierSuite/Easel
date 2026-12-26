@@ -29,10 +29,10 @@ struct ImageAutomationTests {
     }
 
     @Test func convertedFilesReadBackInEveryFormat() throws {
-        for format in [CompositionExport.Format.png, .jpeg, .heic, .psd] {
+        for format in [ImageFileFormat.png, .jpeg, .heic, .psd] {
             let data = try ImageAutomation.data(for: photo, as: format)
             let name = ImageAutomation.filename("Holiday.png", as: format)
-            #expect(name == "Holiday." + format.pathExtension)
+            #expect(name == "Holiday." + format.format.pathExtension)
             let read = try ImageAutomation.image(from: data, filename: name)
             #expect((read.width, read.height) == (40, 20), "\(format)")
             #expect(TestImages.isRed(read, x: 5, y: 10), "\(format)")

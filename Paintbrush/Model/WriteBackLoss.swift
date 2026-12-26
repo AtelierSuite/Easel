@@ -14,6 +14,8 @@ package enum WriteBackLoss: String, Sendable, CaseIterable {
     case masks
     /// A picture larger than a canvas may be, read smaller.
     case resolution
+    /// An animation's or a document's frames or pages after the first.
+    case frames
 
     /// What is lost, as the person is told when asked to save a copy.
     package var label: String {
@@ -25,6 +27,7 @@ package enum WriteBackLoss: String, Sendable, CaseIterable {
         case .adjustments: String(localized: "WriteBackLoss.Adjustments")
         case .masks: String(localized: "WriteBackLoss.Masks")
         case .resolution: String(localized: "WriteBackLoss.Resolution")
+        case .frames: String(localized: "WriteBackLoss.Frames")
         }
     }
 }

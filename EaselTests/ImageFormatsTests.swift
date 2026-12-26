@@ -34,6 +34,20 @@ struct ImageFormatsTests {
         #expect(bottomRight.a < 15)
     }
 
+    @Test func heicSavedInPlaceKeepsItsTransparency() throws {
+        let image = Bitmap.render(size: CGSize(width: 64, height: 64)) { context in
+            context.setFillColor(RGBAColor(red: 1, green: 0, blue: 0, alpha: 1).cgColor)
+            context.fill(CGRect(x: 0, y: 0, width: 32, height: 64))
+        }
+        let original = FileWrapper(regularFileWithContents: try ImageCodec.encode(image, as: .heic))
+        let opened = EaselDocument(composition: try EaselDocument.composition(from: original, contentType: .heic))
+        let saved = try opened.written(as: .heic, existing: original)
+        let rendered = CompositionRenderer.render(try EaselDocument.composition(from: saved, contentType: .heic))
+        let left = pixel(of: rendered, x: 8, y: 32)
+        #expect(left.r > 230 && left.g < 30 && left.a > 250)
+        #expect(pixel(of: rendered, x: 56, y: 32).a < 5)
+    }
+
     @Test func webPExportAndReadPreservesPixelsOrientationAndAlpha() throws {
         let composition = sampleComposition()
         let url = temporaryFile("sample.webp")

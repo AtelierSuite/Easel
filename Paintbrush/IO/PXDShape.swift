@@ -29,7 +29,7 @@ package struct PXDShape {
               let extent = Self.unwrap(shape["geometry"])?["S"] as? [Double], extent.count == 2,
               extent.allSatisfy({ $0 > 0 && $0 <= Double(Bitmap.maximumDimension) }) else { return nil }
         let width = max(1, extent[0].rounded()), height = max(1, extent[1].rounded())
-        guard PSDReader.fitsBitmap(width: Int(width), height: Int(height)) else { return nil }
+        guard Bitmap.fits(width: Int(width), height: Int(height)) else { return nil }
         size = CGSize(width: width, height: height)
         let base = Self.body(items[0]) ?? Self.body(Self.body(items[0]["super"])?["super"])
         guard base?["compositingMode"] as? Int == 0,

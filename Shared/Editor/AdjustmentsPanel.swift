@@ -144,7 +144,7 @@ extension AdjustmentsPanel {
         state.neutralPick = { color in
             Task {
                 let balance = await Task.detached(priority: .userInitiated) {
-                    Adjustments.neutralBalance(for: color)
+                    WhiteBalance(neutralizing: color)
                 }.value
                 values.wrappedValue.balance = balance
             }
@@ -153,11 +153,9 @@ extension AdjustmentsPanel {
 }
 
 /// One-tap looks and effects painted into the active layer, each shown on a
-/// small copy of it. In the Mac's inspector a look is kept on the layer as a Look
-/// filter, to change or undo later.
+/// small copy of it.
 struct LooksPanel: View {
     @Bindable var state: EditorState
-    @Environment(\.panelPlacement) private var placement
     @State private var preset: FilterPreset?
     @State private var intensity = 1.0
     @State private var thumbnails: [FilterPreset: CGImage] = [:]
@@ -166,66 +164,43 @@ struct LooksPanel: View {
 
     private let columns = [GridItem(.adaptive(minimum: 84), spacing: 12)]
 
-    /// The look picked: the layer's own Look filter's where changes are kept
-    /// as they are made, or the one being tried out.
-    private var picked: FilterPreset? {
-        placement.keepsChangesLive ? state.lookFilter?.lookPreset : preset
-    }
-
-    private var pickedIntensity: Binding<Double> {
-        guard placement.keepsChangesLive else { return $intensity }
-        return Binding(
-            get: { state.lookFilter?.amount ?? 1 },
-            set: { state.setLookFilter(state.lookFilter?.lookPreset, intensity: $0) }
-        )
-    }
-
     var body: some View {
-        if placement.keepsChangesLive {
-            grid
-                .task(id: state.activeLayerID) { await makeThumbnails() }
-                .onDisappear { state.isDraggingFilterSlider = false }
-                .panelActions()
-        } else {
-            grid
-                .task(id: state.activeLayerID) { await makeThumbnails() }
-                .onChange(of: preset) { _, _ in refreshPreview() }
-                .onChange(of: intensity) { _, _ in refreshPreview() }
-                .onDisappear {
-                    state.isDraggingFilterSlider = false
-                    if !isApplied { state.cancelPreview() }
-                }
-                .interactiveDismissDisabled(preset != nil)
-                .panelActions(
-                    cancel: {
-                        state.cancelPreview()
-                        state.presentedPanel = nil
-                    },
-                    confirm: {
-                        if let preset {
-                            isApplied = true
-                            let intensity = intensity
-                            state.applyProcessing { preset.apply(to: $0, intensity: intensity) }
-                        }
-                        state.presentedPanel = nil
-                    },
-                    confirmIdentifier: "applyFilter"
-                )
-        }
+        grid
+            .task(id: state.activeLayerID) { await makeThumbnails() }
+            .onChange(of: preset) { _, _ in refreshPreview() }
+            .onChange(of: intensity) { _, _ in refreshPreview() }
+            .onDisappear {
+                state.isDraggingFilterSlider = false
+                if !isApplied { state.cancelPreview() }
+            }
+            .interactiveDismissDisabled(preset != nil)
+            .panelActions(
+                cancel: {
+                    state.cancelPreview()
+                    state.presentedPanel = nil
+                },
+                confirm: {
+                    if let preset {
+                        isApplied = true
+                        let intensity = intensity
+                        state.applyProcessing { preset.apply(to: $0, intensity: intensity) }
+                    }
+                    state.presentedPanel = nil
+                },
+                confirmIdentifier: "applyFilter"
+            )
     }
 
     private var grid: some View {
-        let intensity = pickedIntensity
-        return ScrollView {
+        ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                if picked != nil {
+                if preset != nil {
                     LabeledSlider(
-                        label: "Filters.Intensity", value: intensity,
-                        valueText: "\(Int((intensity.wrappedValue * 100).rounded()))%"
+                        label: "Filters.Intensity", value: $intensity, valueText: "\(Int((intensity * 100).rounded()))%"
                     )
                     .onEditingChanged { editing in
                         state.isDraggingFilterSlider = editing
-                        if !editing, !placement.keepsChangesLive { refreshPreview() }
+                        if !editing { refreshPreview() }
                     }
                     .padding(.horizontal, 4)
                     .accessibilityIdentifier("filterIntensity")
@@ -251,14 +226,10 @@ struct LooksPanel: View {
     }
 
     private func tile(_ value: FilterPreset?, label: String, image: CGImage?) -> some View {
-        let isSelected = picked == value
+        let isSelected = preset == value
         return Button {
-            if placement.keepsChangesLive {
-                state.setLookFilter(value, intensity: 1)
-            } else {
-                preset = value
-                intensity = 1
-            }
+            preset = value
+            intensity = 1
         } label: {
             VStack(spacing: 6) {
                 ZStack {

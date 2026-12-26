@@ -177,10 +177,6 @@ package struct Stroke: Equatable, Sendable {
         self.clip = clip
     }
 
-    package init(points: [StrokePoint], settings: BrushSettings, isEraser: Bool, clip: Selection? = nil) {
-        self.init(points: points, settings: settings, kind: isEraser ? .erase : .paint, clip: clip)
-    }
-
     package var isEraser: Bool { kind == .erase }
 
     /// How the finished stroke goes down: cutting away for an eraser, as the

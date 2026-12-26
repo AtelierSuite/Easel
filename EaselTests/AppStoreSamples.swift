@@ -719,7 +719,6 @@ final class AppStoreSamples: XCTestCase {
             shape(context, skirt, hex(0x2F2E3E))
             stroke(context, curve([(286, 778), (330, 792), (375, 798), (420, 792), (464, 778)]), tie, width: 5 * scale)
             shape(context, jacket, white)
-            // Cuffs, with a pink mark each, and the hands peeking out.
             // Two dark stripes over each shoulder.
             for (from, to) in [((199.0, 547.0), (225.0, 592.0)), ((218, 544), (244, 589)), ((551, 547), (525, 592)), ((532, 544), (506, 589))] {
                 stroke(context, curve([from, to]), navy, width: 5 * scale)

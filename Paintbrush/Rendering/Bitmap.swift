@@ -18,6 +18,7 @@ package enum Bitmap {
         return 67_108_864
     }
 
+    /// Whether pixels this size can be made; dividing keeps the product from overflowing.
     package static func fits(width: Int, height: Int) -> Bool {
         (1...maximumDimension).contains(width) && (1...maximumDimension).contains(height) && width <= maximumPixels / height
     }

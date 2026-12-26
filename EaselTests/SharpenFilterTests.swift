@@ -7,12 +7,6 @@ import Testing
 
 @Suite("Sharpening filters")
 struct SharpenFilterTests {
-    private func filtered(_ image: CGImage, _ kind: LayerFilter.Kind, _ change: (inout LayerFilter) -> Void = { _ in }) -> CGImage {
-        var filter = LayerFilter(kind: kind)
-        change(&filter)
-        return ImageProcessing.apply({ filter.apply(to: $0) }, to: image)
-    }
-
     /// Dark grey on the left, light grey on the right.
     private func edge() -> CGImage {
         // Large enough that sizes, given as fractions of it, are pixels.

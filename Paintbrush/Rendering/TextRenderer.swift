@@ -83,13 +83,8 @@ package enum TextRenderer {
     /// its outline and its background, with a little room so italics and
     /// descenders are not clipped.
     package static func render(_ text: TextContent) -> CGImage {
-        let size = imageSize(for: text)
+        let size = layout(for: text).size
         return Bitmap.render(size: size) { draw(text, in: $0, size: size) }
-    }
-
-    /// The size of the image `render` draws, room round the words and all.
-    package static func imageSize(for text: TextContent) -> CGSize {
-        layout(for: text).size
     }
 
     private static func layout(for text: TextContent) -> (string: NSAttributedString, size: CGSize, padding: CGFloat, outlineWidth: Double) {

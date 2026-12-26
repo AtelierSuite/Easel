@@ -115,17 +115,4 @@ extension String {
     public init(localized value: LocalizationValue, table: String? = nil, comment: StaticString? = nil) {
         self = LocalizedStrings.format(value.key, value.arguments)
     }
-
-    public init(localized value: LocalizationValue, defaultValue: LocalizationValue, table: String? = nil, comment: StaticString? = nil) {
-        let key = value.key
-        if LocalizedStrings.table[key] == nil {
-            self = LocalizedStrings.format(defaultValue.key, defaultValue.arguments)
-        } else {
-            self = LocalizedStrings.format(key, value.arguments)
-        }
-    }
-
-    public init(localized key: String, defaultValue: String, table: String? = nil, comment: StaticString? = nil) {
-        self = LocalizedStrings.table[key] ?? defaultValue
-    }
 }
