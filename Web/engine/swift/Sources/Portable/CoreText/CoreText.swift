@@ -28,14 +28,34 @@ public final class CTRun {
     let range: CFRange
     let position: CGPoint
     let glyphs: [CGGlyph]
-    let advances: [CGSize]
+    let width: Double
+    /// Each letter's own width, with what the run has over them shared
+    /// among its spaces, or among them all.
+    private(set) lazy var advances: [CGSize] = {
+        var known: [CGGlyph: Double] = [:]
+        var widths = glyphs.map { glyph in
+            if let width = known[glyph] { return width }
+            let letter = Glyphs.string(for: glyph)
+            let width = letter.allSatisfy(\.isWhitespace) ? 0 : TextSystem.layout(NSAttributedString(string: letter, attributes: attributes), width: nil).width
+            known[glyph] = width
+            return width
+        }
+        let total = widths.reduce(0, +), spaces = widths.filter { $0 == 0 }.count
+        if spaces > 0 {
+            let space = max(width - total, 0) / Double(spaces)
+            widths = widths.map { $0 == 0 ? space : $0 }
+        } else if total > 0 {
+            widths = widths.map { $0 * width / total }
+        }
+        return widths.map { CGSize(width: $0, height: 0) }
+    }()
 
-    init(attributes: [NSAttributedString.Key: Any], range: CFRange, position: CGPoint, glyphs: [CGGlyph], advances: [CGSize]) {
+    init(attributes: [NSAttributedString.Key: Any], range: CFRange, position: CGPoint, glyphs: [CGGlyph], width: Double) {
         self.attributes = attributes
         self.range = range
         self.position = position
         self.glyphs = glyphs
-        self.advances = advances
+        self.width = width
     }
 }
 
@@ -77,13 +97,11 @@ private func lines(of string: NSAttributedString, width: Double?, boxHeight: Dou
             guard NSMaxRange(range) <= whole.length else { continue }
             let attributes = string.attributes(at: piece.start, effectiveRange: nil)
             let text = whole.substring(with: range)
-            let characters = text.map(String.init)
-            let each = characters.isEmpty ? 0 : piece.width / Double(characters.count)
             runs.append(CTRun(
                 attributes: attributes, range: CFRange(location: piece.start, length: piece.length),
                 position: CGPoint(x: piece.x - line.x, y: 0),
-                glyphs: characters.map(Glyphs.glyph(for:)),
-                advances: characters.map { _ in CGSize(width: each, height: 0) }
+                glyphs: text.map { Glyphs.glyph(for: String($0)) },
+                width: piece.width
             ))
         }
         lines.append(CTLine(runs: runs, width: line.width))
