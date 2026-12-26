@@ -341,7 +341,7 @@ final class Bridge {
             var selection = selections[documentID]
             let clockwise = request["clockwise"] as? Bool
             let horizontal = request["horizontal"] as? Bool ?? true
-            let result = try edit(request) { composition in
+            let result = try edit(request, restoresSelection: true) { composition in
                 let transform = clockwise.map { composition.rotationTransform(clockwise: $0) } ?? composition.flipTransform(horizontal: horizontal)
                 if let clockwise { composition.rotate(clockwise: clockwise) } else { composition.flip(horizontal: horizontal) }
                 selection = selection.map { $0.applying(transform, canvasSize: composition.size) }
@@ -563,7 +563,7 @@ final class Bridge {
 
     /// Changes a document as one step that Undo takes back.
     private func edit(
-        _ request: [String: Any], undoable: Bool = true, _ change: (inout Composition) throws -> Void
+        _ request: [String: Any], undoable: Bool = true, restoresSelection: Bool = false, _ change: (inout Composition) throws -> Void
     ) throws -> [String: Any] {
         let documentID = try id(request)
         guard var composition = documents[documentID] else { throw Failure(message: "No such document") }
@@ -630,7 +630,8 @@ final class Bridge {
                 }
             default: "History.EditLayers"
             }
-            histories[documentID, default: History()].record(before, label: label)
+            histories[documentID, default: History()].record(before, label: label, restoresSelection: restoresSelection,
+                                                             selection: restoresSelection ? selections[documentID] : nil)
         }
         return describe(documentID)
     }
