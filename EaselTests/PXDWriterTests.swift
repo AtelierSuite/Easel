@@ -772,4 +772,84 @@ struct PXDWriterTests {
             _ = try PXDWriter.fileWrapper(for: renamed, original: failingInfo)
         }
     }
+
+    @Test func layersChangingTypeSaveAcrossConsecutiveSaves() throws {
+        func rectangle(_ color: RGBAColor) -> VectorPath {
+            VectorPath(nodes: [
+                VectorNode(point: .zero),
+                VectorNode(point: CGPoint(x: 4, y: 0)),
+                VectorNode(point: CGPoint(x: 4, y: 4)),
+                VectorNode(point: CGPoint(x: 0, y: 4)),
+            ], isClosed: true, fill: color, strokeWidth: 0)
+        }
+
+        for zipped in [false, true] {
+            let source = try document(zipped: zipped)
+
+            var painted = try PXDReader.composition(from: source)
+            var box = Layer.vector([rectangle(RGBAColor(red: 0, green: 1, blue: 0))], name: "Box")
+            box.transform.position = CGPoint(x: 2, y: 2)
+            painted.layers.append(box)
+            let shapeSaved = try PXDWriter.fileWrapper(for: painted, original: source)
+            let boxIndex = try #require(painted.layers.firstIndex { $0.id == box.id })
+            painted.layers[boxIndex].vector = nil
+            painted.layers[boxIndex].image = LayerImage(TestImages.solid(RGBAColor(red: 0, green: 0, blue: 1), width: 4, height: 4))
+            let paintedSaved = try PXDWriter.fileWrapper(for: painted, original: shapeSaved)
+            let reopenedPainted = try PXDReader.composition(from: paintedSaved)
+            let paintedLayer = try layer(reopenedPainted, "Box")
+            #expect(paintedLayer.vector == nil)
+            #expect(TestImages.isBlue(CompositionRenderer.render(reopenedPainted), x: 2, y: 2))
+
+            var styled = try PXDReader.composition(from: source)
+            styled.layers.append(box)
+            let styledFirst = try PXDWriter.fileWrapper(for: styled, original: source)
+            let styledIndex = try #require(styled.layers.firstIndex { $0.id == box.id })
+            styled.layers[styledIndex].filters = [LayerFilter(kind: .invert)]
+            let filteredSaved = try PXDWriter.fileWrapper(for: styled, original: styledFirst)
+            let reopenedFiltered = try PXDReader.composition(from: filteredSaved)
+            #expect(try layer(reopenedFiltered, "Box").vector == nil)
+            let filteredPixel = TestImages.pixel(CompositionRenderer.render(reopenedFiltered), x: 2, y: 2)
+            #expect(filteredPixel.red > 200 && filteredPixel.blue > 200 && filteredPixel.green < 80)
+
+            styled.layers[styledIndex].filters = []
+            var outline = LayerEffect(kind: .stroke)
+            outline.color = RGBAColor(red: 0, green: 0, blue: 1)
+            outline.position = .inside
+            styled.layers[styledIndex].effects = [outline]
+            let outlinedSaved = try PXDWriter.fileWrapper(for: styled, original: styledFirst)
+            let reopenedOutlined = try PXDReader.composition(from: outlinedSaved)
+            #expect(try layer(reopenedOutlined, "Box").vector == nil)
+            #expect(TestImages.isBlue(CompositionRenderer.render(reopenedOutlined), x: 0, y: 0))
+
+            styled.layers[styledIndex].effects = []
+            let backToShape = try PXDWriter.fileWrapper(for: styled, original: outlinedSaved)
+            #expect(try rows(backToShape).first { $0.identifier == box.id.uuidString }?.type == PXDFormat.shapeLayer)
+            let reopenedShape = try PXDReader.composition(from: backToShape)
+            #expect(try layer(reopenedShape, "Box").vector != nil)
+
+            var adjusted = try PXDReader.composition(from: source)
+            var adjustment = adjusted.adjustmentLayer(.saturation)
+            adjustment.adjustment?.amount = -0.5
+            adjusted.layers.append(adjustment)
+            let adjFirst = try PXDWriter.fileWrapper(for: adjusted, original: source)
+            let adjIndex = try #require(adjusted.layers.firstIndex { $0.id == adjustment.id })
+            adjusted.layers[adjIndex].adjustment = LayerFilter(kind: .gradientMap)
+            let adjPixelSaved = try PXDWriter.fileWrapper(for: adjusted, original: adjFirst)
+            #expect(try rows(adjPixelSaved).first { $0.identifier == adjustment.id.uuidString }?.type == PXDFormat.pixelLayer)
+            let reopenedAdjPixel = try PXDReader.composition(from: adjPixelSaved)
+            #expect(try !layer(reopenedAdjPixel, adjustment.name).isAdjustment)
+            let expectedPixel = TestImages.pixel(CompositionRenderer.render(adjusted), x: 2, y: 2)
+            let actualPixel = TestImages.pixel(CompositionRenderer.render(reopenedAdjPixel), x: 2, y: 2)
+            #expect(abs(expectedPixel.red - actualPixel.red) < 5 && abs(expectedPixel.green - actualPixel.green) < 5 && abs(expectedPixel.blue - actualPixel.blue) < 5)
+
+            var bright = LayerFilter(kind: .brightness)
+            bright.amount = 0.25
+            adjusted.layers[adjIndex].adjustment = bright
+            let adjBackSaved = try PXDWriter.fileWrapper(for: adjusted, original: adjPixelSaved)
+            #expect(try rows(adjBackSaved).first { $0.identifier == adjustment.id.uuidString }?.type == PXDFormat.adjustmentsLayer)
+            let reopenedAdj = try PXDReader.composition(from: adjBackSaved)
+            #expect(reopenedAdj.layers.first { $0.isAdjustment }?.adjustment?.kind == .brightness)
+            #expect(reopenedAdj.layers.first { $0.isAdjustment }?.adjustment?.amount == 0.25)
+        }
+    }
 }

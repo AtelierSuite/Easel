@@ -368,6 +368,10 @@ private struct Patch {
         for identifier in structure.warps.keys.sorted() where !usedIdentifiers.contains(identifier) && !isInsideWarp(identifier) {
             if let row = structure.row(identifier) { try delete(row) }
         }
+        // Layers whose type changed are replaced under the same identifier.
+        for plan in planned where plan.row == nil {
+            if let existing = structure.row(plan.identifier) { try delete(existing) }
+        }
 
         // New groups and layers, then each one's settings.
         for group in shownGroups {
@@ -416,8 +420,10 @@ private struct Patch {
             identifier = source.identifier
         }
         claimed.insert(identifier)
-        let row = structure.row(identifier).flatMap {
-            $0.type == (isShape ? PXDFormat.shapeLayer : PXDFormat.pixelLayer) || structure.texts[identifier] != nil ? $0 : nil
+        let row = structure.row(identifier).flatMap { existing in
+            if isShape { return existing.type == PXDFormat.shapeLayer ? existing : nil }
+            if let text = structure.texts[identifier] { return text.supports(layer) ? existing : nil }
+            return existing.type == PXDFormat.pixelLayer ? existing : nil
         }
         let source = row != nil ? layer.pixelmator : nil
 
@@ -690,12 +696,12 @@ private struct Patch {
         // Pixels: a painted layer's buffer saved again as it was; anything
         // else as a PNG picture.
         let image = plan.image.cgImage
-        if let original = structure.texts[plan.identifier], let text = layer.text {
+        if !isNew, let original = structure.texts[plan.identifier], let text = layer.text {
             if let bytes = try original.updated(text, info: info) {
                 try set(PXDText.key, bytes, rowID: rowID, old: info[PXDText.key])
             }
         } else if plan.isShape, let path = layer.vector?.paths.first {
-            let original = structure.shapes[plan.identifier]
+            let original = isNew ? nil : structure.shapes[plan.identifier]
             let values = try PXDShape.encode(path, size: plan.image.size, original: original, info: info)
             for (key, data) in values { try set(key, data, rowID: rowID, old: info[key]) }
         } else if plan.imageChanged {
@@ -715,8 +721,8 @@ private struct Patch {
         let imageSize = CGSize(width: image.width, height: image.height)
         var size = CGPoint(x: imageSize.width / backing, y: imageSize.height / backing)
         var scale = CGPoint(x: plan.transform.scaleX, y: plan.transform.scaleY)
-        let sameText = structure.texts[plan.identifier].map { $0.content == layer.text } ?? false
-        if (!plan.imageChanged || sameText || (plan.isShape && plan.image.size == structure.shapes[plan.identifier]?.size)),
+        let sameText = !isNew && (structure.texts[plan.identifier].map { $0.content == layer.text } ?? false)
+        if !isNew, (!plan.imageChanged || sameText || (plan.isShape && plan.image.size == structure.shapes[plan.identifier]?.size)),
            let kept = info.size, kept.x > 0, kept.y > 0 {
             size = kept
             scale = CGPoint(
