@@ -8,7 +8,7 @@ extension LayerFilter {
     package func applyRender(to input: CIImage) -> CIImage {
         let extent = input.extent
         let unit = max(extent.width, extent.height) / 1000
-        let seed = id.uuidString.utf8.reduce(UInt64(1469598103934665603)) { ($0 ^ UInt64($1)) &* 1099511628211 }
+        let seed = noiseSeed
         let foreground = color ?? .black, background = backgroundColor ?? .white
         func rgb(_ colour: RGBAColor) -> SIMD3<Double> { SIMD3(colour.red, colour.green, colour.blue) * 255 }
         switch kind {

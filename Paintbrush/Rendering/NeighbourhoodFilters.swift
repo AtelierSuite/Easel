@@ -24,7 +24,7 @@ extension LayerFilter {
         case .sharpenEdges:
             // Sharpened only where that changes a channel by more than ten.
             let shades = input.applyingFilter("CILinearToSRGBToneCurve")
-            let sharp = Self.pixels(of: convolve(shades, [0, -1, 0, -1, 8, -1, 0, -1, 0], divisor: 4)
+            let sharp = PixelFilters.pixels(of: convolve(shades, [0, -1, 0, -1, 8, -1, 0, -1, 0], divisor: 4)
                 .applyingFilter("CISRGBToneCurveToLinear"))
             return PixelFilters.process(input) { pixels in
                 guard let sharp, sharp.bytes.count == pixels.bytes.count else { return }
@@ -77,7 +77,7 @@ extension LayerFilter {
             return PixelFilters.process(input) { Self.extreme(&$0, radius: radius, minimum: isMinimum) }
         case .addNoise:
             let amount = value(0) / 100, isGaussian = value(1) >= 0.5, isMono = value(2) >= 0.5
-            let seed = id.uuidString.utf8.reduce(UInt64(1469598103934665603)) { ($0 ^ UInt64($1)) &* 1099511628211 }
+            let seed = noiseSeed
             return PixelFilters.process(input) { Self.addNoise(&$0, amount: amount, gaussian: isGaussian, mono: isMono, seed: seed) }
         case .reduceNoise:
             let strength = value(0) / 10, preserve = value(1) / 100, colour = value(2) / 100, sharpen = value(3) / 100
@@ -161,12 +161,6 @@ extension LayerFilter {
         return (filter.outputImage ?? input).cropped(to: input.extent)
     }
 
-    private static func pixels(of image: CIImage) -> PixelFilters.Pixels? {
-        var result: PixelFilters.Pixels?
-        _ = PixelFilters.process(image) { result = $0 }
-        return result
-    }
-
     /// The mean of a square `2 × radius + 1` across round each pixel, on
     /// premultiplied colour so transparent pixels add nothing; edges carry on.
     package static func boxBlur(_ pixels: inout PixelFilters.Pixels, radius: Int) {
@@ -179,7 +173,9 @@ extension LayerFilter {
         store(planes, in: &pixels)
     }
 
-    private static func boxPass(_ plane: [Double], width: Int, height: Int, radius: Int, across: Bool) -> [Double] {
+    /// Each value the average of those `radius` either side along a row or
+    /// a column, edges carried on.
+    static func boxPass(_ plane: [Double], width: Int, height: Int, radius: Int, across: Bool) -> [Double] {
         var out = [Double](repeating: 0, count: plane.count)
         let lines = across ? height : width, length = across ? width : height
         let window = Double(2 * radius + 1)
@@ -383,22 +379,14 @@ extension LayerFilter {
     /// Grain on every channel, or the same on all three, the same for the
     /// same filter every time.
     package static func addNoise(_ pixels: inout PixelFilters.Pixels, amount: Double, gaussian: Bool, mono: Bool, seed: UInt64) {
-        var state = seed
-        func next() -> Double {
-            // SplitMix64.
-            state &+= 0x9E37_79B9_7F4A_7C15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-            return Double((z ^ (z >> 31)) >> 11) / Double(1 << 53)
-        }
+        var random = StylizeRandom(seed: seed)
         func sample() -> Double {
             if gaussian {
                 // Photoshop's spread, as measured: 0.88 of the amount.
-                let u = max(next(), 1e-12), v = next()
+                let u = max(random.next(), 1e-12), v = random.next()
                 return sqrt(-2 * log(u)) * cos(2 * .pi * v) * amount * 255 * 0.88
             }
-            return (next() * 2 - 1) * amount * 255
+            return (random.next() * 2 - 1) * amount * 255
         }
         for index in stride(from: 0, to: pixels.bytes.count, by: 4) {
             if index & 0x3FFF == 0, FilterCancellation.isCancelled { return }

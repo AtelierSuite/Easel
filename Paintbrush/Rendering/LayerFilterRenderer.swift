@@ -139,15 +139,10 @@ extension LayerFilter {
             filter.alphaCoefficients = CIVector(x: 0, y: 1, z: 0, w: 0)
             output = filter.outputImage?.applyingFilter("CISRGBToneCurveToLinear").premultiplyingAlpha() ?? input
         case .gradientMap:
-            let space = CGColorSpace(name: CGColorSpace.extendedSRGB)!
-            func ciColor(_ color: RGBAColor) -> CIColor {
-                CIColor(red: color.red, green: color.green, blue: color.blue, alpha: 1, colorSpace: space)
-                    ?? CIColor(red: color.red, green: color.green, blue: color.blue)
-            }
             let map = CIFilter.falseColor()
             map.inputImage = input
-            map.color0 = ciColor(shadowColor ?? Self.defaultShadowColor)
-            map.color1 = ciColor(highlightColor ?? Self.defaultHighlightColor)
+            map.color0 = LayerEffectRenderer.ciColor(shadowColor ?? Self.defaultShadowColor)
+            map.color1 = LayerEffectRenderer.ciColor(highlightColor ?? Self.defaultHighlightColor)
             // False colour fills transparent pixels too; the layer's own
             // shape is kept by masking the result with its alpha.
             guard let mapped = map.outputImage else { output = input; break }

@@ -142,29 +142,23 @@ package enum LayerEffectRenderer {
         }
         // Each part is worked out once; the composite is put together from
         // them rather than running the effects over again.
-        let parts = (behind: behindImage.map(make), content: make(content), front: frontImage.map(make))
-        guard fill < 1 else {
-            let size = CGSize(width: parts.content.width, height: parts.content.height)
-            let composite = parts.behind == nil && parts.front == nil ? parts.content : Bitmap.render(size: size) { context in
-                for part in [parts.behind, parts.content, parts.front].compactMap(\.self) {
-                    Bitmap.draw(part, in: CGRect(origin: .zero, size: size), context: context)
-                }
+        let behindPart = behindImage.map(make), frontPart = frontImage.map(make)
+        var contentPart = make(content)
+        if fill < 1 {
+            // The same painted over the shape in black and in white tells how
+            // much of the layer's own pixels each of those leaves showing,
+            // which is what the fill fades.
+            let black = make(inside.reduce(recolored(image, white: false)) { $1($0) })
+            let white = make(inside.reduce(recolored(image, white: true)) { $1($0) })
+            contentPart = fillFaded(contentPart, black: black, white: white, fill: fill)
+        }
+        let size = CGSize(width: contentPart.width, height: contentPart.height)
+        let composite = behindPart == nil && frontPart == nil ? contentPart : Bitmap.render(size: size) { context in
+            for part in [behindPart, contentPart, frontPart].compactMap(\.self) {
+                Bitmap.draw(part, in: CGRect(origin: .zero, size: size), context: context)
             }
-            return StyledLayer(
-                behind: parts.behind, content: parts.content, front: parts.front, composite: composite, padding: padding
-            )
         }
-        // The same painted over the shape in black and in white tells how
-        // much of the layer's own pixels each of those leaves showing,
-        // which is what the fill fades.
-        let black = make(inside.reduce(recolored(image, white: false)) { $1($0) })
-        let white = make(inside.reduce(recolored(image, white: true)) { $1($0) })
-        let filled = fillFaded(parts.content, black: black, white: white, fill: fill)
-        let together = Bitmap.render(size: CGSize(width: filled.width, height: filled.height)) { context in
-            let rect = CGRect(x: 0, y: 0, width: filled.width, height: filled.height)
-            for part in [parts.behind, filled, parts.front].compactMap({ $0 }) { Bitmap.draw(part, in: rect, context: context) }
-        }
-        return StyledLayer(behind: parts.behind, content: filled, front: parts.front, composite: together, padding: padding)
+        return StyledLayer(behind: behindPart, content: contentPart, front: frontPart, composite: composite, padding: padding)
     }
 
     /// The layer's pixels faded, for a fill with no effects to keep whole.

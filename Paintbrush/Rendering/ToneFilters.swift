@@ -197,25 +197,4 @@ extension LayerFilter {
         }
         return result
     }
-
-    /// Each value the average of those `radius` either side along a row or
-    /// a column, edges carried on.
-    private static func boxPass(_ plane: [Double], width: Int, height: Int, radius: Int, across: Bool) -> [Double] {
-        var out = plane
-        let lines = across ? height : width, length = across ? width : height
-        let window = Double(radius * 2 + 1)
-        for line in 0..<lines {
-            func at(_ i: Int) -> Double {
-                let i = min(max(i, 0), length - 1)
-                return across ? plane[line * width + i] : plane[i * width + line]
-            }
-            var sum = 0.0
-            for i in -radius...radius { sum += at(i) }
-            for i in 0..<length {
-                if across { out[line * width + i] = sum / window } else { out[i * width + line] = sum / window }
-                sum += at(i + radius + 1) - at(i - radius)
-            }
-        }
-        return out
-    }
 }
