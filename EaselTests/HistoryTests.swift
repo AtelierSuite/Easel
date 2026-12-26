@@ -343,3 +343,22 @@ struct HostEchoTests {
         #expect(state.composition.layers[0].name == "Reverted")
     }
 }
+
+@Suite("Group mask history")
+struct GroupMaskHistoryTests {
+    @Test func maskStrokesAreStepsOfTheirOwn() {
+        var before = Composition.blank(size: CGSize(width: 8, height: 8))
+        before.groups = [LayerGroup(name: "Folder")]
+        before.layers[0].groupID = before.groups[0].id
+        func scope(_ change: (inout LayerGroup) -> Void) -> EditScope {
+            var after = before
+            change(&after.groups[0])
+            return EditScope(from: before, to: after)
+        }
+        #expect(!scope { $0.mask = .revealingAll(canvasSize: CGSize(width: 8, height: 8)) }.coalesces)
+        #expect(!scope { $0.blendMode = .multiply }.coalesces)
+        #expect(!scope { $0.isLocked = true }.coalesces)
+        #expect(scope { $0.name = "Renamed" }.coalesces)
+        #expect(scope { $0.opacity = 0.5 }.coalesces)
+    }
+}
