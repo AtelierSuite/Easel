@@ -41,6 +41,48 @@ struct EditorStateTests {
         #expect(abs(point.y - (8 + (300 - 8 - 124) / 2)) < 0.001)
     }
 
+    @Test func aCutKeepsTheStrokeQueuedBeforeIt() async throws {
+        var composition = Composition.blank(size: CGSize(width: 40, height: 20))
+        composition.layers[0].image = LayerImage(TestImages.solid(.white, width: 40, height: 20))
+        let host = Host(composition)
+        let layerID = composition.layers[0].id
+        host.state.editPixels(of: layerID) { _, size in
+            Bitmap.solid(size: size, color: RGBAColor(red: 1, green: 0, blue: 0))
+        }
+        host.state.selection = Selection(shape: .rectangle(CGRect(x: 0, y: 0, width: 10, height: 20)))
+        host.state.copySelectionToNewLayer(cut: true)
+        for _ in 0..<200 where host.state.isBusy { try await Task.sleep(for: .milliseconds(20)) }
+        let source = try #require(host.published[layerID]).image.cgImage
+        #expect(TestImages.isClear(source, x: 5, y: 10))
+        #expect(TestImages.isRed(source, x: 30, y: 10))
+        #expect(TestImages.isRed(host.published.layers[1].image.cgImage, x: 5, y: 10))
+    }
+
+    @Test func anEditMadeDuringAPerspectiveCropIsKept() async throws {
+        let host = Host(.blank(size: CGSize(width: 40, height: 20), fill: .white))
+        host.state.applyPerspectiveCrop([CGPoint(x: 0, y: 0), CGPoint(x: 20, y: 0), CGPoint(x: 20, y: 20), CGPoint(x: 0, y: 20)])
+        await Task.yield()
+        host.state.addEmptyLayer()
+        for _ in 0..<200 where host.state.isBusy { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(host.published.layers.count == 2)
+        #expect(host.published.size == CGSize(width: 20, height: 20))
+    }
+
+    @Test func pickingANeutralGreyDoesNothingElse() {
+        let host = Host(.blank(size: CGSize(width: 40, height: 20), fill: .white))
+        var picked: RGBAColor?
+        host.state.tool = .text
+        host.state.isPickingNeutral = true
+        host.state.neutralPick = { picked = $0 }
+        host.state.toolBegan(at: CGPoint(x: 5, y: 5), pressure: 1)
+        host.state.toolEnded(isTap: true, at: CGPoint(x: 5, y: 5))
+        #expect(picked != nil)
+        #expect(host.published.layers.count == 1)
+        host.state.toolBegan(at: CGPoint(x: 5, y: 5), pressure: 1)
+        host.state.toolEnded(isTap: true, at: CGPoint(x: 5, y: 5))
+        #expect(host.published.layers.count == 2)
+    }
+
     @Test func picturesStackOnADrawnCanvas() {
         var composition = Composition.blank(size: CGSize(width: 100, height: 100))
         composition.layers[0].image = LayerImage(TestImages.solid(.white, width: 100, height: 100))

@@ -32,6 +32,14 @@ struct MacDocumentTests {
         #expect(reopened.composition.layers[1].opacity == 0.75)
     }
 
+    @Test func exportsAreNamedWithoutTheExtension() {
+        let document = ImageDocument()
+        document.fileURL = URL(filePath: "/tmp/Photo.png")
+        #expect(document.withoutExtension("Photo.png") == "Photo")
+        #expect(document.withoutExtension("Photo") == "Photo")
+        #expect(document.exportName == "Photo")
+    }
+
     @Test func readsAndWritesPhotoshopDocuments() throws {
         let document = ImageDocument()
         document.composition = sampleComposition()
