@@ -309,6 +309,8 @@ final class EditorState {
     /// The vector layer as it was when the drag began, to go back to if
     /// the drag is called off.
     @ObservationIgnored var vectorDragOrigin: Layer?
+    /// What a touch with the Pen changed, to go back to in the same way.
+    @ObservationIgnored var penOrigin: PenOrigin?
     var draftSelection: Selection?
     /// The mode a held Shift or Option key picks for the selection being
     /// made, over `selectionMode`.
@@ -707,6 +709,7 @@ final class EditorState {
         shapeBuilder = nil
         vectorDrag = nil
         vectorDragOrigin = nil
+        penOrigin = nil
     }
 
     // MARK: - Filtered layers
@@ -1416,7 +1419,7 @@ final class EditorState {
             }
         case .pen:
             vectorDrag = nil
-            vectorDragOrigin = nil
+            penOrigin = nil
         case .nodes:
             guard shapeBuilder == nil else { return }
             nodesEnded(isTap: isTap, at: point)
@@ -1506,6 +1509,8 @@ final class EditorState {
         if vectorDrag != nil, let origin = vectorDragOrigin, restores {
             update { $0[origin.id] = origin }
         }
+        if let penOrigin, restores { restorePen(penOrigin) }
+        penOrigin = nil
         vectorDrag = nil
         vectorDragOrigin = nil
     }
