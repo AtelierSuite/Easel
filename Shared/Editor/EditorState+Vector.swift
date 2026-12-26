@@ -375,6 +375,13 @@ extension EditorState {
         }
     }
 
+    func toggleVectorStroke() {
+        updateVectorStyle { path in
+            path.stroke = path.stroke == nil ? color : nil
+            if path.stroke != nil, path.strokeWidth <= 0 { path.strokeWidth = shapeLineWidth }
+        }
+    }
+
     /// The path whose colours the bar shows.
     var styledVectorPath: VectorPath? {
         if let path = selectedVectorPath, selectedNode?.layerID == activeLayerID { return path }

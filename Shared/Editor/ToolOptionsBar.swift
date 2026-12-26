@@ -684,7 +684,7 @@ struct ToolOptionsBar: View {
                 GlassIconButton(
                     symbol: "scribble", label: "Options.Stroke", isOn: path.stroke != nil
                 ) {
-                    state.updateVectorStyle { $0.stroke = $0.stroke == nil ? state.color : nil }
+                    state.toggleVectorStroke()
                 }
                 .accessibilityIdentifier("vectorStroke")
                 if let stroke = path.stroke {
@@ -818,7 +818,7 @@ struct ToolOptionsBar: View {
 enum BrushSizeScale {
     static func position(for size: Double) -> Double {
         let range = BrushSettings.sizeRange
-        return sqrt((size - range.lowerBound) / (range.upperBound - range.lowerBound))
+        return sqrt(max(size - range.lowerBound, 0) / (range.upperBound - range.lowerBound))
     }
 
     static func size(at position: Double) -> Double {
