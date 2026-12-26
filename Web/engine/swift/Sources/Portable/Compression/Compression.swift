@@ -71,18 +71,18 @@ public func compression_decode_buffer(
             let magic = (0..<4).map { src[read + $0] }
             if magic == [0x62, 0x76, 0x34, 0x24] { break }
             guard read + 12 <= srcSize else { return 0 }
-            let raw = Int(le32(src + read + 4)), size = Int(le32(src + read + 8))
+            let raw = Int(clamping: le32(src + read + 4)), size = Int(clamping: le32(src + read + 8))
             if magic == [0x62, 0x76, 0x34, 0x31] {
-                guard read + 12 + size <= srcSize else { return 0 }
-                let n = LZ4.decode(src + read + 12, size, dst + written, min(raw, dstSize - written))
+                guard size <= srcSize - read - 12 else { return 0 }
+                let n = LZ4.decode(src + read + 12, size, dst + written, min(raw, dstSize - written), history: written)
                 written += n
                 read += 12 + size
             } else if magic == [0x62, 0x76, 0x34, 0x2D] {
-                let count = Int(le32(src + read + 4))
-                let n = min(count, dstSize - written, srcSize - read - 8)
+                let n = min(raw, dstSize - written, srcSize - read - 8)
                 (dst + written).update(from: src + read + 8, count: n)
                 written += n
-                read += 8 + count
+                guard n == raw else { return written }
+                read += 8 + raw
             } else {
                 return LZ4.decode(src, srcSize, dst, dstSize)
             }
@@ -100,7 +100,10 @@ private func le32(_ value: Int) -> [UInt8] { (0..<4).map { UInt8(truncatingIfNee
 private func le32(_ p: UnsafePointer<UInt8>) -> UInt32 { UInt32(p[0]) | UInt32(p[1]) << 8 | UInt32(p[2]) << 16 | UInt32(p[3]) << 24 }
 
 enum LZ4 {
-    static func decode(_ src: UnsafePointer<UInt8>, _ srcSize: Int, _ dst: UnsafeMutablePointer<UInt8>, _ dstSize: Int) -> Int {
+    /// Blocks after the first copy from the `history` bytes written before `dst`.
+    static func decode(
+        _ src: UnsafePointer<UInt8>, _ srcSize: Int, _ dst: UnsafeMutablePointer<UInt8>, _ dstSize: Int, history: Int = 0
+    ) -> Int {
         var s = 0, d = 0
         while s < srcSize {
             let token = Int(src[s]); s += 1
@@ -118,7 +121,7 @@ enum LZ4 {
             if token & 15 == 15 {
                 while s < srcSize { let b = Int(src[s]); s += 1; match += b; if b != 255 { break } }
             }
-            guard offset > 0, offset <= d else { return d }
+            guard offset > 0, offset <= d + history else { return d }
             for _ in 0..<match {
                 guard d < dstSize else { return d }
                 dst[d] = dst[d - offset]; d += 1
