@@ -83,7 +83,7 @@ package enum PSDFilterEffects {
     }
 
     /// Grey pixels as a mask: white, as opaque as the grey is light.
-    private static func maskImage(_ grey: [UInt8], width: Int, height: Int) -> CGImage? {
+    static func maskImage(_ grey: [UInt8], width: Int, height: Int) -> CGImage? {
         var rgba = [UInt8](repeating: 0, count: width * height * 4)
         for (index, value) in grey.enumerated() {
             rgba[index * 4] = value
@@ -95,12 +95,12 @@ package enum PSDFilterEffects {
     }
 
     /// `mask`, which lies on the canvas, drawn where `layer`'s pixels are.
-    /// Off it the filters show, as Photoshop has them by default.
-    package static func inLayerSpace(_ mask: Mask, of layer: Layer) -> LayerMask {
+    /// Off it is `outside`: filters show there, as Photoshop has them by default.
+    package static func inLayerSpace(_ mask: Mask, of layer: Layer, outside: Int = 255) -> LayerMask {
         let size = layer.image.size
         let transform = layer.affineTransform.inverted()
         return LayerMask(image: LayerImage(Bitmap.render(size: size) { context in
-            context.setFillColor(RGBAColor.white.cgColor)
+            context.setFillColor(RGBAColor.white.withAlpha(Double(outside) / 255).cgColor)
             context.fill(CGRect(origin: .zero, size: size))
             context.concatenate(transform)
             context.clear(mask.rect)
@@ -125,14 +125,7 @@ package enum PSDFilterEffects {
         guard width > 0, height > 0,
               let pixels = Bitmap.pixels(of: CompositionRenderer.render(layers: [unfiltered], size: canvasSize)) else { return nil }
         let count = width * height
-        var planes = [[UInt8]](repeating: [UInt8](repeating: 0, count: count), count: 4)
-        for index in 0..<count {
-            let color = pixels.color(x: index % width, y: index / width)
-            planes[0][index] = UInt8(min(max(color.red.rounded(), 0), 255))
-            planes[1][index] = UInt8(min(max(color.green.rounded(), 0), 255))
-            planes[2][index] = UInt8(min(max(color.blue.rounded(), 0), 255))
-            planes[3][index] = UInt8(min(max(color.alpha.rounded(), 0), 255))
-        }
+        let planes = PSDWriter.planes(pixels, rect: CGRect(x: 0, y: 0, width: width, height: height))
         // The filter mask on the canvas, white where there is none.
         var mask = [UInt8](repeating: 255, count: count)
         if let filterMask = layer.filterMask {

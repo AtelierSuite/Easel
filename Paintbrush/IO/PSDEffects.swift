@@ -150,24 +150,8 @@ package enum PSDEffects {
         case .colorOverlay:
             items += [("Md  ", blend("Nrml")), ("Clr ", .rgb(effect.color)), ("Opct", opacity)]
         case .gradientOverlay:
-            func stop(_ color: RGBAColor, at location: Int32) -> PSDDescriptor.Value {
-                .descriptor(PSDDescriptor(classID: "Clrt", items: [
-                    ("Clr ", .rgb(color)), ("Type", .enumerated(type: "Clry", value: "UsrS")),
-                    ("Lctn", .integer(location)), ("Mdpn", .integer(50)),
-                ]))
-            }
-            func transparency(at location: Int32) -> PSDDescriptor.Value {
-                .descriptor(PSDDescriptor(classID: "TrnS", items: [
-                    ("Opct", .unit("#Prc", 100)), ("Lctn", .integer(location)), ("Mdpn", .integer(50)),
-                ]))
-            }
-            let gradient = PSDDescriptor(classID: "Grdn", name: "Gradient", items: [
-                ("Nm  ", .text("Easel")), ("GrdF", .enumerated(type: "GrdF", value: "CstS")), ("Intr", .double(4096)),
-                ("Clrs", .list([stop(effect.color, at: 0), stop(effect.secondColor, at: 4096)])),
-                ("Trns", .list([transparency(at: 0), transparency(at: 4096)])),
-            ])
             items += [
-                ("Md  ", blend("Nrml")), ("Opct", opacity), ("Grad", .descriptor(gradient)),
+                ("Md  ", blend("Nrml")), ("Opct", opacity), ("Grad", .descriptor(.gradient(from: effect.color, to: effect.secondColor))),
                 ("Angl", .unit("#Ang", effect.angle)), ("Type", .enumerated(type: "GrdT", value: "Lnr ")),
                 ("Rvrs", .bool(false)), ("Dthr", .bool(false)), ("Algn", .bool(true)), ("Scl ", .unit("#Prc", 100)),
                 ("Ofst", .descriptor(PSDDescriptor(classID: "Pnt ", items: [("Hrzn", .unit("#Prc", 0)), ("Vrtc", .unit("#Prc", 0))]))),

@@ -770,25 +770,9 @@ package enum PSDSmartFilters {
                 ("ShdL", levels([0, 0, 0])), ("MdtL", levels(balance)), ("HghL", levels([0, 0, 0])), ("PrsL", .bool(false)),
             ])
         case .gradientMap:
-            func stop(_ color: RGBAColor, at location: Int32) -> PSDDescriptor.Value {
-                .descriptor(PSDDescriptor(classID: "Clrt", items: [
-                    ("Clr ", .rgb(color)), ("Type", .enumerated(type: "Clry", value: "UsrS")),
-                    ("Lctn", .integer(location)), ("Mdpn", .integer(50)),
-                ]))
-            }
-            func transparency(at location: Int32) -> PSDDescriptor.Value {
-                .descriptor(PSDDescriptor(classID: "TrnS", items: [
-                    ("Opct", .unit("#Prc", 100)), ("Lctn", .integer(location)), ("Mdpn", .integer(50)),
-                ]))
-            }
-            let gradient = PSDDescriptor(classID: "Grdn", name: "Gradient", items: [
-                ("Nm  ", .text("Easel")), ("GrdF", .enumerated(type: "GrdF", value: "CstS")), ("Intr", .double(4096)),
-                ("Clrs", .list([
-                    stop(filter.shadowColor ?? LayerFilter.defaultShadowColor, at: 0),
-                    stop(filter.highlightColor ?? LayerFilter.defaultHighlightColor, at: 4096),
-                ])),
-                ("Trns", .list([transparency(at: 0), transparency(at: 4096)])),
-            ])
+            let gradient = PSDDescriptor.gradient(
+                from: filter.shadowColor ?? LayerFilter.defaultShadowColor, to: filter.highlightColor ?? LayerFilter.defaultHighlightColor
+            )
             return entry("Gradient Map...", "GrMp", [("Grad", .descriptor(gradient)), ("Dthr", .bool(false)), ("Rvrs", .bool(false))])
         case .curves:
             var adjustments: [PSDDescriptor.Value] = []

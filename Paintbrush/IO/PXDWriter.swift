@@ -861,19 +861,8 @@ private struct Patch {
         flags |= PXDFormat.hasMaskFlag
 
         let size = plan.image.size
-        let identifier = existing?.identifier ?? UUID().uuidString
-        let rowID: Int64
-        let maskInfo: PXDFormat.Info
-        if let existing {
-            rowID = existing.id
-            maskInfo = structure.info[existing.id] ?? PXDFormat.Info(values: [:])
-        } else {
-            rowID = insertRow(identifier, parent: plan.identifier, index: PXDFormat.maskIndex, type: PXDFormat.pixelLayer)
-            var values = maskTemplate(layerInfo: info)
-            values["flags"] = Value.makeUInt64(0x150)
-            setInfo(values, rowID: rowID)
-            maskInfo = PXDFormat.Info(values: database.info(for: rowID))
-        }
+        let row = maskRow(existing, parent: plan.identifier, info: info)
+        let rowID = row.id, maskInfo = row.info
 
         if plan.maskChanged || moved || existing == nil {
             // The mask is kept the size of the layer's pixels in Easel.
@@ -881,19 +870,7 @@ private struct Patch {
                 context.setBlendMode(.copy)
                 Bitmap.draw(mask.image.cgImage, in: CGRect(origin: .zero, size: size), context: context)
             }
-            let template = existing.flatMap { parts.data(PXDFormat.bitmapPath($0.identifier)) }
-                .flatMap(PXDFormat.BitmapBuffer.init) ?? greyTemplate()
-            guard let buffer = PXDWriter.bitmapBuffer(image, like: template, timestamp: timestamp) else { return }
-            parts.replace(PXDFormat.bitmapPath(identifier), with: buffer)
-            if existing != nil {
-                updateTiles(rowID: rowID, width: image.width, height: image.height)
-            } else {
-                database.execute(
-                    "insert into layer_tiles (layer_id, identifier, timestamp, size, format, metadata) values (?, ?, ?, ?, ?, ?)",
-                    [rowID, Value.makeString(identifier), Value.bigEndian(timestamp),
-                     sizeBlob(width: image.width, height: image.height), Array(template.format), nil]
-                )
-            }
+            guard writeMaskPixels(image, to: row, existing: existing) else { return }
             // In the mask's own points, which may differ from the layer's.
             let backing = maskInfo.backingScale
             let toMask = info.backingScale / backing
@@ -905,8 +882,7 @@ private struct Patch {
             )
             changed = true
         }
-        let maskFlags = maskInfo.flags & ~PXDFormat.visibleFlag | (mask.isEnabled ? PXDFormat.visibleFlag : 0)
-        if maskFlags != maskInfo.flags { set("flags", Value.makeUInt64(maskFlags), rowID: rowID, old: maskInfo["flags"]) }
+        setMaskVisible(mask.isEnabled, row: row)
     }
 
 
@@ -935,44 +911,57 @@ private struct Patch {
         guard !otherMask else { return }
         flags |= PXDFormat.hasMaskFlag
 
-        let maskIdentifier = existing?.identifier ?? UUID().uuidString
-        let rowID: Int64
-        let maskInfo: PXDFormat.Info
-        if let existing {
-            rowID = existing.id
-            maskInfo = structure.info[existing.id] ?? PXDFormat.Info(values: [:])
-        } else {
-            rowID = insertRow(maskIdentifier, parent: identifier, index: PXDFormat.maskIndex, type: PXDFormat.pixelLayer)
-            var values = maskTemplate(layerInfo: info)
-            values["flags"] = Value.makeUInt64(0x150)
-            setInfo(values, rowID: rowID)
-            maskInfo = PXDFormat.Info(values: database.info(for: rowID))
-        }
-
+        let row = maskRow(existing, parent: identifier, info: info)
+        let rowID = row.id, maskInfo = row.info
         let image = mask.canvasImage(size: canvas)
-        let template = existing.flatMap { parts.data(PXDFormat.bitmapPath($0.identifier)) }
-            .flatMap(PXDFormat.BitmapBuffer.init) ?? greyTemplate()
-        guard let buffer = PXDWriter.bitmapBuffer(image, like: template, timestamp: timestamp) else { return }
-        parts.replace(PXDFormat.bitmapPath(maskIdentifier), with: buffer)
-        if existing != nil {
-            updateTiles(rowID: rowID, width: image.width, height: image.height)
-        } else {
-            database.execute(
-                "insert into layer_tiles (layer_id, identifier, timestamp, size, format, metadata) values (?, ?, ?, ?, ?, ?)",
-                [rowID, Value.makeString(maskIdentifier), Value.bigEndian(timestamp),
-                 sizeBlob(width: image.width, height: image.height), Array(template.format), nil]
-            )
-        }
+        guard writeMaskPixels(image, to: row, existing: existing) else { return }
         let backing = maskInfo.backingScale
         setPlacement(
             position: CGPoint(x: canvas.width / 2 / backing, y: canvas.height / 2 / backing),
             size: CGPoint(x: canvas.width / backing, y: canvas.height / backing),
             scale: CGPoint(x: 1, y: 1), angle: 0, info: maskInfo, rowID: rowID
         )
-        let maskFlags = maskInfo.flags & ~PXDFormat.visibleFlag | (mask.isEnabled ? PXDFormat.visibleFlag : 0)
-        if maskFlags != maskInfo.flags { set("flags", Value.makeUInt64(maskFlags), rowID: rowID, old: maskInfo["flags"]) }
-        placedMasks.insert(maskIdentifier)
+        setMaskVisible(mask.isEnabled, row: row)
+        placedMasks.insert(row.identifier)
         changed = true
+    }
+
+    private typealias MaskRow = (id: Int64, identifier: String, info: PXDFormat.Info)
+
+    /// The row a mask is kept in, made under `parent` if there is none.
+    private mutating func maskRow(_ existing: PXDFormat.LayerRow?, parent: String, info: PXDFormat.Info) -> MaskRow {
+        if let existing {
+            return (existing.id, existing.identifier, structure.info[existing.id] ?? PXDFormat.Info(values: [:]))
+        }
+        let identifier = UUID().uuidString
+        let rowID = insertRow(identifier, parent: parent, index: PXDFormat.maskIndex, type: PXDFormat.pixelLayer)
+        var values = maskTemplate(layerInfo: info)
+        values["flags"] = Value.makeUInt64(0x150)
+        setInfo(values, rowID: rowID)
+        return (rowID, identifier, PXDFormat.Info(values: database.info(for: rowID)))
+    }
+
+    /// Saves a mask's pixels in the form its last ones had; false when they cannot be.
+    private mutating func writeMaskPixels(_ image: CGImage, to row: MaskRow, existing: PXDFormat.LayerRow?) -> Bool {
+        let template = existing.flatMap { parts.data(PXDFormat.bitmapPath($0.identifier)) }
+            .flatMap(PXDFormat.BitmapBuffer.init) ?? greyTemplate()
+        guard let buffer = PXDWriter.bitmapBuffer(image, like: template, timestamp: timestamp) else { return false }
+        parts.replace(PXDFormat.bitmapPath(row.identifier), with: buffer)
+        if existing != nil {
+            updateTiles(rowID: row.id, width: image.width, height: image.height)
+        } else {
+            database.execute(
+                "insert into layer_tiles (layer_id, identifier, timestamp, size, format, metadata) values (?, ?, ?, ?, ?, ?)",
+                [row.id, Value.makeString(row.identifier), Value.bigEndian(timestamp),
+                 sizeBlob(width: image.width, height: image.height), Array(template.format), nil]
+            )
+        }
+        return true
+    }
+
+    private mutating func setMaskVisible(_ isVisible: Bool, row: MaskRow) {
+        let flags = row.info.flags & ~PXDFormat.visibleFlag | (isVisible ? PXDFormat.visibleFlag : 0)
+        if flags != row.info.flags { set("flags", Value.makeUInt64(flags), rowID: row.id, old: row.info["flags"]) }
     }
 
     /// A new mask's settings: another mask's in the document when there is
@@ -1084,10 +1073,7 @@ private struct Patch {
         // Measured from the bottom, content moves when only the canvas's
         // height changed, too.
         if change.canMapPoints, !change.isIdentity || oldCanvas.height != canvas.height {
-            var remaining: Set<String> = []
-            database.query("select identifier from document_layers") { statement in
-                if let identifier = PXDFormat.Database.text(statement, 0) { remaining.insert(identifier) }
-            }
+            let remaining = Set(database.layers().map(\.identifier))
             if change.isAffine {
                 for row in structure.rows where remaining.contains(row.identifier) && row.type != PXDFormat.groupLayer {
                     guard let info = structure.info[row.id], !structure.layers.contains(row.identifier) else { continue }
@@ -1153,10 +1139,7 @@ private struct Patch {
         }
         guard !selection.isEmpty else { return }
         let text = String(decoding: selection, as: UTF8.self)
-        var remaining: Set<String> = []
-        database.query("select identifier from document_layers") { statement in
-            if let identifier = PXDFormat.Database.text(statement, 0) { remaining.insert(identifier) }
-        }
+        let remaining = Set(database.layers().map(\.identifier))
         let gone = structure.rows.contains { !remaining.contains($0.identifier) && text.contains($0.identifier) }
         if gone {
             database.execute("delete from document_meta where key = 'selected-layers'")

@@ -164,11 +164,7 @@ package enum PSDSmartObjects {
         guard kind == "liFD" || kind == "liFE" else { return nil }
         let version = try reader.uint32()
         let id = try reader.ascii(Int(try reader.uint8()))
-        let nameLength = Int(try reader.uint32())
-        var units: [UInt16] = []
-        for _ in 0..<nameLength { units.append(try reader.uint16()) }
-        while units.last == 0 { units.removeLast() }
-        let name = String(decoding: units, as: UTF16.self)
+        let name = try PSDDescriptor.readUnicode(&reader)
         try reader.skip(8) // Type and creator.
         // A linked file's size, which need not be kept here.
         let size = Int(clamping: try reader.uint64())

@@ -228,7 +228,6 @@ package enum PSDReader {
         var isHidden = false
         var isClipped = false
         var name = ""
-        var isGroupBoundary = false
         /// 1 or 2: a group folder's own record, above its layers; 3: the
         /// divider below them.
         var sectionType = 0
@@ -394,7 +393,7 @@ package enum PSDReader {
                     layer.photoshop = photoshopExtras(record, of: layer)
                     if filters.count == 1 {
                         // One filter stands for the whole record, kept as it was.
-                        let blocks = record.blocks.filter { PSDAdjustments.keys.union(PSDAdjustments.adjustmentKeys).contains($0.key) }
+                        let blocks = record.blocks.filter { PSDAdjustments.keys.contains($0.key) }
                             .sorted { $0.key < $1.key }.map { PhotoshopExtras.Block(key: $0.key, data: Data($0.value)) }
                         layer.photoshop = layer.photoshop ?? PhotoshopExtras()
                         layer.photoshop?.adjustment = .init(blocks: blocks, value: filter, transform: layer.transform)
@@ -403,7 +402,7 @@ package enum PSDReader {
                 }
                 continue
             }
-            guard !record.isGroupBoundary else { continue }
+            guard !(1...3).contains(record.sectionType) else { continue }
             var record = record
             var decoded = Bitmap.fits(width: record.width, height: record.height)
                 ? makeImage(planes, width: record.width, height: record.height, format: format) : nil
@@ -499,8 +498,10 @@ package enum PSDReader {
                 var whole = record
                 (whole.left, whole.top, whole.right, whole.bottom) = (0, 0, Int(canvas.width), Int(canvas.height))
                 return userMask(record, planes: planes, frame: whole, canvas: canvas, samples: samples, depth: format.depth).map { mask in
-                    LayerMask(image: LayerImage(inLayerSpace(mask.image.cgImage, of: layer, outside: record.mask?.defaultColor ?? 255)),
-                              isEnabled: mask.isEnabled)
+                    let whole = PSDFilterEffects.Mask(rect: CGRect(origin: .zero, size: mask.image.size), image: mask.image.cgImage)
+                    var moved = PSDFilterEffects.inLayerSpace(whole, of: layer, outside: record.mask?.defaultColor ?? 255)
+                    moved.isEnabled = mask.isEnabled
+                    return moved
                 }
             }
             // Linked smart objects keep the same as `SoLE`.
@@ -605,19 +606,6 @@ package enum PSDReader {
         return CGPoint(x: Double(bitPattern: x), y: Double(bitPattern: y))
     }
 
-    /// A canvas-sized mask drawn where a moved layer's pixels are.
-    private static func inLayerSpace(_ mask: CGImage, of layer: Layer, outside: Int) -> CGImage {
-        let size = layer.image.size
-        let canvas = CGRect(x: 0, y: 0, width: mask.width, height: mask.height)
-        return Bitmap.render(size: size) { context in
-            context.setFillColor(RGBAColor.white.withAlpha(Double(outside) / 255).cgColor)
-            context.fill(CGRect(origin: .zero, size: size))
-            context.concatenate(layer.affineTransform.inverted())
-            context.clear(canvas)
-            Bitmap.draw(mask, in: canvas, context: context)
-        }
-    }
-
     /// What the tagged blocks after the layers hold for the whole document.
     private struct GlobalBlocks {
         /// Smart objects' contents, by id.
@@ -683,13 +671,13 @@ package enum PSDReader {
 
     /// Layer blocks Easel reads and writes itself, which are not kept as
     /// they came.
-    private static let handledKeys = PSDAdjustments.keys.union(PSDAdjustments.adjustmentKeys).union([
+    private static let handledKeys = PSDAdjustments.keys.union([
         "luni", "lsct", "lsdk", "iOpa", "lfx2", "lmfx", "fxrp", "SoLd", "SoLE", "PlLd", "plLd", "shmd", "artb",
         // Ids, which copies of a layer would share.
         "lyid", PSDEaselBlock.key,
     ])
 
-    private static let keptBlocks = PSDAdjustments.keys.union(PSDAdjustments.adjustmentKeys).union(["lfx2", "lmfx", "SoLd", "SoLE", "PlLd", "plLd", "fxrp", "shmd", "artb", "vmsk", "vsms", "SoCo", "GdFl", "PtFl", PSDEaselBlock.key])
+    private static let keptBlocks = PSDAdjustments.keys.union(["lfx2", "lmfx", "SoLd", "SoLE", "PlLd", "plLd", "fxrp", "shmd", "artb", "vmsk", "vsms", "SoCo", "GdFl", "PtFl", PSDEaselBlock.key])
 
     private static func readRecord(_ reader: inout BigEndianReader, isLarge: Bool) throws -> LayerRecord {
         var record = LayerRecord()
@@ -784,7 +772,6 @@ package enum PSDReader {
             case "lsct", "lsdk":
                 // 1 and 2 open a group folder, 3 closes it: neither has pixels.
                 let type = try reader.uint32()
-                record.isGroupBoundary = (1...3).contains(type)
                 record.sectionType = Int(type)
                 if length >= 12, try reader.ascii(4) == "8BIM" { record.sectionBlendKey = try reader.ascii(4) }
             default:
@@ -1167,15 +1154,7 @@ package enum PSDReader {
                 context.fill(CGRect(origin: .zero, size: size))
             }
             guard let plane, Bitmap.fits(width: mask.width, height: mask.height), plane.count >= mask.width * mask.height else { return }
-            // The mask's values as the alpha of white.
-            var bytes = [UInt8](repeating: 0, count: plane.count * 4)
-            for (index, value) in plane.enumerated() {
-                bytes[index * 4] = value
-                bytes[index * 4 + 1] = value
-                bytes[index * 4 + 2] = value
-                bytes[index * 4 + 3] = value
-            }
-            guard let maskImage = PixelBuffer(width: mask.width, height: mask.height, bytes: bytes).makeImage() else { return }
+            guard let maskImage = PSDFilterEffects.maskImage(plane, width: mask.width, height: mask.height) else { return }
             let rect = CGRect(
                 x: mask.left - layer.left, y: mask.top - layer.top, width: mask.width, height: mask.height
             )
