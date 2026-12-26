@@ -416,8 +416,14 @@ public sealed class LayersPanel : Grid
         var slider = new Slider { Minimum = 0, Maximum = 100, Value = Math.Round(value * 100), StepFrequency = 1, VerticalAlignment = VerticalAlignment.Center };
         var label = new TextBlock { Text = $"{Math.Round(value * 100)}%", VerticalAlignment = VerticalAlignment.Center, HorizontalTextAlignment = TextAlignment.Right };
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        // A change makes the panel again, which would take the slider away mid-drag.
+        bool dragging = false;
+        slider.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => dragging = true), true);
+        slider.AddHandler(UIElement.PointerCaptureLostEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => dragging = false), true);
+        slider.AddHandler(UIElement.PointerReleasedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => dragging = false), true);
         timer.Tick += (_, _) =>
         {
+            if (dragging && slider.IsLoaded) return;
             timer.Stop();
             if (slider.IsLoaded) changed(slider.Value / 100);
         };
