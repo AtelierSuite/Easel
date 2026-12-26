@@ -13,12 +13,10 @@
 
 import { t } from "./i18n.js";
 import { openMenu } from "../design/menus.js";
-import { editGradient, flatStops, gradientWell, presetStops } from "./gradient.js";
+import { editGradient, escapeHTML, flatStops, fromHex as hexToColor, gradientWell, presetStops } from "./gradient.js";
 
 const icon = (path) => `<svg class="ds-icon" viewBox="0 0 16 16" aria-hidden="true">${path}</svg>`;
 const line = (d) => `<path d="${d}" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>`;
-const escapeHTML = (text) => String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const hexToColor = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).concat(1);
 const toHex = (r, g, b) => `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
 
 const TURN_THRESHOLD = Math.PI / 18;
@@ -395,9 +393,9 @@ function isTap(window, a, b) {
 }
 
 /** A handle's square, a fixed size on screen. */
-function handle(window, point) {
+function handle(window, point, picked = false) {
   const side = 8 / window.zoom;
-  return `<rect class="app__draft-handle" x="${number(point.x - side / 2)}" y="${number(point.y - side / 2)}" width="${number(side)}" height="${number(side)}"/>`;
+  return `<rect class="app__draft-handle${picked ? " is-picked" : ""}" x="${number(point.x - side / 2)}" y="${number(point.y - side / 2)}" width="${number(side)}" height="${number(side)}"/>`;
 }
 
 /** The points of a regular polygon or a star inside `rect`, as ShapeSpec draws them. */
@@ -1693,11 +1691,6 @@ function controlHandles(window, node) {
   }).join("");
 }
 
-function nodeMark(window, node, picked) {
-  const side = 8 / window.zoom;
-  return `<rect class="app__draft-handle${picked ? " is-picked" : ""}" x="${number(node.x - side / 2)}" y="${number(node.y - side / 2)}" width="${number(side)}" height="${number(side)}"/>`;
-}
-
 /** Pen: a tap places a corner, a drag pulls out a curve; back on the first point closes the shape. */
 class PenTool {
   constructor(tools) {
@@ -1834,7 +1827,7 @@ class PenTool {
     const last = path.nodes.at(-1);
     window.draft(
       `<path class="app__draft-line" d="${pathData(path.nodes, path.closed)}"/>`
-      + path.nodes.map((node) => nodeMark(window, node, node === last)).join("")
+      + path.nodes.map((node) => handle(window, node, node === last)).join("")
       + controlHandles(window, last),
     );
   }
@@ -2342,7 +2335,7 @@ class NodesTool {
     const main = this.main;
     window.draft(
       this.paths.map((path) => `<path class="app__draft-line" d="${pathData(path.nodes, path.closed)}"/>`).join("")
-      + this.paths.map((path, p) => path.nodes.map((node, n) => nodeMark(window, node, isPicked(p, n))).join("")).join("")
+      + this.paths.map((path, p) => path.nodes.map((node, n) => handle(window, node, isPicked(p, n))).join("")).join("")
       + (main ? controlHandles(window, this.paths[main.path].nodes[main.node]) : ""),
     );
   }

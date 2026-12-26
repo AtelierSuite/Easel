@@ -5,6 +5,7 @@
 import { dismissSheet } from "../design/sheets.js";
 import { openMenu } from "../design/menus.js";
 import { t } from "./i18n.js";
+import { escapeHTML, fromHex as hexToColor } from "./gradient.js";
 import { chooseFile, decodePicture } from "./files.js";
 
 const icon = (path) => `<svg class="ds-icon" viewBox="0 0 16 16" aria-hidden="true">${path}</svg>`;
@@ -29,7 +30,6 @@ const ICONS = {
   mask: icon('<rect x="1.5" y="2.5" width="13" height="11" rx="1" fill="none" stroke="currentColor"/><circle cx="8" cy="8" r="3.5" fill="currentColor"/>'),
 };
 
-const escapeHTML = (text) => String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const LONG_PRESS = 500;
 
 function slider(key, label, min, max, value, text, step = 1) {
@@ -58,8 +58,6 @@ function colorWell(key, label, color) {
   const hex = `#${color.slice(0, 3).map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("")}`;
   return `<label class="ds-form__label" for="inspector-${key}">${escapeHTML(label)}</label><input type="color" class="ds-color-well" id="inspector-${key}" data-setting="${key}" value="${hex}">`;
 }
-
-const hexToColor = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).concat(1);
 
 /** How each of the Text section's sliders shows its value, from the slider's own number. */
 const TEXT_VALUES = {

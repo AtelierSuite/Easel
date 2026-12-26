@@ -6,10 +6,10 @@ import { openMenu } from "../design/menus.js";
 import { dismissSheet } from "../design/sheets.js";
 import { t } from "./i18n.js";
 
-const escapeHTML = (text) => String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+export const escapeHTML = (text) => String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const css = (color) => `rgb(${color.slice(0, 3).map((v) => Math.round(v * 255)).join(" ")} / ${color[3]})`;
 const toHex = (color) => `#${color.slice(0, 3).map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("")}`;
-const fromHex = (hex, alpha) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).concat(alpha);
+export const fromHex = (hex, alpha = 1) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).concat(alpha);
 
 export const GRADIENT_PRESETS = [
   ["fading", "Gradient.Preset.Fading"], ["toWhite", "Gradient.Preset.ToWhite"], ["blackToWhite", "Gradient.Preset.BlackToWhite"],
@@ -149,12 +149,7 @@ export function editGradient(win, stops, color) {
         },
       })), event.currentTarget);
     });
-    const observer = new MutationObserver(() => {
-      if (backdrop.isConnected) return;
-      observer.disconnect();
-      resolve(answer);
-    });
-    observer.observe(win.root, { childList: true });
+    win.whenClosed(backdrop, () => resolve(answer));
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       answer = current;

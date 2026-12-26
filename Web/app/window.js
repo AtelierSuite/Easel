@@ -10,6 +10,7 @@ import { Tools } from "./tools.js";
 import { GPUCanvas } from "./canvas.js";
 import { layerItems, guideItems, drawGuides } from "./panels.js";
 import { LayersInspector } from "./inspector.js";
+import { escapeHTML } from "./gradient.js";
 
 const icon = (path) => `<svg class="ds-icon" viewBox="0 0 16 16" aria-hidden="true">${path}</svg>`;
 const ICONS = {
@@ -31,7 +32,6 @@ const DISPLAY_LIMIT = 4096;
 const RECENT_LIMIT = 12;
 const SOURCE_CODE_URL = "https://github.com/AtelierSuite/Easel";
 
-const escapeHTML = (text) => String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 const shortcut = (key) => (isMac ? `⌘${key}` : `Ctrl+${key}`);
 
@@ -1189,12 +1189,7 @@ export class EaselWindow {
       const input = form.querySelector("textarea");
       input.value = initial;
       let answer = null;
-      const observer = new MutationObserver(() => {
-        if (backdrop.isConnected) return;
-        observer.disconnect();
-        resolve(answer);
-      });
-      observer.observe(this.root, { childList: true });
+      this.whenClosed(backdrop, () => resolve(answer));
       form.addEventListener("submit", (event) => {
         event.preventDefault();
         answer = input.value;
@@ -1389,6 +1384,16 @@ export class EaselWindow {
     return this.ask({ title: t("Layers.Rename.Title"), placeholder: t("Layers.Rename.Placeholder"), confirm: t("Layers.Rename.Confirm"), value: initial });
   }
 
+  /** Calls `done` once a sheet has gone, however it was closed. */
+  whenClosed(backdrop, done) {
+    const observer = new MutationObserver(() => {
+      if (backdrop.isConnected) return;
+      observer.disconnect();
+      done();
+    });
+    observer.observe(this.root, { childList: true });
+  }
+
   /** Asks for one line of text, or a number with `type: "number"`; resolves to it, or null if cancelled. */
   ask({ title, message = "", placeholder = "", confirm = t("Common.OK"), value = "", type = "text" }) {
     return new Promise((resolve) => {
@@ -1408,12 +1413,7 @@ export class EaselWindow {
       const input = form.querySelector("input");
       input.value = value;
       let answer = null;
-      const observer = new MutationObserver(() => {
-        if (backdrop.isConnected) return;
-        observer.disconnect();
-        resolve(answer);
-      });
-      observer.observe(this.root, { childList: true });
+      this.whenClosed(backdrop, () => resolve(answer));
       form.addEventListener("submit", (event) => {
         event.preventDefault();
         answer = input.value;
@@ -1443,12 +1443,7 @@ export class EaselWindow {
           </div>
         </div>`);
       let answer = false;
-      const observer = new MutationObserver(() => {
-        if (backdrop.isConnected) return;
-        observer.disconnect();
-        resolve(answer);
-      });
-      observer.observe(this.root, { childList: true });
+      this.whenClosed(backdrop, () => resolve(answer));
       backdrop.querySelector("[data-confirm]")?.addEventListener("click", () => {
         answer = true;
         dismissSheet(backdrop);
@@ -1634,15 +1629,7 @@ export class EaselWindow {
 
   alert(message) {
     if (this.hasCrashed) return;
-    const backdrop = this.sheet(`
-      <div class="ds-sheet ds-alert" role="alertdialog" aria-labelledby="alert-message">
-        <div class="ds-sheet__body">
-          <svg class="ds-alert__icon" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 30 28H2z"/><path d="M16 11v9M16 23v2" stroke="var(--ds-layer-01)" stroke-width="2.5" stroke-linecap="round"/></svg>
-          <div><p class="ds-sheet__message" id="alert-message">${escapeHTML(message)}</p></div>
-        </div>
-        <div class="ds-sheet__buttons"><button class="ds-button ds-button--primary" type="button" data-cancel>${escapeHTML(t("Web.Common.OK"))}</button></div>
-      </div>`);
-    backdrop.querySelector("[data-cancel]").focus();
+    this.confirm({ message });
   }
 
   about() {
