@@ -137,10 +137,7 @@ self.addEventListener("fetch", (event) => {
   event.respondWith((async () => {
     const version = await currentVersion();
     const cache = version ? await caches.open(`easel-${version}`) : null;
-    // The app is one page, and the audience window another.
     if (request.mode === "navigate") {
-      // The slideshow's audience window is a page of its own; anything else is the app.
-      if (url.pathname.endsWith("/audience.html")) return (await cache?.match("./audience.html")) ?? fetch(request);
       return (await cache?.match("./")) ?? (await cache?.match("./index.html")) ?? fetch(request);
     }
     const cached = await cache?.match(request, { ignoreSearch: true });

@@ -380,7 +380,7 @@ const overflowing = (container) => container.scrollWidth > container.clientWidth
  * showing `button` when anything is hidden. Items marked data-overflow="never"
  * always stay. Separators left at an edge or next to another are hidden too.
  */
-export function attachOverflow(container, { items, button, onLayout = null }) {
+export function attachOverflow(container, { items, button }) {
   const layout = () => {
     for (const element of items) element.hidden = false;
     button.hidden = true;
@@ -390,7 +390,6 @@ export function attachOverflow(container, { items, button, onLayout = null }) {
       for (let i = candidates.length - 1; i >= 0 && overflowing(container); i--) candidates[i].hidden = true;
       hideStraySeparators(items);
     }
-    onLayout?.();
   };
   let frame = 0;
   const observer = new ResizeObserver(() => {

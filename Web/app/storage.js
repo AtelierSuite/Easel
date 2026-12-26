@@ -75,10 +75,6 @@ export async function removeRecord(id) {
   }
 }
 
-export async function clearRecents() {
-  for (const record of await recentDocuments()) await removeRecord(record.id);
-}
-
 async function copiesFolder() {
   const root = await navigator.storage?.getDirectory?.();
   return root ? root.getDirectoryHandle("copies", { create: true }) : null;
