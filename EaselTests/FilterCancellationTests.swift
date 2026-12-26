@@ -32,11 +32,11 @@ struct FilterCancellationTests {
     }
 
     @Test func cancellingInFlightHeavyFilterAbortsCleanly() async {
-        let image = LayerImage(solidImage(width: 512, height: 512))
+        let image = LayerImage(solidImage(width: 2048, height: 2048))
         var filter = LayerFilter(kind: .surfaceBlur)
         filter.setValue(24, at: 0)
         filter.setValue(30, at: 1)
-        var layer = Layer(name: "Heavy", image: image, canvasSize: CGSize(width: 512, height: 512))
+        var layer = Layer(name: "Heavy", image: image, canvasSize: CGSize(width: 2048, height: 2048))
         layer.filters = [filter]
         let key = FilterCache.Key(layer: layer, maxPixelSize: nil)
 
@@ -47,9 +47,8 @@ struct FilterCancellationTests {
         task.cancel()
         let result = await task.value
 
-        if result == nil {
-            #expect(FilterCache.shared.cached(key) == nil)
-        }
+        #expect(result == nil)
+        #expect(FilterCache.shared.cached(key) == nil)
     }
 
     @Test func uncancelledFilterRenderSucceeds() async {

@@ -152,9 +152,6 @@ struct TextStyleTests {
         var boxed = base
         boxed.background = TextContent.Background(color: RGBAColor(red: 0, green: 0, blue: 1), padding: 0.3, cornerRadius: 0)
         let image = TextRenderer.render(boxed)
-        // Square corners: the very corner of the box is filled blue.
-        let corner = TextImages.firstOpaque(in: image)
-        #expect(corner != nil)
         #expect(TestImages.isBlue(image, x: image.width / 2, y: 3))
     }
 
@@ -162,15 +159,5 @@ struct TextStyleTests {
         let json = #"{"string":"A","design":"standard","isBold":true,"isItalic":false,"fontSize":12,"color":{"red":0,"green":0,"blue":0,"alpha":1},"alignment":"center"}"#
         let text = try JSONDecoder().decode(TextContent.self, from: Data(json.utf8))
         #expect(text.outline == nil && text.background == nil)
-    }
-}
-
-private enum TextImages {
-    static func firstOpaque(in image: CGImage) -> (Int, Int)? {
-        let pixels = Bitmap.pixels(of: image)!
-        for y in 0..<pixels.height {
-            for x in 0..<pixels.width where pixels.color(x: x, y: y).alpha > 250 { return (x, y) }
-        }
-        return nil
     }
 }

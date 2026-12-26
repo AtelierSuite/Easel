@@ -35,9 +35,9 @@ struct CompositionTests {
         }
     }
 
-    @Test func canvasesLargerThan8192RoundTripThroughPSDAndPSB() throws {
+    @Test(.enabled(if: Bitmap.fits(width: 8200, height: 8200)))
+    func canvasesLargerThan8192RoundTripThroughPSDAndPSB() throws {
         let size = CGSize(width: 8200, height: 8200)
-        guard Bitmap.fits(size) else { return }
         #expect(Bitmap.fits(width: 10_000, height: 10_000))
         let canvas = Composition.blank(size: size, fill: .clear)
         let data = try PSDWriter.data(for: canvas, large: true)
