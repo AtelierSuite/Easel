@@ -214,8 +214,8 @@ package struct Composition: Equatable, Sendable {
         let upper = layers[index]
         // Two vector layers that mix plainly stay one vector layer.
         if var lowerVector = lower.vector, let upperVector = upper.vector,
-           upper.blendMode == .normal, upper.opacity == lower.opacity, upper.filters.isEmpty, upper.mask == nil,
-           lower.filters.isEmpty, lower.mask == nil, upper.fillOpacity == lower.fillOpacity,
+           upper.blendMode == .normal, upper.opacity >= 1, lower.opacity >= 1, upper.filters.isEmpty, upper.mask == nil,
+           lower.filters.isEmpty, lower.mask == nil, upper.fillOpacity >= 1, lower.fillOpacity >= 1,
            upper.effects.isEmpty, lower.effects.isEmpty, !upper.isClipped, !lower.isClipped {
             let toLower = upper.affineTransform.concatenating(lower.affineTransform.inverted())
             lowerVector.paths += upperVector.paths.map { path in

@@ -327,4 +327,38 @@ struct CompositionTests {
         #expect(TestImages.isBlue(image, x: 0, y: 0))
         #expect(abs(TestImages.pixel(image, x: 3, y: 0).alpha - 128) < 3)
     }
+
+    @Test func mergingOverlappingTranslucentVectorLayersKeepsOverlapOpacity() throws {
+        let size = CGSize(width: 20, height: 20)
+        func square(_ x: Double, _ color: RGBAColor) -> Layer {
+            Layer.vector(VectorPath.shape(ShapeSpec(kind: .rectangle, start: CGPoint(x: x, y: 2), end: CGPoint(x: x + 10, y: 18),
+                                                    isFilled: true, lineWidth: 1, color: color)), name: "Square")
+        }
+        for usesFill in [false, true] {
+            var lower = square(2, RGBAColor(red: 1, green: 0, blue: 0))
+            var upper = square(8, RGBAColor(red: 0, green: 0, blue: 1))
+            if usesFill {
+                lower.fillOpacity = 0.5
+                upper.fillOpacity = 0.5
+            } else {
+                lower.opacity = 0.5
+                upper.opacity = 0.5
+            }
+            var composition = Composition(size: size, layers: [lower, upper])
+            let before = CompositionRenderer.render(composition)
+            composition.mergeDown(upper.id)
+            let after = CompositionRenderer.render(composition)
+            let expected = TestImages.pixel(before, x: 10, y: 10)
+            let actual = TestImages.pixel(after, x: 10, y: 10)
+            #expect(expected.alpha > 185)
+            #expect(abs(actual.alpha - expected.alpha) <= 2)
+            #expect(abs(actual.red - expected.red) <= 2)
+            #expect(abs(actual.blue - expected.blue) <= 2)
+        }
+        let lowerOpaque = square(2, RGBAColor(red: 1, green: 0, blue: 0))
+        let upperOpaque = square(8, RGBAColor(red: 0, green: 0, blue: 1))
+        var opaque = Composition(size: size, layers: [lowerOpaque, upperOpaque])
+        opaque.mergeDown(upperOpaque.id)
+        #expect(opaque.layers.first?.vector != nil)
+    }
 }
