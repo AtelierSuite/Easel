@@ -319,6 +319,13 @@ package struct Composition: Equatable, Sendable {
         for index in groups.indices {
             if let mask = groups[index].mask { groups[index].mask?.transform = moved(mask.transform) }
         }
+        for index in layerComps.indices {
+            layerComps[index].states = layerComps[index].states.mapValues { state in
+                var state = state
+                state.transform = moved(state.transform)
+                return state
+            }
+        }
     }
 
     /// What becomes of the picture when the canvas changes size.
@@ -375,6 +382,17 @@ package struct Composition: Equatable, Sendable {
             groups[index].mask?.transform.scaleY *= scaleY
         }
         for index in layers.indices {
+            let oldImageSize = layers[index].image.size, oldTransform = layers[index].transform
+            defer {
+                let layer = layers[index]
+                for comp in layerComps.indices {
+                    guard var state = layerComps[comp].states[layer.id] else { continue }
+                    if oldTransform.scaleX != 0 { state.transform.scaleX *= layer.transform.scaleX / oldTransform.scaleX }
+                    if oldTransform.scaleY != 0 { state.transform.scaleY *= layer.transform.scaleY / oldTransform.scaleY }
+                    if state.imageSize == oldImageSize { state.imageSize = layer.image.size }
+                    layerComps[comp].states[layer.id] = state
+                }
+            }
             layers[index].transform.scaleX *= scaleX
             layers[index].transform.scaleY *= scaleY
             if let vector = layers[index].vector {
@@ -578,6 +596,16 @@ package struct Composition: Equatable, Sendable {
             var moved = region
             moved.rect = area.bounds
             return moved
+        }
+        // Every layer is plain pixels in one place now, whatever a comp had.
+        let flatPlace = LayerTransform(position: CGPoint(x: newSize.width / 2, y: newSize.height / 2))
+        for index in layerComps.indices {
+            layerComps[index].states = layerComps[index].states.mapValues { state in
+                var state = state
+                state.transform = flatPlace
+                state.imageSize = newSize
+                return state
+            }
         }
         size = newSize
         guides = []
