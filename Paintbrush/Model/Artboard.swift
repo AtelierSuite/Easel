@@ -23,11 +23,7 @@ package struct Artboard: Identifiable, Codable, Equatable, Sendable {
 extension Composition {
     /// A name nobody has used yet: "Artboard 2" after "Artboard 1".
     package func nextArtboardName() -> String {
-        let base = String(localized: "Artboards.DefaultName")
-        let names = Set(artboards.map(\.name))
-        var number = artboards.count + 1
-        while names.contains("\(base) \(number)") { number += 1 }
-        return "\(base) \(number)"
+        Self.unusedName(String(localized: "Artboards.DefaultName"), among: artboards.map(\.name))
     }
 
     /// What an artboard shows, at its own size.
@@ -49,10 +45,8 @@ extension Composition {
         let rect = selection.bounds(in: size).integral.intersection(canvasRect)
         guard !rect.isEmpty, slices.count < 256 else { return }
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let base = String(localized: "Slices.DefaultName")
-        var index = slices.count + 1
-        while slices.contains(where: { $0.name == "\(base) \(index)" }) { index += 1 }
-        slices.append(Artboard(name: title.isEmpty ? "\(base) \(index)" : title, rect: rect))
+        let unused = Self.unusedName(String(localized: "Slices.DefaultName"), among: slices.map(\.name))
+        slices.append(Artboard(name: title.isEmpty ? unused : title, rect: rect))
     }
 
     package func assetArchive() throws -> Data {

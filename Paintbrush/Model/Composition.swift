@@ -90,8 +90,12 @@ package struct Composition: Equatable, Sendable {
 
     /// A name nobody has used yet: "Layer 3" after "Layer 2".
     package func nextLayerName(base: String = String(localized: "Layer.DefaultName.Layer")) -> String {
-        let names = Set(layers.map(\.name))
-        var number = layers.count + 1
+        Self.unusedName(base, among: layers.map(\.name))
+    }
+
+    /// `base` and the first number from the count on that no name has.
+    static func unusedName(_ base: String, among names: [String]) -> String {
+        var number = names.count + 1
         while names.contains("\(base) \(number)") { number += 1 }
         return "\(base) \(number)"
     }

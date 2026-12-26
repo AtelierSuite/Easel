@@ -50,11 +50,7 @@ extension Composition {
 
     /// A name nobody has used yet: "Comp 2" after "Comp 1".
     package func nextLayerCompName() -> String {
-        let base = String(localized: "Comps.DefaultName")
-        let names = Set(layerComps.map(\.name))
-        var number = layerComps.count + 1
-        while names.contains("\(base) \(number)") { number += 1 }
-        return "\(base) \(number)"
+        Self.unusedName(String(localized: "Comps.DefaultName"), among: layerComps.map(\.name))
     }
 }
 
