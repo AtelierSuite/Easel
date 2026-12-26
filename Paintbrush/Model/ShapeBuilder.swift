@@ -7,6 +7,8 @@ package struct ShapeBuilderFace: @unchecked Sendable {
     package var path: CGPath
     /// The shape whose look the region takes: the topmost one over it.
     package var style: VectorPath
+    /// How far up the shapes that one is.
+    var top: Int
 }
 
 package enum ShapeBuilder {
@@ -33,7 +35,7 @@ package enum ShapeBuilder {
         // Pieces apart from each other are regions apart.
         return regions.flatMap { region in
             region.path.componentsSeparated(using: .evenOdd).filter { !isEmpty($0) }.map {
-                ShapeBuilderFace(path: $0, style: closed[region.top])
+                ShapeBuilderFace(path: $0, style: closed[region.top], top: region.top)
             }
         }
     }
@@ -46,7 +48,7 @@ package enum ShapeBuilder {
         guard let first = chosen.first else { return result }
         let joined = chosen.dropFirst().reduce(faces[first].path) { $0.union(faces[$1].path, using: .evenOdd) }
         // On top, as one shape.
-        let style = chosen.map { faces[$0].style }.last ?? faces[first].style
+        let style = (chosen.max { faces[$0].top < faces[$1].top }).map { faces[$0].style } ?? faces[first].style
         if let merged = shape(joined, styledAs: style) { result.append(merged) }
         return result
     }
