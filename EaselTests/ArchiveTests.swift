@@ -459,6 +459,17 @@ struct PhotoEditCleanupTests {
         PhotoEditPayload.discard(data)
         #expect(!PhotoEditPayload.isAvailable(data))
     }
+
+    @Test func aReplacedCopyStaysUntilTheNewOneIsOpened() throws {
+        let archive = Data(repeating: 9, count: PhotoEditPayload.inlineLimit + 10)
+        let old = try PhotoEditPayload.encode(archive), new = try PhotoEditPayload.encode(archive)
+        defer { PhotoEditPayload.discard(new) }
+        PhotoEditPayload.discard(old, onceSaved: new)
+        #expect(PhotoEditPayload.decode(old) == archive)
+        PhotoEditPayload.finishDiscarding(replacedBy: new)
+        #expect(!PhotoEditPayload.isAvailable(old))
+        #expect(PhotoEditPayload.decode(new) == archive)
+    }
     #endif
 
     @Test func discardingInlineDataIsHarmless() throws {

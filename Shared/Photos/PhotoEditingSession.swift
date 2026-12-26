@@ -51,6 +51,7 @@ struct PhotoEditingSession: @unchecked Sendable {
         if let data = input.adjustmentData, canHandle(data),
            let archive = PhotoEditPayload.decode(data.data),
            let composition = try? CompositionArchive.composition(from: archive, original: original) {
+            PhotoEditPayload.finishDiscarding(replacedBy: data.data)
             return PhotoEditingSession(input: input, original: original, composition: composition, isResumed: true)
         }
         let name = String(localized: "Layer.DefaultName.Photo")

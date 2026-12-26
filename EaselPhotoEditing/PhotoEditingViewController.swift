@@ -121,7 +121,9 @@ final class PhotoEditingModel {
                 return
             }
             let output = try? await session.output(for: composition)
-            if output != nil { PhotoEditPayload.discard(session.previousPayload) }
+            if let data = output?.adjustmentData?.data {
+                PhotoEditPayload.discard(session.previousPayload, onceSaved: data)
+            }
             completionHandler(output)
         }
     }
