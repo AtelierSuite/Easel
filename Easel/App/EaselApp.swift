@@ -1,6 +1,30 @@
 import Paintbrush
 import SwiftUI
 
+#if DEBUG && ATELIER_SCREENSHOTS && targetEnvironment(simulator)
+@main
+struct EaselApp: App {
+    @State private var document: EaselDocument
+    private let title: String
+
+    init() {
+        let scene = UserDefaults.standard.string(forKey: "ScreenshotScreen") ?? "paint"
+        let words = ClubArtwork.Words(isJapanese: Locale.current.language.languageCode?.identifier == "ja")
+        let picture = ClubArtwork.picture(for: scene, in: words)
+        title = picture.name
+        _document = State(initialValue: EaselDocument(composition: picture.image))
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            NavigationStack {
+                DocumentView(document: $document, fileURL: nil)
+                    .navigationTitle(Text(verbatim: title))
+            }
+        }
+    }
+}
+#else
 @main
 struct EaselApp: App {
     @State private var photoEditLauncher = PhotoEditLauncher()
@@ -66,3 +90,4 @@ struct EaselApp: App {
     }
     #endif
 }
+#endif

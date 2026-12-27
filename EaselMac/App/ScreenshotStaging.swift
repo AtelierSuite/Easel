@@ -1,46 +1,30 @@
-#if DEBUG
+#if DEBUG && ATELIER_SCREENSHOTS
 import AppKit
 import Paintbrush
 
-/// For the Mac App Store screenshots, driven by `Assets/App Store/capture-mac.sh`.
-///
-/// Launched with `-ScreenshotDocument <path>`, the app opens that document
-/// alone, in Dark Mode, in a window sized to the screenshots on the sharpest
-/// screen there is. It then picks the tool, layer, swatch and inspector panel
-/// the other arguments name, and once the window has settled writes its
-/// number to `-ScreenshotWindowFile` for `screencapture` to find.
 @MainActor
 enum ScreenshotStaging {
     private static let defaults = UserDefaults.standard
-
-    static var isStaging: Bool { defaults.string(forKey: "ScreenshotDocument") != nil }
-
-    /// 2880 × 1800 pixels on a Retina screen.
-    private static let windowSize = NSSize(width: 1440, height: 900)
+    private static let windowSize = NSSize(width: 1376, height: 852)
 
     static func run() {
-        guard let path = defaults.string(forKey: "ScreenshotDocument") else { return }
+        guard let scene = defaults.string(forKey: "ScreenshotScreen"),
+              ["paint", "brushes", "design"].contains(scene) else { fail("Unknown artwork") }
+        let words = ClubArtwork.Words(isJapanese: Locale.preferredLanguages.first?.hasPrefix("ja") == true)
+        let picture = ClubArtwork.picture(for: scene, in: words)
+        let document = ImageDocument()
+        document.displayName = picture.name
+        document.composition = picture.image
         NSApp.appearance = NSAppearance(named: .darkAqua)
-        NSDocumentController.shared.openDocument(
-            withContentsOf: URL(fileURLWithPath: path), display: true
-        ) { document, _, error in
-            guard let controller = document?.windowControllers.first as? EditorWindowController,
-                  let window = controller.window else {
-                fail("could not open \(path): \(error?.localizedDescription ?? "no window")")
-            }
-            place(window)
-            stage(controller.session.state)
-            Task {
-                // Let the canvas fit the picture and the inspector come in.
-                try? await Task.sleep(for: .seconds(3))
-                guard let file = defaults.string(forKey: "ScreenshotWindowFile") else { return }
-                do {
-                    try String(window.windowNumber).write(toFile: file, atomically: true, encoding: .utf8)
-                } catch {
-                    fail("could not write \(file): \(error.localizedDescription)")
-                }
-            }
-        }
+        NSDocumentController.shared.addDocument(document)
+        document.makeWindowControllers()
+        document.showWindows()
+        guard let controller = document.windowControllers.first as? EditorWindowController,
+              let window = controller.window else { fail("Missing editor") }
+        place(window)
+        stage(controller.session.state)
+        window.contentView?.layoutSubtreeIfNeeded()
+        ScreenshotWindow.staged()
     }
 
     private static func place(_ window: NSWindow) {
@@ -48,14 +32,7 @@ enum ScreenshotStaging {
         guard let visible = screen?.visibleFrame else { return }
         let origin = NSPoint(x: visible.midX - windowSize.width / 2, y: visible.midY - windowSize.height / 2)
         window.setFrame(NSRect(origin: origin, size: windowSize), display: true)
-        // A look at a change while someone works in another app stays
-        // behind it, and out of the way of what they type.
-        guard !defaults.bool(forKey: "ScreenshotStaysBehind") else {
-            window.orderFront(nil)
-            return
-        }
-        // In front and key, so the window is drawn as the one being used.
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         window.makeKeyAndOrderFront(nil)
     }
 
