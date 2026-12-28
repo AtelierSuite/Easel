@@ -2,6 +2,7 @@ import CoreTransferable
 import Paintbrush
 import Photos
 import SwiftUI
+import Synchronization
 import UniformTypeIdentifiers
 
 /// Wraps a composition so it can be handed to `ShareLink`, written only
@@ -61,9 +62,15 @@ struct CompositionExport: Transferable, Sendable {
         }
     }
 
-    var composition: Composition
-    var name: String
-    var format: Format
+    let composition: Composition
+    let name: String
+    let format: Format
+    private let shared = SharedFile()
+
+    /// The share sheet asks for the same file several times at once.
+    private final class SharedFile: Sendable {
+        let url = Mutex<URL?>(nil)
+    }
 
     static var transferRepresentation: some TransferRepresentation {
         imageRepresentations
@@ -91,10 +98,19 @@ struct CompositionExport: Transferable, Sendable {
 
     private static func representation(for format: Format) -> some TransferRepresentation<CompositionExport> {
         FileRepresentation(exportedContentType: format.contentType) { export in
-            SentTransferredFile(try export.write())
+            SentTransferredFile(try export.sharedFile())
         }
         .suggestedFileName { "\($0.name).\(format.pathExtension)" }
         .exportingCondition { $0.format == format }
+    }
+
+    private func sharedFile() throws -> URL {
+        try shared.url.withLock { url in
+            if let url, FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) { return url }
+            let written = try write()
+            url = written
+            return written
+        }
     }
 
     func write() throws -> URL {
