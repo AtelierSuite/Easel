@@ -7,6 +7,30 @@ import Testing
 
 @Suite("Saving Photoshop documents")
 struct PSDWriterTests {
+    @Test(arguments: [false, true])
+    func noisyLayersLargerThanOneChunk(large: Bool) throws {
+        let side = 1201
+        var seed: UInt32 = 7
+        func noise() throws -> CGImage {
+            var bytes = [UInt8](repeating: 255, count: side * side * 4)
+            for index in bytes.indices where index % 4 != 3 {
+                seed = seed &* 1_664_525 &+ 1_013_904_223
+                bytes[index] = UInt8(seed >> 24)
+            }
+            return try #require(PixelBuffer(width: side, height: side, bytes: bytes).makeImage())
+        }
+        let size = CGSize(width: side, height: side)
+        let images = [try noise(), try noise()]
+        let original = Composition(size: size, layers: images.map { Layer(name: "Noise", image: LayerImage($0), canvasSize: size) })
+        let data = try PSDWriter.data(for: original, large: large)
+        #expect(data.count > 8 << 20)
+        let opened = try PSDReader.composition(from: data)
+        #expect(opened.layers.count == 2)
+        for (layer, image) in zip(opened.layers, images) {
+            #expect(Bitmap.pixels(of: layer.image.cgImage)?.bytes == Bitmap.pixels(of: image)?.bytes)
+        }
+    }
+
     @Test(arguments: [false, true], [false, true])
     func maskedShapeAndEffects(large: Bool, enabled: Bool) throws {
         let canvas = CGSize(width: 96, height: 64)

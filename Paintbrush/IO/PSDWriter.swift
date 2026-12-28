@@ -70,21 +70,26 @@ package enum PSDWriter {
 
         // Layers.
         var info = PSDBinaryWriter(isLarge: large)
-        let records = Self.records(for: composition, space: space, large: large, native: native)
+        let pixelData = try PSDOutput()
+        let records = try Self.records(for: composition, space: space, large: large, native: native, pixelData: pixelData)
         // Negative: the first extra channel is the merged transparency.
         info.int16(-records.count)
         for record in records { info.bytes(record.header) }
-        for record in records { info.bytes(record.channels) }
-        if info.data.count % 2 != 0 { info.zeros(1) }
+        let infoCount = info.data.count + pixelData.count
+        var lead = PSDBinaryWriter(isLarge: large)
         var section = PSDBinaryWriter(isLarge: large)
         if depth == 8 {
-            section.length(info.data.count)
-            section.bytes(info.data)
+            let padded = infoCount + infoCount % 2
+            lead.length(padded)
+            section.zeros(padded - infoCount)
             section.uint32(0)
         } else {
-            section.length(0)
-            section.uint32(0)
-            section.taggedBlock(depth == 16 ? "Lr16" : "Lr32", info.data, padding: 4)
+            lead.length(0)
+            lead.uint32(0)
+            let key = depth == 16 ? "Lr16" : "Lr32"
+            let padded = (infoCount + 3) / 4 * 4
+            lead.taggedBlockHeader(key, length: padded)
+            section.zeros(padded - infoCount)
         }
         // The tiles pattern overlays name, once each: the file's own as they
         // were, which its styles and fills name, then any new ones.
@@ -124,26 +129,36 @@ package enum PSDWriter {
         for block in composition.photoshop?.blocks ?? [] {
             section.taggedBlock(block.key, [UInt8](block.data), padding: 4)
         }
-        out.length(section.data.count)
-        out.bytes(section.data)
+        out.length(lead.data.count + infoCount + section.data.count)
+        let file = try PSDOutput()
+        try file.write(out.data)
+        try file.write(lead.data)
+        try file.write(info.data)
+        try file.append(pixelData)
+        try file.write(section.data)
 
         if let native {
-            out.uint16(0)
-            for plane in native.merged(composition, width: width, height: height) { out.bytes(plane) }
+            try file.write([0, 0])
+            for plane in native.merged(composition, width: width, height: height) { try file.write(plane) }
             for channel in composition.channels {
-                out.bytes(native.samples(for: channel))
+                try file.write(native.samples(for: channel))
             }
-            return Data(out.data)
+            return try file.finish()
         }
         // The flattened picture.
-        let merged = CompositionRenderer.render(composition)
-        guard let pixels = Self.pixels(of: merged, in: space) else { throw ImageCodec.Failure.unwritable }
-        let planes = Self.planes(pixels, rect: CGRect(x: 0, y: 0, width: width, height: height))
-        out.uint16(1)
-        let packed = (planes + composition.channels.map { $0.isSpot ? $0.samples.map { 255 - $0 } : Array($0.samples) }).map { Self.packRows($0, width: width, height: height) }
-        for plane in packed { for row in plane { out.rowLength(row.count) } }
-        for plane in packed { for row in plane { out.bytes(row) } }
-        return Data(out.data)
+        let packed = try releasingTemporaries {
+            guard let pixels = Self.pixels(of: CompositionRenderer.render(composition), in: space) else { throw ImageCodec.Failure.unwritable }
+            return Self.planes(pixels, rect: CGRect(x: 0, y: 0, width: width, height: height))
+                .map { Self.packRows($0, width: width, height: height) }
+        } + composition.channels.map {
+            Self.packRows($0.isSpot ? $0.samples.map { 255 - $0 } : Array($0.samples), width: width, height: height)
+        }
+        var lengths = PSDBinaryWriter(isLarge: large)
+        lengths.uint16(1)
+        for plane in packed { for length in plane.lengths { lengths.rowLength(length) } }
+        try file.write(lengths.data)
+        for plane in packed { try file.write(plane.bytes) }
+        return try file.finish()
     }
 
     // MARK: - Layer records
@@ -163,8 +178,17 @@ package enum PSDWriter {
 
     /// Records bottom first, with group folders around their layers: a
     /// divider below them and the folder's own record above.
-    private static func records(for composition: Composition, space: CGColorSpace, large: Bool, native: PrecisionStack?) -> [Record] {
+    /// Their channels go to `pixelData` as each is made.
+    private static func records(
+        for composition: Composition, space: CGColorSpace, large: Bool, native: PrecisionStack?, pixelData: PSDOutput
+    ) throws -> [Record] {
         var records: [Record] = []
+        func add(_ record: Record) throws {
+            var record = record
+            try pixelData.write(record.channels)
+            record.channels = []
+            records.append(record)
+        }
         var open: [UUID] = []
         // Each layer and group keeps the id Photoshop gave it, which its
         // comps' settings name it by; copies sharing one, and new layers,
@@ -189,7 +213,7 @@ package enum PSDWriter {
             }
             return PSDDocumentInfo.metadataBlock(settings: settings(), keeping: kept?.blocks.first.map { [UInt8]($0.data) })
         }
-        func close(down to: Int) {
+        func close(down to: Int) throws {
             while open.count > to, let id = open.popLast(), let group = composition.group(id) {
                 var blocks: [(key: String, data: [UInt8])] = []
                 let (number, isOriginal) = assignID(group.photoshop?.layerID)
@@ -207,7 +231,7 @@ package enum PSDWriter {
                     blocks.append(("artb", PSDDocumentInfo.artboardBlock(artboard.rect)))
                 }
                 blocks += kept(group.photoshop?.blocks.filter { !PhotoshopExtras.contentKeys.contains($0.key) } ?? [], besides: blocks)
-                records.append(folderRecord(name: group.name, opacity: group.opacity, isVisible: group.isVisible,
+                try add(folderRecord(name: group.name, opacity: group.opacity, isVisible: group.isVisible,
                                             type: group.isExpanded ? 1 : 2, blendKey: group.blendMode.map(blendKey) ?? "pass",
                                             blocks: blocks, components: native?.format.mode ?? 3, mask: group.mask.flatMap { groupMask($0, canvasSize: composition.size, large: large, samples: native?.groupMasks[id]) },
                                             maskParameters: group.photoshop?.maskParameters.map { [UInt8]($0) } ?? [], large: large))
@@ -256,12 +280,12 @@ package enum PSDWriter {
             var layer = original
             let preservedAdjustment = needsFallback(layer) ? layer.adjustment : nil
             if needsFallback(layer) {
-                layer = flattenAdjustment(layer, at: index)
+                layer = releasingTemporaries { flattenAdjustment(original, at: index) }
             }
             let chain = composition.ancestors(of: layer.groupID).reversed().map(\.id)
             var common = 0
             while common < min(open.count, chain.count), open[common] == chain[common] { common += 1 }
-            close(down: common)
+            try close(down: common)
             for id in chain[common...] {
                 // The divider keeps its own id and metadata, as Photoshop gave them.
                 let divider = composition.group(id)?.photoshop?.divider
@@ -273,7 +297,7 @@ package enum PSDWriter {
                    let block = compsKept && isOriginal ? raw : PSDDocumentInfo.metadataBlock(settings: nil, keeping: raw) {
                     blocks.append(("shmd", block))
                 }
-                records.append(folderRecord(name: "</Layer group>", opacity: 1, isVisible: true, type: 3, blendKey: "norm",
+                try add(folderRecord(name: "</Layer group>", opacity: 1, isVisible: true, type: 3, blendKey: "norm",
                                             blocks: blocks, components: native?.format.mode ?? 3, large: large))
                 open.append(id)
             }
@@ -290,9 +314,11 @@ package enum PSDWriter {
             }) {
                 extra.append(("shmd", block))
             }
-            records.append(layerRecord(layer, canvasSize: composition.size, swatches: composition.patterns, space: space, large: large, native: native, extraBlocks: extra, preservedAdjustment: preservedAdjustment))
+            try releasingTemporaries {
+                try add(layerRecord(layer, canvasSize: composition.size, swatches: composition.patterns, space: space, large: large, native: native, extraBlocks: extra, preservedAdjustment: preservedAdjustment))
+            }
         }
-        close(down: 0)
+        try close(down: 0)
         return records
     }
 
@@ -683,45 +709,57 @@ package enum PSDWriter {
         let rows = packRows(plane, width: width, height: height)
         var out = PSDBinaryWriter(isLarge: large)
         out.uint16(1)
-        for row in rows { out.rowLength(row.count) }
-        for row in rows { out.bytes(row) }
+        for length in rows.lengths { out.rowLength(length) }
+        out.bytes(rows.bytes)
         return out.data
     }
 
-    private static func packRows(_ plane: [UInt8], width: Int, height: Int) -> [[UInt8]] {
-        (0..<height).map { packBits(Array(plane[($0 * width)..<(($0 + 1) * width)])) }
+    private static func packRows(_ plane: [UInt8], width: Int, height: Int) -> (lengths: [Int], bytes: [UInt8]) {
+        var lengths: [Int] = []
+        lengths.reserveCapacity(height)
+        var bytes: [UInt8] = []
+        plane.withUnsafeBufferPointer { plane in
+            for y in 0..<height {
+                let start = bytes.count
+                packBits(UnsafeBufferPointer(rebasing: plane[(y * width)..<((y + 1) * width)]), into: &bytes)
+                lengths.append(bytes.count - start)
+            }
+        }
+        return (lengths, bytes)
+    }
+
+    package static func packBits(_ row: [UInt8]) -> [UInt8] {
+        var out: [UInt8] = []
+        row.withUnsafeBufferPointer { packBits($0, into: &out) }
+        return out
     }
 
     /// PackBits: runs of three or more repeats, and literals between them.
-    package static func packBits(_ row: [UInt8]) -> [UInt8] {
-        var out: [UInt8] = []
+    private static func packBits(_ row: UnsafeBufferPointer<UInt8>, into out: inout [UInt8]) {
         var index = 0
-        var literal: [UInt8] = []
-        func flush() {
-            var start = 0
-            while start < literal.count {
-                let chunk = literal[start..<min(start + 128, literal.count)]
-                out.append(UInt8(chunk.count - 1))
-                out += chunk
-                start += 128
+        var literal = 0
+        func flush(_ out: inout [UInt8]) {
+            while literal < index {
+                let end = min(literal + 128, index)
+                out.append(UInt8(end - literal - 1))
+                out.append(contentsOf: row[literal..<end])
+                literal = end
             }
-            literal.removeAll(keepingCapacity: true)
         }
         while index < row.count {
             var run = 1
             while index + run < row.count, row[index + run] == row[index], run < 128 { run += 1 }
             if run >= 3 {
-                flush()
+                flush(&out)
                 out.append(UInt8(bitPattern: Int8(1 - run)))
                 out.append(row[index])
                 index += run
+                literal = index
             } else {
-                literal.append(row[index])
                 index += 1
             }
         }
-        flush()
-        return out
+        flush(&out)
     }
 
     private static func blendKey(_ mode: LayerBlendMode) -> String {
@@ -838,12 +876,16 @@ extension PSDBinaryWriter {
     /// A tagged block: signature, key, length and data, padded to `padding`.
     /// Some keys take a longer length in a large document.
     package mutating func taggedBlock(_ key: String, _ body: [UInt8], padding: Int = 2) {
-        ascii("8BIM")
-        ascii(key)
         let padded = (body.count + padding - 1) / padding * padding
-        if isLarge && PSDReader.longKeys.contains(key) { uint64(padded) } else { uint32(padded) }
+        taggedBlockHeader(key, length: padded)
         bytes(body)
         zeros(padded - body.count)
+    }
+
+    package mutating func taggedBlockHeader(_ key: String, length: Int) {
+        ascii("8BIM")
+        ascii(key)
+        if isLarge && PSDReader.longKeys.contains(key) { uint64(length) } else { uint32(length) }
     }
 }
 
