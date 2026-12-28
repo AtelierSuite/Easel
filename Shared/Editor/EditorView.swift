@@ -183,9 +183,34 @@ struct EditorView<Actions: View>: View {
             restored: { [weak state] in state?.showRestored($0) }
         )
         if !hasRestoredViewState {
+            #if DEBUG && ATELIER_SCREENSHOTS && targetEnvironment(simulator)
+            let scene = UserDefaults.standard.string(forKey: "ScreenshotScreen")
+            if let swatch = composition.swatches.first { state.color = swatch }
+            state.isInspectorPresented = ["layers", "filters", "effects", "adjustments", "size"].contains(scene ?? "")
+            switch scene {
+            case "layers":
+                state.presentedPanel = .layers
+            case "filters":
+                state.activeLayerID = composition.layers.first { ["Sky", "空"].contains($0.name) }?.id
+                state.presentedPanel = .filters
+            case "design":
+                state.tool = .nodes
+            case "effects":
+                state.activeLayerID = composition.layers.first { ["Summer Festival", "夏まつり"].contains($0.name) }?.id
+                state.presentedPanel = .effects
+            case "adjustments":
+                state.activeLayerID = composition.layers.first { ["Petals", "花びら"].contains($0.name) }?.id
+                state.presentedPanel = .adjustments
+            case "size":
+                state.presentedPanel = .imageSize
+            default:
+                break
+            }
+            #else
             let restored = documentURL.flatMap { DocumentViewStateStore.load(for: $0) }
                 ?? sceneViewStateData.flatMap { try? JSONDecoder().decode(DocumentViewState.self, from: $0) }
             restored?.apply(to: state)
+            #endif
             hasRestoredViewState = true
         }
     }

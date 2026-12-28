@@ -13,6 +13,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        #if DEBUG && ATELIER_SCREENSHOTS && os(macOS)
+        ScreenshotWindow.listen()
+        #endif
         // Every point a pen or mouse passes through, not one per frame, so
         // a quick stroke keeps its shape.
         NSEvent.isMouseCoalescingEnabled = false
@@ -20,17 +23,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        #if DEBUG
+        #if DEBUG && ATELIER_SCREENSHOTS
         ScreenshotStaging.run()
         #endif
     }
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
-        #if DEBUG
-        // A screenshot opens its own document, and nothing else.
-        if ScreenshotStaging.isStaging { return false }
-        #endif
+        #if DEBUG && ATELIER_SCREENSHOTS
+        return false
+        #else
         return true
+        #endif
     }
 
     /// With no picture open, at launch or from the Dock, the open panel
