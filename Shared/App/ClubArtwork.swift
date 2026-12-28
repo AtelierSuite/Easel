@@ -8,11 +8,28 @@ enum ClubArtwork {
 
     static func picture(for scene: String, in words: Words) -> (name: String, image: Composition) {
         switch scene {
-        case "layers": (words.t("Astronomy Club", "天文部の夜空"), observatory(words))
-        case "brushes": (words.poppiesTitle, poppies(words))
+        case "layers", "size": (words.t("Astronomy Club", "天文部の夜空"), observatory(words))
+        case "brushes", "adjustments": (words.poppiesTitle, poppies(words))
         case "design": (words.posterTitle, poster(words))
+        case "effects": (words.posterTitle, styledPoster(words))
         default: (words.lakesideTitle, lakeside(words))
         }
+    }
+
+    private static func styledPoster(_ words: Words) -> Composition {
+        var image = poster(words)
+        if let index = image.layers.firstIndex(where: { $0.isText }) {
+            var shadow = LayerEffect(kind: .dropShadow)
+            shadow.size = 18
+            shadow.distance = 16
+            shadow.opacity = 0.52
+            var glow = LayerEffect(kind: .outerGlow)
+            glow.color = .white
+            glow.size = 14
+            glow.opacity = 0.32
+            image.layers[index].effects = [shadow, glow]
+        }
+        return image
     }
 
     static func observatory(_ words: Words) -> Composition {

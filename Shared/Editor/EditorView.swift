@@ -186,7 +186,7 @@ struct EditorView<Actions: View>: View {
             #if DEBUG && ATELIER_SCREENSHOTS && targetEnvironment(simulator)
             let scene = UserDefaults.standard.string(forKey: "ScreenshotScreen")
             if let swatch = composition.swatches.first { state.color = swatch }
-            state.isInspectorPresented = scene == "layers" || scene == "filters"
+            state.isInspectorPresented = ["layers", "filters", "effects", "adjustments", "size"].contains(scene ?? "")
             switch scene {
             case "layers":
                 state.presentedPanel = .layers
@@ -195,6 +195,14 @@ struct EditorView<Actions: View>: View {
                 state.presentedPanel = .filters
             case "design":
                 state.tool = .nodes
+            case "effects":
+                state.activeLayerID = composition.layers.first { ["Summer Festival", "夏まつり"].contains($0.name) }?.id
+                state.presentedPanel = .effects
+            case "adjustments":
+                state.activeLayerID = composition.layers.first { ["Petals", "花びら"].contains($0.name) }?.id
+                state.presentedPanel = .adjustments
+            case "size":
+                state.presentedPanel = .imageSize
             default:
                 break
             }

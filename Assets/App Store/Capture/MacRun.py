@@ -251,7 +251,7 @@ def main():
     root = Path(os.environ.get("SCREENSHOT_ROOT", base))
     ids = [row.split("\t")[1] for row in output([base / "compose.swift", "--list", "Mac"]).splitlines()]
     only = set(filter(None, os.getenv("ONLY", "").split(",")))
-    if not 3 <= len(ids) <= 10 or set(ids) != set(SCENES) or not only.issubset(SCENES):
+    if len(ids) != 8 or set(ids) != set(SCENES) or not only.issubset(SCENES):
         raise ValueError("Mac staging does not match compose.swift")
     with MacSession(APP, args.build) as session:
         for lang in args.languages or ["en", "ja"]:
@@ -287,9 +287,13 @@ def picture(scene, panel, tool="brush", layer=None):
 SCENES = {
     "01-paint": picture("brushes", "layers"),
     "02-filters": picture("paint", "filters", layer=("Sky", "空")),
-    "03-design": picture("design", "text", "text", ("Summer Festival", "夏まつり"))
+    "03-design": picture("design", "text", "text", ("Summer Festival", "夏まつり")),
+    "04-layers": picture("layers", "layers", layer=("Observatory", "天文台")),
+    "05-effects": picture("effects", "effects", "text", ("Summer Festival", "夏まつり")),
+    "06-adjustments": picture("brushes", "adjustments", layer=("Petals", "花びら")),
+    "07-comps": picture("paint", "comps", layer=("Sky", "空")),
+    "08-artboards": picture("layers", "artboards", layer=("Observatory", "天文台"))
 }
-
 
 
 if __name__ == "__main__":

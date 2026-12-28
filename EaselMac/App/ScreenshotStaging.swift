@@ -9,12 +9,31 @@ enum ScreenshotStaging {
 
     static func run() {
         guard let scene = defaults.string(forKey: "ScreenshotScreen"),
-              ["paint", "brushes", "design"].contains(scene) else { fail("Unknown artwork") }
+              ["paint", "brushes", "design", "layers", "effects"].contains(scene) else { fail("Unknown artwork") }
         let words = ClubArtwork.Words(isJapanese: Locale.preferredLanguages.first?.hasPrefix("ja") == true)
         let picture = ClubArtwork.picture(for: scene, in: words)
         let document = ImageDocument()
         document.displayName = picture.name
-        document.composition = picture.image
+        var image = picture.image
+        switch defaults.string(forKey: "ScreenshotPanel") {
+        case "comps":
+            var background = image
+            background.layers[background.layers.count - 1].isVisible = false
+            image.layerComps = [
+                image.layerComp(named: words.t("Evening light", "夕暮れの光")),
+                background.layerComp(named: words.t("Lake and forest", "湖と森"))
+            ]
+        case "artboards":
+            let rect = image.canvasRect
+            let side = min(rect.width, rect.height)
+            image.artboards = [
+                Artboard(name: words.t("Observatory poster", "天文台のポスター"), rect: rect),
+                Artboard(name: words.t("Club badge", "部活のバッジ"),
+                         rect: CGRect(x: rect.midX - side / 2, y: rect.midY - side / 2, width: side, height: side))
+            ]
+        default: break
+        }
+        document.composition = image
         NSApp.appearance = NSAppearance(named: .darkAqua)
         NSDocumentController.shared.addDocument(document)
         document.makeWindowControllers()
