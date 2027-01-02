@@ -787,4 +787,27 @@ extension Layer {
         result.transform = LayerTransform(position: CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2))
         return result
     }
+
+    /// The layer's visible pixels as they look on the canvas, past its edges
+    /// too, and where they lie on it. Nothing if none can be seen.
+    package func visiblePixels(in canvasSize: CGSize) -> (image: CGImage, frame: CGRect)? {
+        guard !isAdjustment else { return nil }
+        var placed = self
+        placed.opacity = 1
+        placed.blendMode = .normal
+        placed.isVisible = true
+        let styled = placed.styledImage
+        var frame = placed.paddedRect(imageWidth: styled.composite.width, padding: styled.padding)
+            .applying(affineTransform).integral
+        if !Bitmap.fits(frame.size) { frame = frame.intersection(CGRect(origin: .zero, size: canvasSize)) }
+        guard !frame.isEmpty else { return nil }
+        let image = Bitmap.render(size: frame.size) { context in
+            context.translateBy(x: -frame.minX, y: -frame.minY)
+            CompositionRenderer.draw([placed], in: context)
+        }
+        guard let pixels = Bitmap.pixels(of: image) else { return nil }
+        let visible = PSDWriter.opaqueBounds(pixels)
+        guard !visible.isEmpty, let cropped = image.cropping(to: visible) else { return nil }
+        return (cropped, visible.offsetBy(dx: frame.minX, dy: frame.minY))
+    }
 }
