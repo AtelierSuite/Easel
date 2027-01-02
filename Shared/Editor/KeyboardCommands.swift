@@ -9,11 +9,15 @@ extension EditorState {
         guard let layer = activeLayer else { return }
         let size = read().size
         let selection = selection
-        enqueue({ () -> Data? in
+        enqueue({ () -> (data: Data, placement: ImageImport.Placement?)? in
+            if selection == nil, let visible = layer.visiblePixels(in: size) {
+                guard let data = try? ImageCodec.encode(visible.image, as: .png) else { return nil }
+                return (data, .init(center: CGPoint(x: visible.frame.midX, y: visible.frame.midY), canvasSize: size))
+            }
             let image = Self.copiedImage(from: layer, size: size, selection: selection)
-            return try? ImageCodec.encode(image, as: .png)
-        }, apply: { data in
-            ImageImport.copyToPasteboard(data)
+            return (try? ImageCodec.encode(image, as: .png)).map { ($0, nil) }
+        }, apply: { copied in
+            ImageImport.copyToPasteboard(copied.data, placement: copied.placement)
         })
     }
 
@@ -24,16 +28,34 @@ extension EditorState {
         clearSelection()
     }
 
-    /// Adds the picture on the clipboard as a layer of its own.
+    /// Adds the picture on the clipboard as a layer of its own: a layer
+    /// copied from a canvas of the same size goes back where it was.
     func pasteFromClipboard() {
+        #if os(macOS)
+        // Finder puts a file's icon on the clipboard beside the file.
+        if let urls = ImageImport.pasteboardFiles() {
+            let pictures = urls.filter(ImageImport.isPicture)
+            guard !pictures.isEmpty else {
+                errorMessage = String(localized: "Error.NothingToPaste")
+                return
+            }
+            Task {
+                let loaded = await ImageImport.loadLayers(pictures)
+                addSourceLayers(loaded.images)
+                if loaded.failed { errorMessage = String(localized: "Error.ImportFailed") }
+            }
+            return
+        }
+        #endif
         guard let payload = ImageImport.pasteboardPayload() else {
             errorMessage = String(localized: "Error.NothingToPaste")
             return
         }
+        let placement = ImageImport.pasteboardPlacement()
         enqueue({ PasteResult(item: ImageImport.decodePasteboard(payload)) }, apply: { [weak self] result in
             guard let self else { return }
             if let item = result.item {
-                addImageLayers([item])
+                addImageLayers([item], at: placement?.canvasSize == read().size ? placement?.center : nil)
             } else {
                 errorMessage = String(localized: "Error.NothingToPaste")
             }

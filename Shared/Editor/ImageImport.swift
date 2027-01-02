@@ -145,8 +145,50 @@ enum ImageImport {
         pasteboardPayload().flatMap(decodePasteboard)
     }
 
+    /// Where a copied layer lay, and on how large a canvas.
+    struct Placement: Sendable {
+        var center: CGPoint
+        var canvasSize: CGSize
+    }
+
+    @MainActor private static var copiedPlacement: (changeCount: Int, placement: Placement)?
+
+    @MainActor private static var pasteboardChangeCount: Int {
+        #if os(iOS)
+        UIPasteboard.general.changeCount
+        #else
+        NSPasteboard.general.changeCount
+        #endif
+    }
+
+    /// Where the picture on the clipboard was copied from, if it is still
+    /// the layer last copied here.
     @MainActor
-    static func copyToPasteboard(_ data: Data) {
+    static func pasteboardPlacement() -> Placement? {
+        guard let copiedPlacement, copiedPlacement.changeCount == pasteboardChangeCount else { return nil }
+        return copiedPlacement.placement
+    }
+
+    #if os(macOS)
+    /// The files on the clipboard, if it holds any.
+    @MainActor
+    static func pasteboardFiles() -> [URL]? {
+        let urls = NSPasteboard.general.readObjects(
+            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL]
+        return urls?.isEmpty == false ? urls : nil
+    }
+
+    static func isPicture(_ url: URL) -> Bool {
+        let type = (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType
+            ?? UTType(filenameExtension: url.pathExtension)
+        return type?.conforms(to: .image) == true
+    }
+    #endif
+
+    @MainActor
+    static func copyToPasteboard(_ data: Data, placement: Placement? = nil) {
+        defer { copiedPlacement = placement.map { (pasteboardChangeCount, $0) } }
         #if os(iOS)
         UIPasteboard.general.setData(data, forPasteboardType: UTType.png.identifier)
         #else

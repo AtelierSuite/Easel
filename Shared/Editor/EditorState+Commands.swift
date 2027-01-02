@@ -118,8 +118,8 @@ extension EditorState {
     /// Adds pictures as layers above the active one. A new document nobody
     /// has drawn on yet takes the first picture's size and the picture in
     /// place of its empty background, the way opening it would.
-    func addImageLayers(_ images: [(image: CGImage, name: String)]) {
-        addSourceLayers(images.map { (LayerImage($0.image), $0.name) })
+    func addImageLayers(_ images: [(image: CGImage, name: String)], at position: CGPoint? = nil) {
+        addSourceLayers(images.map { (LayerImage($0.image), $0.name) }, at: position)
     }
 
     func adjustSamples(_ layer: Layer, delta: Double = 0, channel: Int? = nil, reset: Bool = false) {
@@ -160,7 +160,7 @@ extension EditorState {
         })
     }
 
-    func addSourceLayers(_ images: [(image: LayerImage, name: String)]) {
+    func addSourceLayers(_ images: [(image: LayerImage, name: String)], at position: CGPoint? = nil) {
         guard !images.isEmpty else { return }
         var remaining = images[...]
         var lastID = activeLayerID
@@ -180,6 +180,7 @@ extension EditorState {
             for item in remaining {
                 var layer = composition.layer(showing: item.image.cgImage, named: item.name)
                 layer.image = item.image
+                if let position { layer.transform = LayerTransform(position: position) }
                 composition.insert(layer, above: lastID)
                 lastID = layer.id
             }

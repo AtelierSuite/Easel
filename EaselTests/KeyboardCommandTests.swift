@@ -9,7 +9,7 @@ import AppKit
 @testable import Paintbrush
 
 @MainActor
-@Suite("Keyboard commands")
+@Suite("Keyboard commands", .serialized)
 struct KeyboardCommandTests {
     private func host() -> (EditorState, () -> Composition) {
         let state = EditorState()
@@ -100,6 +100,60 @@ struct KeyboardCommandTests {
         for _ in 0..<100 where state.isBusy { try await Task.sleep(for: .milliseconds(20)) }
         #expect(published().layers.count == 2)
     }
+
+    @Test(arguments: [CGPoint(x: 12, y: 8), CGPoint(x: 2, y: 8)])
+    func copyingAWholeLayerKeepsItsSizeAndPlace(center: CGPoint) async throws {
+        let (state, published) = host()
+        state.addImageLayers([(TestImages.halves(width: 10, height: 6), "Small")], at: center)
+        state.copyToClipboard()
+        for _ in 0..<100 where state.isBusy { try await Task.sleep(for: .milliseconds(20)) }
+        let copied = try #require(ImageImport.pasteboardImage()?.image)
+        #expect((copied.width, copied.height) == (10, 6))
+        state.pasteFromClipboard()
+        for _ in 0..<100 where state.isBusy { try await Task.sleep(for: .milliseconds(20)) }
+        let layers = published().layers
+        try #require(layers.count == 3)
+        #expect(layers[2].transform.position == center)
+        #expect(layers[2].image.size == CGSize(width: 10, height: 6))
+        #expect(TestImages.isRed(layers[2].image.cgImage, x: 2, y: 3))
+        #expect(TestImages.isBlue(layers[2].image.cgImage, x: 7, y: 3))
+    }
+
+    @Test func copyingAPaintedLayerLeavesOutTheEmptyCanvas() async throws {
+        let (state, published) = host()
+        state.addEmptyLayer()
+        let painted = Bitmap.render(size: CGSize(width: 40, height: 20)) { context in
+            context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+            context.fill(CGRect(x: 20, y: 4, width: 8, height: 6))
+        }
+        state.updateActiveLayer { $0.image = LayerImage(painted) }
+        state.copyToClipboard()
+        for _ in 0..<100 where state.isBusy { try await Task.sleep(for: .milliseconds(20)) }
+        state.pasteFromClipboard()
+        for _ in 0..<100 where state.isBusy { try await Task.sleep(for: .milliseconds(20)) }
+        let pasted = try #require(published().layers.last)
+        #expect(pasted.bounds == CGRect(x: 20, y: 4, width: 8, height: 6))
+    }
+
+    #if os(macOS)
+    @Test func pastingAFileBringsInItsPixelsNotItsIcon() async throws {
+        let (state, published) = host()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png")
+        try ImageCodec.encode(TestImages.halves(width: 10, height: 6), as: .png).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let item = NSPasteboardItem()
+        item.setString(url.absoluteString, forType: .fileURL)
+        item.setData(try #require(NSWorkspace.shared.icon(forFile: url.path).tiffRepresentation), forType: .tiff)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([item])
+        state.pasteFromClipboard()
+        for _ in 0..<100 where published().layers.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+        let pasted = try #require(published().layers.last)
+        #expect(pasted.name == url.deletingPathExtension().lastPathComponent)
+        #expect(pasted.image.size == CGSize(width: 10, height: 6))
+        #expect(TestImages.isRed(pasted.image.cgImage, x: 2, y: 3))
+    }
+    #endif
 
     @Test func zoomStepsGrowAndShrink() {
         let (state, _) = host()
