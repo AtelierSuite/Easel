@@ -31,6 +31,22 @@ extension EditorState {
     /// Adds the picture on the clipboard as a layer of its own: a layer
     /// copied from a canvas of the same size goes back where it was.
     func pasteFromClipboard() {
+        #if os(macOS)
+        // Finder puts a file's icon on the clipboard beside the file.
+        if let urls = ImageImport.pasteboardFiles() {
+            let pictures = urls.filter(ImageImport.isPicture)
+            guard !pictures.isEmpty else {
+                errorMessage = String(localized: "Error.NothingToPaste")
+                return
+            }
+            Task {
+                let loaded = await ImageImport.loadLayers(pictures)
+                addSourceLayers(loaded.images)
+                if loaded.failed { errorMessage = String(localized: "Error.ImportFailed") }
+            }
+            return
+        }
+        #endif
         guard let payload = ImageImport.pasteboardPayload() else {
             errorMessage = String(localized: "Error.NothingToPaste")
             return

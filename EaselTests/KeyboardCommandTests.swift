@@ -135,6 +135,26 @@ struct KeyboardCommandTests {
         #expect(pasted.bounds == CGRect(x: 20, y: 4, width: 8, height: 6))
     }
 
+    #if os(macOS)
+    @Test func pastingAFileBringsInItsPixelsNotItsIcon() async throws {
+        let (state, published) = host()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png")
+        try ImageCodec.encode(TestImages.halves(width: 10, height: 6), as: .png).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let item = NSPasteboardItem()
+        item.setString(url.absoluteString, forType: .fileURL)
+        item.setData(try #require(NSWorkspace.shared.icon(forFile: url.path).tiffRepresentation), forType: .tiff)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([item])
+        state.pasteFromClipboard()
+        for _ in 0..<100 where published().layers.count < 2 { try await Task.sleep(for: .milliseconds(20)) }
+        let pasted = try #require(published().layers.last)
+        #expect(pasted.name == url.deletingPathExtension().lastPathComponent)
+        #expect(pasted.image.size == CGSize(width: 10, height: 6))
+        #expect(TestImages.isRed(pasted.image.cgImage, x: 2, y: 3))
+    }
+    #endif
+
     @Test func zoomStepsGrowAndShrink() {
         let (state, _) = host()
         state.zoomStep(larger: true)

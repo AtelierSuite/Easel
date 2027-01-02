@@ -169,6 +169,23 @@ enum ImageImport {
         return copiedPlacement.placement
     }
 
+    #if os(macOS)
+    /// The files on the clipboard, if it holds any.
+    @MainActor
+    static func pasteboardFiles() -> [URL]? {
+        let urls = NSPasteboard.general.readObjects(
+            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL]
+        return urls?.isEmpty == false ? urls : nil
+    }
+
+    static func isPicture(_ url: URL) -> Bool {
+        let type = (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType
+            ?? UTType(filenameExtension: url.pathExtension)
+        return type?.conforms(to: .image) == true
+    }
+    #endif
+
     @MainActor
     static func copyToPasteboard(_ data: Data, placement: Placement? = nil) {
         defer { copiedPlacement = placement.map { (pasteboardChangeCount, $0) } }
